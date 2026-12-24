@@ -78,8 +78,8 @@ mod tests {
     fn every_plugin_is_there_once_and_can_be_found() {
         for s in all() {
             assert_eq!(all().filter(|t| t.id == s.id || t.name == s.name || t.class() == s.class()).count(), 1, "{}", s.name);
-            assert!(std::ptr::eq(find(s.id).unwrap(), s));
-            assert!(std::ptr::eq(find(&s.name.to_uppercase()).unwrap(), s));
+            assert_eq!(find(s.id).unwrap().id, s.id);
+            assert_eq!(find(&s.name.to_uppercase()).unwrap().id, s.id);
             let found = search(s.family, s.name);
             assert!(found.iter().any(|g| g.1.iter().any(|t| t.id == s.id)), "{}", s.name);
         }

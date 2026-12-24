@@ -6,16 +6,16 @@ Sources, read on 2026-12-24: https://www.sweetwater.com/store/detail/HarmonyEng-
 |---|---|---|---|
 | Harmony voices | 4 (Harmony Engine), up to 8 (Nectar 4) | 8 | matched |
 | Singers per voice | 2, 4, 8 or 16 (Harmony Engine) | 1 to 4 | fewer: at most 32 singers in all |
-| In key and scale | yes | 38 scales; H-SCALE | matched |
+| In key and scale | yes | 38 scales | matched |
 | Fixed distances | yes | yes, also fractions of a semitone | matched |
 | Chords from the keyboard | yes | as played, or in the octave of the singer; keys can stay | matched |
 | Chords by name | yes (Harmony Engine) | **no**, by steps of the scale or keys | missing |
 | Stored chords, switched while singing | 15 presets in Harmony Engine | 6 chords, by automation or by the keys C1 to F1 | fewer |
-| Throat, place, level per voice | yes | yes; H-THROAT | matched |
+| Throat, place, level per voice | yes | yes | matched |
 | Vibrato per voice | yes | yes, and it can follow the lead's own | matched |
-| Humanise pitch and timing | yes | pitch, timing, throats, scoops, each by itself; H-LOOSE | matched |
+| Humanise pitch and timing | yes | pitch, timing, throats, scoops, each by itself | matched |
 | Doubler | Nectar | two more singers of the same line | matched |
-| Freeze pitch and formants | yes (Harmony Engine) | holds the sound for ever and still follows chords; H-FREEZE | matched |
+| Freeze pitch and formants | yes (Harmony Engine) | holds the sound for ever and still follows chords | matched |
 | Lead corrected in tune | Nectar has its own module | one knob, 0 to 100 % | matched |
 | One voice moved in pitch and throat, robot voice | Little AlterBoy | yes with one voice and the lead off, but no drive | partly |
 | Mixer picture, voices moved with the mouse | yes (Nectar) | knobs per voice, the picture shows notes only | missing |

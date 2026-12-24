@@ -6,6 +6,7 @@ members = ["crates/*", "xtask"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+authors = ["Dielli Rexhaj"]
 repository = "https://github.com/diellirexhaj/wright-instruments"
 rust-version = "1.95"
 
