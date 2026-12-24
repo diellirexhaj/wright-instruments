@@ -69,7 +69,9 @@ impl Default for Wish {
     }
 }
 
-/// Something that would make the delay shorter.
+/// Something that would make the delay shorter. Only Windows has devices that one program can have
+/// for itself.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hint {
     /// The player lets other programs use the devices as well.

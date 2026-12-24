@@ -32,8 +32,8 @@ jobs:
             libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-icccm4-dev libxcursor-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
       - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Fast code, because the tests listen to minutes of sound.
       - run: cargo test --profile quick --workspace --locked
       - name: Build the plugin and load it in a test host
         run: cargo xtask bundle && cargo xtask check-vst3
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
