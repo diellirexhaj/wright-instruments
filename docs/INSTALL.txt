@@ -24,4 +24,8 @@ To play with a digital piano or another keyboard, connect it by USB before you s
 choose it under MIDI. If you hear the piano twice, turn its own sound off ("Local control off"
 in its menu) or turn its volume down.
 
+The folder "Ampwright" holds the guitar amp with the tones of 487 songs. It has an app and a plugin
+file of its own; copy the plugin to the same place as the one above.
+
 Help and source code: https://github.com/diellirexhaj/wright-instruments
+                      https://github.com/diellirexhaj/ampwright

@@ -50,6 +50,12 @@ jobs:
           mv target/bundled "$dir"
           cp README.md LICENSE "$dir/"
           cp docs/INSTALL.txt "$dir/"
+          # The guitar amp is a project of its own; the pack holds its newest version.
+          mkdir amp
+          gh release download --repo diellirexhaj/ampwright --pattern "*$TARGET*" --dir amp
+          (cd amp && if [ "$RUNNER_OS" = Windows ]; then 7z x ./*.zip > /dev/null && rm ./*.zip; else tar xzf ./*.tar.gz && rm ./*.tar.gz; fi)
+          mv amp/* "$dir/Ampwright"
+          test -n "$(ls "$dir/Ampwright")"
           if [ "$RUNNER_OS" = Windows ]; then
             7z a "$dir.zip" "$dir"
             echo "ASSET=$dir.zip" >> "$GITHUB_ENV"

@@ -84,7 +84,7 @@ Each name leads to a comparison with the best known paid plugin of its kind, inc
 
 ## Download
 
-Get the latest version from [Releases](https://github.com/diellirexhaj/wright-instruments/releases) and unpack it.
+Get the latest version from [Releases](https://github.com/diellirexhaj/wright-instruments/releases) and unpack it. It is one big pack: all 51 plugins, the app, and [Ampwright](https://github.com/diellirexhaj/ampwright), the guitar amp with the tones of 487 songs, in a folder of its own.
 
 - **App:** connect your keyboard, start `wright-instruments`, choose an instrument, and play.
 - **Plugin on Windows:** copy `Wright Instruments.vst3` to `C:\Program Files\Common Files\VST3`.
