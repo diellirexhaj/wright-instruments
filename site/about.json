@@ -47,6 +47,1231 @@
     "Is open about its sources.",
     "Every part says whether its gear is documented, reported by magazines, or our estimate, with links."
    ]
-  ]
+  ],
+  "words": "guitar amp amplifier cabinet pedal distortion songs tones metal rock"
+ },
+ "hammerwright": {
+  "text": [
+   "A piano that is calculated string by string instead of played back from recordings. That keeps it small, and it lets you change what a recording never could: the hammers, the strings, the sound board, even a single key."
+  ],
+  "points": [
+   [
+    "20 instruments.",
+    "Grand, baby and upright pianos, old pianos, harpsichord, clavichord, harp, cimbalom, bells and mallets."
+   ],
+   [
+    "Every key on its own.",
+    "Volume, tuning, hardness, strike point and decay for each of the 88 keys."
+   ],
+   [
+    "Two at once.",
+    "Layer them, split the keyboard, or let a second instrument come in on loud notes."
+   ],
+   [
+    "Pedals like the real ones.",
+    "Half pedal, sostenuto and soft pedal, with strings that ring along."
+   ]
+  ],
+  "words": "piano grand upright harpsichord clavichord harp celesta cimbalom keys"
+ },
+ "tinewright": {
+  "text": [
+   "The electric pianos of old records: tines, reeds and plucked strings in front of a pickup, with the pedals, amps and speakers that belong to them. All of it is calculated, without samples."
+  ],
+  "points": [
+   [
+    "16 instruments.",
+    "Four kinds of tines, two reeds, plucked reeds, string keyboards and an electric grand. Any two can play together."
+   ],
+   [
+    "Drag the pickup.",
+    "Move it closer or to the side in the picture and hear the tone change."
+   ],
+   [
+    "Pedal board and amps.",
+    "Wah, dirt, phaser and chorus in five orders, then an amp with eight cabinets or a turning speaker."
+   ],
+   [
+    "Set up every key.",
+    "Volume, tuning, hardness, bell and decay for each of the 88 keys."
+   ]
+  ],
+  "words": "electric piano e-piano ep tines reeds suitcase stage clav keys"
+ },
+ "wheelwright": {
+  "text": [
+   "A drawbar organ built from its parts: 91 turning wheels with the real gear ratios, contacts that click and bounce, and a speaker that spins."
+  ],
+  "points": [
+   [
+    "Two manuals and pedals.",
+    "Nine drawbars for each manual, two for the pedals, and 24 registrations on preset keys."
+   ],
+   [
+    "A speaker that turns.",
+    "Six ways to build the box, with horn and drum at their own speeds."
+   ],
+   [
+    "From new to worn.",
+    "One knob ages the wheels, with leakage, hum and key click."
+   ],
+   [
+    "More than one organ.",
+    "Two transistor combos and a house organ are included."
+   ]
+  ],
+  "words": "organ drawbar tonewheel rotary jazz gospel rock keys"
+ },
+ "pipewright": {
+  "text": [
+   "A church organ in which every pipe has its own place, its own way of speaking and its own share of the wind."
+  ],
+  "points": [
+   [
+    "82 stops.",
+    "From 32 feet to half a foot, on three manuals and pedals, with ten couplers."
+   ],
+   [
+    "Real wind.",
+    "Pull many stops, and pressure and pitch give way a little, as in an old church."
+   ],
+   [
+    "Eight churches.",
+    "Choose the room and the seat you listen from."
+   ],
+   [
+    "Voicing.",
+    "Level, edge, speech and tuning for each stop and even for each pipe."
+   ]
+  ],
+  "words": "church organ pipe cathedral keys"
+ },
+ "squeezewright": {
+  "text": [
+   "Accordions and everything else that sings with a steel tongue: bandoneon, concertinas, mouth organs, melodica and harmoniums, played with calculated wind."
+  ],
+  "points": [
+   [
+    "16 instruments.",
+    "Four accordions and a toy one, bandoneon, two concertinas, four mouth organs, melodica and more."
+   ],
+   [
+    "The left hand plays along.",
+    "14 rhythms, bass and chord buttons, and a finder for ten kinds of chords."
+   ],
+   [
+    "Bellows that breathe.",
+    "Swell with touch, pedal or breath, shake with the beat, and turn when the air runs out."
+   ],
+   [
+    "Wet or dry.",
+    "0 to 40 cents of tremolo between the reeds, even in cents or in beats."
+   ]
+  ],
+  "words": "accordion harmonica bandoneon concertina melodica harmonium folk keys"
+ },
+ "ensemblewright": {
+  "text": [
+   "The string machine of the seventies: twelve oscillators divided down for every key, and the slow chorus that made them famous. A synthesizer plays underneath."
+  ],
+  "points": [
+   [
+    "Nine sections.",
+    "From contrabass to violin, trumpet, horn, choir, organ and clavichord, each with its own level."
+   ],
+   [
+    "Five ensembles.",
+    "From one single point to wide, slow or worn out, with chips that age."
+   ],
+   [
+    "Colour by hand.",
+    "Three resonator bands to drag, a phaser and a choir with five vowels."
+   ],
+   [
+    "A synthesizer below.",
+    "14 voices, two oscillators, a filter and an arpeggio."
+   ]
+  ],
+  "words": "string machine strings ensemble pad choir seventies synth keys"
+ },
+ "wavewright": {
+  "text": [
+   "A wavetable synthesizer in which nearly everything can move. Draw your own waves, bend them, and connect any source to any knob."
+  ],
+  "points": [
+   [
+    "Three oscillators, 123 tables.",
+    "Up to 16 voices in unison, and 26 ways to bend a wave, two at once."
+   ],
+   [
+    "Make your own tables.",
+    "Draw them, build them from overtones or formulas, or load a WAV file."
+   ],
+   [
+    "Two filters.",
+    "36 kinds, side by side or in a row."
+   ],
+   [
+    "32 connections.",
+    "Four envelopes, eight slow waves you can draw, and eight macros."
+   ]
+  ],
+  "words": "wavetable synth edm bass lead pad electronic"
+ },
+ "analogwright": {
+  "text": [
+   "An analogue synthesizer of the seventies, calculated circuit by circuit. No two voices are quite alike, just as on the real thing."
+  ],
+  "points": [
+   [
+    "18 filter circuits.",
+    "Ladder, cascade, diode ladder and more, with the way each one bends the sound."
+   ],
+   [
+    "Voices with character.",
+    "16 boards that drift, each with small faults of its own."
+   ],
+   [
+    "Up to 16 voices.",
+    "Many notes, one line, or all voices on one key in stereo."
+   ],
+   [
+    "Steps and effects.",
+    "A 32 step arpeggiator and 21 effects in any order."
+   ]
+  ],
+  "words": "analog synth subtractive bass lead pad brass seventies"
+ },
+ "opwright": {
+  "text": [
+   "FM synthesis with eight operators, from glassy electric pianos to metal and basses. It also reads the old files with 32 sounds."
+  ],
+  "points": [
+   [
+    "Any connection.",
+    "Wire the eight operators freely on a graph, or start from 40 ready algorithms."
+   ],
+   [
+    "Reads old banks.",
+    "Open files with 32 voices or a single one and pick from the list."
+   ],
+   [
+    "33 waves.",
+    "Every operator can use another one, and two filters follow behind."
+   ],
+   [
+    "Envelopes as in the old machine.",
+    "Four rates and four levels for each operator."
+   ]
+  ],
+  "words": "fm synth eighties electric piano bells bass digital sysex"
+ },
+ "chipwright": {
+  "text": [
+   "The sound of old game machines, together with a pattern editor for writing whole songs in it."
+  ],
+  "points": [
+   [
+    "Four tracks, 14 kinds of voice.",
+    "Pulse, stepped triangle, saw, small wave tables and noise."
+   ],
+   [
+    "The tricks of the time.",
+    "Lists of numbers for loudness, note, width and bend, drawn step by step."
+   ],
+   [
+    "Write a song.",
+    "A tracker with eight patterns of up to 32 rows, commands and an order."
+   ],
+   [
+    "Make it small.",
+    "Fewer bits, a lower rate and five little speakers."
+   ]
+  ],
+  "words": "chiptune 8-bit 8bit game retro tracker synth"
+ },
+ "acidwright": {
+  "text": [
+   "The silver bass box with its singing filter, accents and slides. A second box can join in unison, at an interval or some steps behind."
+  ],
+  "points": [
+   [
+    "Patterns that slide.",
+    "Up to 64 steps with note, accent, slide, tie, chance and repeats."
+   ],
+   [
+    "42 phrases to start from.",
+    "Each of the 71 sounds brings four patterns of its own."
+   ],
+   [
+    "Five filters.",
+    "From the silver box to one that screams by itself."
+   ],
+   [
+    "19 kinds of distortion.",
+    "In front of the filter or behind it, with a clean bass if you want one."
+   ]
+  ],
+  "words": "acid bass techno sequencer synth 303"
+ },
+ "cloudwright": {
+  "text": [
+   "Turns sounds into clouds of tiny grains, for pads, drones and film music. Use the 36 built-in sources or two recordings of your own."
+  ],
+  "points": [
+   [
+    "Up to 200 grains a second.",
+    "Set size, spray, spread and shape, forwards or backwards."
+   ],
+   [
+    "Stays in key.",
+    "Octaves, fifths, six scales, or only the keys that you hold."
+   ],
+   [
+    "Plays by itself.",
+    "A drone with 14 chords whose tones wander."
+   ],
+   [
+    "See every grain.",
+    "Each one is drawn as a drop of light."
+   ]
+  ],
+  "words": "granular ambient pad drone texture film synth"
+ },
+ "fretwright": {
+  "text": [
+   "Acoustic and electric guitars that you play from a keyboard, with two calculated hands that know the grips and the strumming."
+  ],
+  "points": [
+   [
+    "21 guitars.",
+    "Steel string, classical, flamenco, twelve strings, archtop, resonator and electric ones."
+   ],
+   [
+    "172 strumming patterns.",
+    "Hold a chord and choose the pattern while you play. Each has seven variations."
+   ],
+   [
+    "Plays like a guitar.",
+    "Hammer-on, slide, palm mute, harmonics, bends and tapping."
+   ],
+   [
+    "Its own amps.",
+    "Five tube amps, four loudspeakers and microphones that can be moved."
+   ]
+  ],
+  "words": "guitar acoustic electric strum nylon steel flamenco"
+ },
+ "lowwright": {
+  "text": [
+   "Electric and upright basses with calculated strings, and a player who knows the lines."
+  ],
+  "points": [
+   [
+    "22 basses.",
+    "16 electric ones, three of them fretless, plus acoustic and upright basses."
+   ],
+   [
+    "148 lines.",
+    "They follow the chord on your keyboard, with seven variations each."
+   ],
+   [
+    "Every way to pluck.",
+    "Fingers, thumb, pick, slap and pop, with ghost notes and slides."
+   ],
+   [
+    "Strings and pickups.",
+    "Eight kinds of strings, 14 kinds of pickups you can move, four to six strings."
+   ]
+  ],
+  "words": "bass guitar upright double bass slap fretless"
+ },
+ "lutewright": {
+  "text": [
+   "Plucked instruments from around the world, from banjo and mandolin to oud, saz and sitar, with their scales, ornaments and rhythms."
+  ],
+  "points": [
+   [
+    "44 instruments.",
+    "Banjos, mandolins, ukuleles, balalaikas, bouzoukis, çifteli, sharki, oud and many more."
+   ],
+   [
+    "58 scales.",
+    "Quarter tones included, with the white keys climbing the scale if you like."
+   ],
+   [
+    "Ornaments that fit.",
+    "Eight kinds that use the neighbour in the chosen scale."
+   ],
+   [
+    "Strings that ring along.",
+    "13 sympathetic strings, up to four drones and an adjustable buzz."
+   ]
+  ],
+  "words": "banjo mandolin ukulele oud saz sitar cifteli balkan world folk"
+ },
+ "stringwright": {
+  "text": [
+   "Bowed strings from a single violin to a full string orchestra. The bow really sticks and slips on a calculated string."
+  ],
+  "points": [
+   [
+    "From solo to orchestra.",
+    "One player, a section of 2 to 16, a quartet or the whole orchestra on one keyboard."
+   ],
+   [
+    "Plays well on a plain keyboard.",
+    "Swells, vibrato and bow changes follow what you play."
+   ],
+   [
+    "All the strokes.",
+    "Long, staccato, spiccato, tremolo, plucked, and struck with the wood."
+   ],
+   [
+    "More than the violin family.",
+    "Fiddles, viols, erhu and sarangi are in it too."
+   ]
+  ],
+  "words": "violin viola cello strings orchestra quartet fiddle"
+ },
+ "windwright": {
+  "text": [
+   "23 wind instruments whose tubes, reeds and breath are calculated, from flute and saxophone to bagpipe and shakuhachi."
+  ],
+  "points": [
+   [
+    "Nine ways to tongue.",
+    "Soft, firm, slap, flutter, breath alone and more."
+   ],
+   [
+    "Breath in it.",
+    "Air and key noise, and a breath between the phrases."
+   ],
+   [
+    "Growls, falls and trills.",
+    "With their length and their time."
+   ],
+   [
+    "One player or six.",
+    "Each with their own time and pitch."
+   ]
+  ],
+  "words": "flute saxophone sax clarinet oboe bassoon recorder woodwind bagpipe"
+ },
+ "brasswright": {
+  "text": [
+   "Brass from one muted trumpet to a big band, with calculated lips, tubes and bells."
+  ],
+  "points": [
+   [
+    "12 instruments.",
+    "Trumpets, cornet, flugelhorn, trombones, French horn, tuba and more."
+   ],
+   [
+    "Whole sections.",
+    "Quintet, big band or orchestra brass, spread over the keyboard."
+   ],
+   [
+    "Mutes.",
+    "Straight, cup, harmon, plunger and bucket, with a wah on wheel, pedal or beat."
+   ],
+   [
+    "A riff machine.",
+    "16 steps with swing that follow the chord you hold."
+   ]
+  ],
+  "words": "trumpet trombone horn tuba brass big band jazz"
+ },
+ "choirwright": {
+  "text": [
+   "A choir that sings what you type. Every singer has their own throat, pitch and vibrato, and nothing is recorded."
+  ],
+  "points": [
+   [
+    "Up to 60 singers.",
+    "Women, men, boys or a mixed choir, or one voice alone."
+   ],
+   [
+    "Type the words.",
+    "Up to 32 syllables in a simple spelling, changed by key or by beat."
+   ],
+   [
+    "Shape the mouth.",
+    "Move tongue, jaw and lips while the choir sings."
+   ],
+   [
+    "Throat singing.",
+    "Choose the overtone that whistles, or play it with other keys."
+   ]
+  ],
+  "words": "choir voice vocal singers opera gospel words"
+ },
+ "drumwright": {
+  "text": [
+   "An acoustic drum kit whose skins, shells, cymbals and snare wires are calculated, so no two hits are the same."
+  ],
+  "points": [
+   [
+    "48 kits, 14 pieces.",
+    "Kick, snare, four toms, hi-hat, crashes, ride, china, splash and percussion."
+   ],
+   [
+    "Hit it anywhere.",
+    "Click on a drum to choose the exact spot, with seven kinds of sticks."
+   ],
+   [
+    "73 grooves.",
+    "Ten ways to play each, 20 fills, and a grid for your own."
+   ],
+   [
+    "A mixer behind it.",
+    "Level, equaliser, compressor and drive for each piece, bleed and eight rooms."
+   ]
+  ],
+  "words": "drums drum kit acoustic snare kick cymbals"
+ },
+ "beatwright": {
+  "text": [
+   "A drum machine with 16 pads that make their own sound, and steps that can do much more than on and off."
+  ],
+  "points": [
+   [
+    "20 ways to make a sound.",
+    "Circuits, sines, noise, struck bars, game chips and a mouth. No samples."
+   ],
+   [
+    "Steps with a will of their own.",
+    "Chance, conditions, repeats, timing, pitch and shifts of the sound."
+   ],
+   [
+    "Starts for you.",
+    "42 written beats and a pattern maker with 12 styles."
+   ],
+   [
+    "Two kits on one slider.",
+    "Move between them while the beat runs."
+   ]
+  ],
+  "words": "drum machine beat hip hop house techno trap electronic drums"
+ },
+ "subwright": {
+  "text": [
+   "Long kicks and basses that stay in tune, for hip hop, trap and electronic music. You feel them on big speakers and still hear them on small ones."
+  ],
+  "points": [
+   [
+    "Always on the note.",
+    "The fall of the pitch ends exactly on the key you play."
+   ],
+   [
+    "Heard on a phone.",
+    "Added overtones let small speakers suggest the low note."
+   ],
+   [
+    "Slides.",
+    "Always, never or only on tied notes, with your own time and curve."
+   ],
+   [
+    "Makes room.",
+    "Ducks on the beat or by silent keys."
+   ]
+  ],
+  "words": "808 sub bass kick trap hip hop"
+ },
+ "malletwright": {
+  "text": [
+   "Two bodies that touch each other, struck, blown or bowed. It plays marimbas and bells, and things that do not exist."
+  ],
+  "points": [
+   [
+    "14 kinds of body.",
+    "Strings, bars, skins, plates, bells, bowls, glass and tubes."
+   ],
+   [
+    "Truly joined.",
+    "A spring ties the two together, so each one changes how the other rings."
+   ],
+   [
+    "Mallet, air or bow.",
+    "From a soft mallet to a roll, a breath or a bow."
+   ],
+   [
+    "Choose the spot.",
+    "Drag the place of the strike and of the ear on the body."
+   ]
+  ],
+  "words": "marimba vibraphone xylophone bells glockenspiel percussion mallet physical modelling"
+ },
+ "palmwright": {
+  "text": [
+   "Hand percussion from many places, and the grooves that belong to it. The strokes are calculated and never quite the same twice."
+  ],
+  "points": [
+   [
+    "18 kinds of instrument.",
+    "Eight play at a time, each with five strokes."
+   ],
+   [
+    "51 grooves.",
+    "With a variation each, in time with your song."
+   ],
+   [
+    "Draw your own.",
+    "64 steps with five strokes in three strengths."
+   ],
+   [
+    "A small mixer.",
+    "Level, side, mute and solo for each instrument."
+   ]
+  ],
+  "words": "percussion conga bongo djembe cajon shaker clave latin drums"
+ },
+ "basswright": {
+  "text": [
+   "A bass amp that keeps the low end clean while the rest distorts."
+  ],
+  "points": [
+   [
+    "Three bands.",
+    "Compress the lows, and choose from eight distortions for each band above."
+   ],
+   [
+    "Nine amps, eight loudspeakers.",
+    "With two different boxes and two microphones at once."
+   ],
+   [
+    "Pedals.",
+    "Gate, compressor, octaver, touch filter, chorus and echo."
+   ],
+   [
+    "Ready to practise.",
+    "Tuner, transpose and metronome are built in."
+   ]
+  ],
+  "words": "bass amp amplifier cabinet distortion di"
+ },
+ "woodwright": {
+  "text": [
+   "Gives the pickup of an acoustic guitar the wood, the air and the microphone back. It does the same for violin, cello, ukulele and more."
+  ],
+  "points": [
+   [
+    "Learns from your instrument.",
+    "Record it once with a microphone, and it learns the difference to the pickup."
+   ],
+   [
+    "39 bodies.",
+    "Calculated from parlour guitar to double bass, if you have no microphone."
+   ],
+   [
+    "Less quack, less feedback.",
+    "Tames the hard attack of a pickup and finds up to six whistling notes."
+   ],
+   [
+    "No delay of its own.",
+    "Made for playing live."
+   ]
+  ],
+  "words": "acoustic guitar pickup piezo body impulse violin preamp live"
+ },
+ "voicewright": {
+  "text": [
+   "Pitch correction from invisible to robotic, for one voice. Let it run by itself, or move the notes along the song by hand."
+  ],
+  "points": [
+   [
+    "Fast or gentle.",
+    "From instant to 800 ms, with small faults and natural vibrato left alone if you like."
+   ],
+   [
+    "Notes you can move.",
+    "Shift, cut, join and mute them, and change their slide, vibrato and throat."
+   ],
+   [
+    "Finds the key.",
+    "One button sets key and scale. There are 38 scales, or make your own."
+   ],
+   [
+    "A mode for playing live.",
+    "Less delay, for singing through it."
+   ]
+  ],
+  "words": "autotune auto tune pitch correction vocal tuning voice singing"
+ },
+ "harmonywright": {
+  "text": [
+   "One voice becomes a group: up to eight more singers, in key, on your chords or frozen in the air."
+  ],
+  "points": [
+   [
+    "Eight voices.",
+    "Each with one to four singers, their own place, throat and vibrato."
+   ],
+   [
+    "Follows your chords.",
+    "From the keyboard, from six stored chords, or from 38 scales."
+   ],
+   [
+    "Sounds like people.",
+    "Pitch, timing and throats differ a little, each with its own knob."
+   ],
+   [
+    "Freeze.",
+    "Hold a sound for ever and keep changing the chord."
+   ]
+  ],
+  "words": "harmony vocal harmonizer choir doubler backing vocals voice"
+ },
+ "vocodewright": {
+  "text": [
+   "A robot that speaks with your voice. Three kinds of vocoder, with a synthesizer and chords inside, so it works without anything else."
+  ],
+  "points": [
+   [
+    "Three kinds.",
+    "8 to 64 bands, a speech model and a talk box."
+   ],
+   [
+    "Brings its own notes.",
+    "Songs of up to eight chords, chords it learns, or your melody moved into the scale."
+   ],
+   [
+    "Its own synthesizer.",
+    "Ten notes with saw, pulse, noise and unison, or a second input instead."
+   ],
+   [
+    "Clear words.",
+    "S and T come from the voice or as noise."
+   ]
+  ],
+  "words": "vocoder robot talk box voice vocal synth"
+ },
+ "bendwright": {
+  "text": [
+   "Bends single notes and whole chords up to three octaves, with a pedal, a wheel or the beat."
+  ],
+  "points": [
+   [
+    "Whole chords.",
+    "Six strings at once, not only single notes."
+   ],
+   [
+    "Two more voices.",
+    "At any distance or in one of 38 scales."
+   ],
+   [
+    "Moves by itself.",
+    "There and back, or up to 16 steps with the beat."
+   ],
+   [
+    "Shards backwards.",
+    "Reversed pieces with pitch and repeats."
+   ]
+  ],
+  "words": "pitch shifter pedal guitar octave harmonizer dive bend"
+ },
+ "eqwright": {
+  "text": [
+   "An equaliser with 24 bands. Each one can also react to the music, and work on left, right, middle or sides."
+  ],
+  "points": [
+   [
+    "Three kinds of phase.",
+    "Without delay, like analogue gear, or linear."
+   ],
+   [
+    "Bands that react.",
+    "Dynamic for each band, even for each single partial, and from a second input."
+   ],
+   [
+    "Match another sound.",
+    "Take the balance from a second track, a WAV file or one of 14 styles."
+   ],
+   [
+    "Draw or grab.",
+    "Draw the curve you want, or take hold of the spectrum itself."
+   ]
+  ],
+  "words": "eq equalizer equaliser dynamic linear phase mixing mastering"
+ },
+ "compwright": {
+  "text": [
+   "A compressor with twelve characters, from clean to pumping, and a big needle that shows what it does."
+  ],
+  "points": [
+   [
+    "12 styles.",
+    "Clean, punch, voice, master, bus, optical, tube and more."
+   ],
+   [
+    "A filter for what it hears.",
+    "Six filters with middle and sides, so the bass does not have to set it off."
+   ],
+   [
+    "Colour.",
+    "Tube, diode, bright or iron, before or after."
+   ],
+   [
+    "Fast and exact.",
+    "Attack from 0.02 ms and up to 20 ms of look-ahead."
+   ]
+  ],
+  "words": "compressor dynamics bus vocal glue mixing opto"
+ },
+ "limitwright": {
+  "text": [
+   "A limiter for the last step of a song. It holds the true peaks and shows how loud the result really is."
+  ],
+  "points": [
+   [
+    "Eight kinds.",
+    "Clear, punch, open, even, loud, dense, glue and safe."
+   ],
+   [
+    "Loudness targets.",
+    "Nine of them, with the distance shown and a button that sets the level."
+   ],
+   [
+    "A clipper in front.",
+    "With its own curve, corner and up to 32 times oversampling."
+   ],
+   [
+    "Ready to export.",
+    "Dither from 8 to 24 bits with four kinds of noise shaping."
+   ]
+  ],
+  "words": "limiter mastering loudness lufs true peak clipper maximizer"
+ },
+ "bandwright": {
+  "text": [
+   "Six bands, each pressed down, lifted, opened and coloured on its own."
+  ],
+  "points": [
+   [
+    "Both ways at once.",
+    "Press down the loud parts and lift the quiet ones in the same band."
+   ],
+   [
+    "A side input for each band.",
+    "A band can listen to another track, or to any other band."
+   ],
+   [
+    "Middle and sides.",
+    "Every band can work on all, the middle or the sides."
+   ],
+   [
+    "Sets itself.",
+    "Listens for a while and puts the lines where they fit."
+   ]
+  ],
+  "words": "multiband compressor ott expander upward mastering dynamics"
+ },
+ "loudwright": {
+  "text": [
+   "Meters, reference tracks and a mastering chain, with an assistant that listens before it changes anything."
+  ],
+  "points": [
+   [
+    "An assistant.",
+    "Listens for 15 seconds and sets the chain for one of 14 kinds of music or for your reference."
+   ],
+   [
+    "Four references.",
+    "Compared at the same loudness, so louder does not win."
+   ],
+   [
+    "All the meters.",
+    "Loudness, true peak, spectrum, spectrogram, stereo and history."
+   ],
+   [
+    "A whole chain.",
+    "Equaliser, dynamics, width, colour and limiter."
+   ]
+  ],
+  "words": "mastering meter loudness lufs reference analyzer spectrum"
+ },
+ "clearwright": {
+  "text": [
+   "Finds harshness, mud and ringing while the music plays, turns down only that and leaves the rest alone."
+  ],
+  "points": [
+   [
+    "Follows the sound.",
+    "It looks for what sticks out at every moment, instead of cutting a fixed spot."
+   ],
+   [
+    "You say where.",
+    "Eight points make it more or less eager in each part of the spectrum."
+   ],
+   [
+    "Hear what goes.",
+    "Listen only to what is taken away."
+   ],
+   [
+    "Three ways to work.",
+    "Best quality, linear phase, or no delay at all."
+   ]
+  ],
+  "words": "resonance suppressor harsh de-harsh spectral dynamic eq mud"
+ },
+ "duckwright": {
+  "text": [
+   "Moves one track out of the way of another, only where they clash. The voice gets its place, and the guitars stay loud everywhere else."
+  ],
+  "points": [
+   [
+    "Band by band.",
+    "16 to 128 bands, or as fine as the spectrum."
+   ],
+   [
+    "Drag the range.",
+    "Choose in the picture which part may give way, and weigh it with 32 bars."
+   ],
+   [
+    "Also upwards.",
+    "It can lift along or fill the gaps instead of cutting."
+   ],
+   [
+    "No delay.",
+    "A live mode without any added delay."
+   ]
+  ],
+  "words": "sidechain ducking unmask masking spectral vocal mixing"
+ },
+ "esswright": {
+  "text": [
+   "Softens sharp s sounds, breaths and pops of a voice, and leaves the rest alone."
+  ],
+  "points": [
+   [
+    "Two bands.",
+    "Placed freely, each with its own settings."
+   ],
+   [
+    "Only when needed.",
+    "Threshold, ratio and range decide how much is taken."
+   ],
+   [
+    "Not only for voices.",
+    "A mode for cymbals, guitars and whole mixes."
+   ],
+   [
+    "Hear what goes.",
+    "Listen to what triggers it, or to what is taken away."
+   ]
+  ],
+  "words": "de-esser deesser sibilance vocal voice breath pop"
+ },
+ "punchwright": {
+  "text": [
+   "Shapes the beginning and the tail of every hit, however loud it was played."
+  ],
+  "points": [
+   [
+    "Attack and sustain.",
+    "24 dB more or less for each, in one to four bands."
+   ],
+   [
+    "Drums under your drums.",
+    "Every hit can play one of eight calculated drums, or send a note."
+   ],
+   [
+    "Less bleed.",
+    "A gate that looks ahead, with its own filters."
+   ],
+   [
+    "See every hit.",
+    "The wave before and after, running or standing still."
+   ]
+  ],
+  "words": "transient shaper drums attack sustain trigger replacer punch"
+ },
+ "widewright": {
+  "text": [
+   "Makes a sound wide without losing it in mono, and gives everything its place."
+  ],
+  "points": [
+   [
+    "Four bands.",
+    "Each with its own width, and a mono bass with its own border."
+   ],
+   [
+    "Stereo out of mono.",
+    "Four ways, and the mono sum stays as it was."
+   ],
+   [
+    "Around the head.",
+    "Place a sound as two ears would hear it."
+   ],
+   [
+    "Watches for you.",
+    "A guard pulls the width in when left and right cancel each other."
+   ]
+  ],
+  "words": "stereo width widener imager mono pan"
+ },
+ "exciterwright": {
+  "text": [
+   "Sparkle, air and deep notes for sounds that are too dull."
+  ],
+  "points": [
+   [
+    "New overtones.",
+    "Tube, tape, iron or diode, for each of four bands."
+   ],
+   [
+    "Air.",
+    "Lifts the quiet detail at the top and stays calm on s sounds."
+   ],
+   [
+    "Bass for small speakers.",
+    "Adds the overtones that let you hear a low note without a big speaker."
+   ],
+   [
+    "Compare fairly.",
+    "A switch keeps the loudness the same."
+   ]
+  ],
+  "words": "exciter saturation air bass enhancer harmonics sparkle"
+ },
+ "hallwright": {
+  "text": [
+   "Rooms, halls, plates and springs, and spaces that nobody could build."
+  ],
+  "points": [
+   [
+    "28 spaces.",
+    "From a small room to cathedral, cave, canyon and tunnel, in the sound of today or of older decades."
+   ],
+   [
+    "Draw the decay.",
+    "Six points decide how long lows and highs ring, up to 60 seconds or for ever."
+   ],
+   [
+    "Two voices that climb.",
+    "Shift the pitch in the echo, once or higher each time."
+   ],
+   [
+    "Your own recordings.",
+    "Load an impulse response and bend it, or let a space decay like it."
+   ]
+  ],
+  "words": "reverb room hall plate spring shimmer convolution ambience"
+ },
+ "echowright": {
+  "text": [
+   "Echoes from tape, oil, buckets, bits and radios. Each of the 36 machines wears out in its own way."
+  ],
+  "points": [
+   [
+    "36 machines.",
+    "Tape, drum, oil can, bucket brigade, digital, telephone, radio and more."
+   ],
+   [
+    "Up to 16 heads.",
+    "Place each one on the band, with its own level, side and tone."
+   ],
+   [
+    "In time, but not stiff.",
+    "From 1/32 to four bars, with swing, rush and drag."
+   ],
+   [
+    "Lets it run away.",
+    "Turn it past 100 % and it sings by itself, with a limit on how loud it gets."
+   ]
+  ],
+  "words": "delay echo tape dub ping pong analog digital"
+ },
+ "tapewright": {
+  "text": [
+   "What time does to tape, vinyl, radios and files, in nine parts that you can put in any order."
+  ],
+  "points": [
+   [
+    "31 kinds of noise.",
+    "Vinyl, shellac, tape, film, radio, rain, fire and sea, all calculated."
+   ],
+   [
+    "A whole tape machine.",
+    "With hysteresis, bias, head bump and four tapes."
+   ],
+   [
+    "One curve moves it all.",
+    "Draw it once, and every part follows as much as you like."
+   ],
+   [
+    "Tape stop.",
+    "On one key, with its own times."
+   ]
+  ],
+  "words": "lo-fi lofi vinyl tape wobble noise retro cassette saturation"
+ },
+ "satwright": {
+  "text": [
+   "A furnace for sound, with 44 ways to melt it, from warm to broken."
+  ],
+  "points": [
+   [
+    "Up to six bands.",
+    "Each with its own style, drive, bias and side."
+   ],
+   [
+    "Draw your own curve.",
+    "Or start from any of the others and bend it."
+   ],
+   [
+    "26 bodies.",
+    "Small speakers, boxes and tubes, with size and mix."
+   ],
+   [
+    "Same loudness.",
+    "It stays within 2 dB, so you hear the colour and not the level."
+   ]
+  ],
+  "words": "distortion saturation overdrive multiband tube warmth fuzz"
+ },
+ "rotorwright": {
+  "text": [
+   "The speaker of the old organs, with a turning horn and a turning drum, cut open so that you can look inside."
+  ],
+  "points": [
+   [
+    "Ten cabinets.",
+    "Tall and low walnut, open back, stage box, small horns and more, with eight amplifiers."
+   ],
+   [
+    "Four microphones.",
+    "Drag them around on the floor plan."
+   ],
+   [
+    "Speeds up like the real one.",
+    "Own speeds and own times for horn and drum, and a brake."
+   ],
+   [
+    "Vibrato and tremolo.",
+    "The scanner of an organ and five kinds of tremolo."
+   ]
+  ],
+  "words": "rotary speaker organ tremolo vibrato guitar"
+ },
+ "pumpwright": {
+  "text": [
+   "Volume, place, filter and width that follow a curve you draw, in time with the beat. Good for pumping without a compressor."
+  ],
+  "points": [
+   [
+    "87 ready curves.",
+    "Or draw your own with up to 64 points."
+   ],
+   [
+    "Up to six bands.",
+    "Each with its own curve, so the bass can pump while the top stays."
+   ],
+   [
+    "Eight sets.",
+    "Switch between them by hand, with notes or on every round."
+   ],
+   [
+    "Starts when you say.",
+    "On the beat, on notes, or on strokes in this track or another one."
+   ]
+  ],
+  "words": "sidechain pumping ducking volume shaper lfo tool edm gate"
+ },
+ "filterwright": {
+  "text": [
+   "Two filters with 28 circuits, and cables for everything that can move them."
+  ],
+  "points": [
+   [
+    "28 kinds.",
+    "Ladder, diode, clean, notch, bell, formant and more, combined in six ways."
+   ],
+   [
+    "12 cables.",
+    "Pull them from socket to socket to connect curves, steps, followers and knobs."
+   ],
+   [
+    "32 steps.",
+    "A sequencer and two drawn curves, in time with your song."
+   ],
+   [
+    "Play it.",
+    "An XY pad, and filters that follow the keys exactly."
+   ]
+  ],
+  "words": "filter auto wah sweep ladder sequencer modulation"
+ },
+ "phasewright": {
+  "text": [
+   "Phasers, flangers and choruses, any two at a time."
+  ],
+  "points": [
+   [
+    "16 machines.",
+    "Six phasers, four flangers and six choruses with ensemble and vibrato."
+   ],
+   [
+    "Through zero.",
+    "The flanger really passes the dry sound, as with two tapes."
+   ],
+   [
+    "Rises for ever.",
+    "Phaser and flanger can climb or fall without end."
+   ],
+   [
+    "Keeps the bass.",
+    "Everything below a border up to 1200 Hz stays untouched."
+   ]
+  ],
+  "words": "phaser flanger chorus vibrato modulation ensemble"
+ },
+ "glitchwright": {
+  "text": [
+   "Cuts the sound into steps and puts it back differently: stutters, reverses, tape stops and jumps, painted into a grid."
+  ],
+  "points": [
+   [
+    "13 lanes, up to 64 steps.",
+    "Every block has its own value, pulled up or down."
+   ],
+   [
+    "12 scenes.",
+    "Change them with keys, by themselves or by chance."
+   ],
+   [
+    "Makes patterns.",
+    "Seven styles in five sizes, for one lane or all."
+   ],
+   [
+    "Clean cuts.",
+    "Every edge is faded, so nothing clicks."
+   ]
+  ],
+  "words": "glitch stutter reverse tape stop slicer beat repeat effects"
+ },
+ "gatewright": {
+  "text": [
+   "A gate that hears the difference between drums, and with it a noise remover, a step gate and a tremolo."
+  ],
+  "points": [
+   [
+    "Tells drums apart.",
+    "A map shows every stroke. Draw a frame, and only what lies in it opens the gate."
+   ],
+   [
+    "Removes noise and hum.",
+    "Learns the noise, or finds it without learning."
+   ],
+   [
+    "Chops chords.",
+    "2 to 32 steps, and five strings that ring along."
+   ],
+   [
+    "Tremolo.",
+    "With a shape you draw, in time or free."
+   ]
+  ],
+  "words": "gate noise gate noise reduction hum trance gate tremolo drums"
  }
 }

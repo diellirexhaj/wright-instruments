@@ -30,9 +30,9 @@ main > section { padding: 72px 0 0 }
 .facts { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); padding: 0; margin: 64px 0 0; border-block: 1px solid var(--line) }
 .facts li { padding: 20px 16px 20px 0; color: var(--dim); font-size: 15px } .facts b { display: block; color: var(--ink); font-weight: 500; font-size: 22px }
 .text p { max-width: 68ch; font-size: 19px; margin: 0 0 16px }
-.points { list-style: none; padding: 0; margin: 32px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px 48px } .points strong { display: block; font-weight: 500 } .points li { color: var(--dim) } .points strong { color: var(--ink) }
+.points { list-style: none; padding: 0; margin: 32px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 28px 64px } .points strong { display: block; font-weight: 500 } .points li { color: var(--dim) } .points strong { color: var(--ink) }
 .lists { columns: 3 300px; column-gap: 48px } .lists section { break-inside: avoid; padding-bottom: 26px } .lists p { margin: 0; color: var(--dim); font-size: 15px } .lists h3 span { color: var(--mark); font-weight: 400; margin-left: 4px }
-.compare p, .compare ul { max-width: 80ch } .compare h3 { margin-top: 32px } .compare li { margin-bottom: 8px }
+.compare p, .compare ul { max-width: 80ch; overflow-wrap: anywhere } .compare h3 { margin-top: 32px } .compare li { margin-bottom: 8px }
 .wide { overflow-x: auto; margin: 24px 0 } table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 15px } th, td { text-align: left; vertical-align: top; padding: 12px 20px 12px 0; border-bottom: 1px solid var(--line) } th { font-weight: 500 }
 code { font-size: .9em } .small { font-size: 14px; color: var(--dim); overflow-wrap: anywhere }
 .pack { text-align: center; margin-top: 88px; background: var(--panel); border-radius: 12px; padding: 56px 24px !important } .pack p { max-width: 62ch; margin-inline: auto } .pack .small { margin-top: 28px }

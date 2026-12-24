@@ -33,7 +33,7 @@ def look(c):
     ink = c["ink"] if contrast(c["ink"], c["back"]) >= 7 else ("#ffffff" if tone(c["back"]) < 0.2 else "#111111")
     worst = c["panel"] if contrast(ink, c["panel"]) < contrast(ink, c["back"]) else c["back"]
     if contrast(ink, c["panel"]) < 5: c = {**c, "panel": blend(c["back"], ink, 0.07)}; worst = c["panel"]
-    on = "#111111" if contrast("#111111", c["accent"]) > contrast("#ffffff", c["accent"]) else "#ffffff"
+    on = "#000000" if contrast("#000000", c["accent"]) > contrast("#ffffff", c["accent"]) else "#ffffff"
     return (f"--back:{c['back']};--panel:{c['panel']};--ink:{ink};--dim:{readable(c['dim'], worst, ink)};"
             f"--accent:{c['accent']};--mark:{readable(c['accent'], worst, ink)};--on:{on};--line:{blend(c['back'], ink, 0.18)}")
 
@@ -79,7 +79,21 @@ def markdown(text):
 OPEN = '<svg class="open" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 20.6a9.6 9.6 0 1 1 5.6 0L12.9 15a3.2 3.2 0 1 0-1.8 0z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>'
 
 
-def page(title, about, path, style, body, picture):
+PERSON = {"@type": "Person", "@id": "https://diellirexhaj.pages.dev/#person", "name": "Dielli Rexhaj", "url": "https://diellirexhaj.pages.dev/",
+          "sameAs": ["https://github.com/diellirexhaj", "https://www.linkedin.com/in/dielli-rexhaj-3352b7411"]}
+
+
+def data(name, about, path, picture, version):
+    """What search engines read: the plugin, that it is free, and who made it."""
+    d = {"@context": "https://schema.org", "@type": "SoftwareApplication", "@id": f"{HOME}{path}#app", "name": name, "url": HOME + path, "description": about,
+         "applicationCategory": "MultimediaApplication", "applicationSubCategory": "Music plugin", "operatingSystem": "Windows, macOS, Linux", "softwareVersion": version,
+         "image": HOME + picture, "downloadUrl": GET, "sameAs": REPO, "license": REPO + "/blob/main/LICENSE", "isAccessibleForFree": True,
+         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": PERSON}
+    if path: d["isPartOf"] = {"@type": "WebSite", "name": "Wright Instruments", "url": HOME}
+    return json.dumps(d, ensure_ascii=False).replace("</", "<\\/")
+
+
+def page(title, about, path, style, body, picture, version="0.1.0"):
     up = "../" if path else "./"
     return f"""<!doctype html>
 <html lang="en">
@@ -97,7 +111,9 @@ def page(title, about, path, style, body, picture):
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="{HOME}{path}">
 <link rel="icon" href="{up}icon.svg" type="image/svg+xml">
+<link rel="author" href="https://diellirexhaj.pages.dev/">
 <link rel="stylesheet" href="{up}style.css">
+<script type="application/ld+json">{data(title.split(":")[0], about, path, picture, version)}</script>
 </head>
 <body style="{style}">
 <a class="skip" href="#main">Skip to the content</a>
@@ -112,7 +128,7 @@ def page(title, about, path, style, body, picture):
 
 
 def card(p, up):
-    return (f'<a class="card" href="{up}{p["id"]}/" style="{look(p["colors"])}" data-find="{e((p["name"] + " " + p["tagline"]).lower())}">'
+    return (f'<a class="card" href="{up}{p["id"]}/" style="{look(p["colors"])}" data-find="{e(" ".join((p["name"], p["tagline"], p.get("words", ""))).lower())}">'
             f'<img src="{up}pictures/{p["id"]}-small.webp" alt="" loading="lazy" width="560" height="360"><span class="name">{e(p["name"])}</span><span class="tag">{e(p["tagline"])}</span></a>')
 
 
@@ -143,7 +159,7 @@ def plugin(p, near, about):
 <section class="compare"><h2>Next to {inline(against.group(1)) if against else "the paid ones"}</h2>{markdown(checklist)}</section>
 {PACK}
 <section><h2>More like this</h2><div class="cards">{"".join(card(q, "../") for q in near)}</div></section>"""
-    return page(f'{p["name"]}: free VST3 and CLAP plugin', f'{p["tagline"]}. Free, open source, {sounds} ready sounds, for Windows, macOS and Linux.', p["id"] + "/", look(p["colors"]), body, f'pictures/{p["id"]}.webp')
+    return page(f'{p["name"]}: free VST3 and CLAP plugin', f'{p["tagline"]}. Free, open source, {sounds} ready sounds, for Windows, macOS and Linux. Created by Dielli Rexhaj.', p["id"] + "/", look(p["colors"]), body, f'pictures/{p["id"]}.webp')
 
 
 def ampwright(near, about, colors):
@@ -155,7 +171,7 @@ def ampwright(near, about, colors):
 <section class="text"><h2>What it does</h2>{"".join(f"<p>{e(t)}</p>" for t in a["text"])}<ul class="points">{"".join(f"<li><strong>{e(h)}</strong> {e(t)}</li>" for h, t in a["points"])}</ul></section>
 {PACK}
 <section><h2>More like this</h2><div class="cards">{"".join(card(q, "../") for q in near)}</div></section>"""
-    return page("Ampwright: free guitar amp sim and plugin", a["tagline"], "ampwright/", look(colors), body, "pictures/ampwright.webp")
+    return page("Ampwright: free guitar amp sim and plugin", a["tagline"] + " Free and open source, created by Dielli Rexhaj.", "ampwright/", look(colors), body, "pictures/ampwright.webp", "0.3.0")
 
 
 def main():
@@ -163,8 +179,9 @@ def main():
     about = json.loads((SITE / "about.json").read_text("utf8"))
     groups = re.findall(r'Group \{\s*name: "([^"]+)",\s*about: "([^"]+)",\s*all: wright_(\w+)::ALL', (ROOT / "crates/app/src/catalog.rs").read_text("utf8"))
     assert {g[2] for g in groups} == {p["group"] for p in plugins}, "a group is missing"
+    for p in plugins: p["words"] = about[p["id"]]["words"]
     dark = {"back": "#0b0b0d", "panel": "#17171a", "ink": "#f4f4f5", "dim": "#a3a3ab", "accent": "#f4f4f5", "line": "#2a2a30"}
-    amp = {"id": "ampwright", "name": "Ampwright", "tagline": about["ampwright"]["tagline"], "colors": {**dark, "back": "#101014", "accent": "#e0a03c"}}
+    amp = {"id": "ampwright", "name": "Ampwright", "tagline": about["ampwright"]["tagline"], "words": about["ampwright"]["words"], "colors": {**dark, "back": "#101014", "accent": "#e0a03c"}}
     if DIST.exists(): shutil.rmtree(DIST)
     shutil.copytree(SITE / "pictures", DIST / "pictures")
     shutil.copytree(ROOT / "crates/core/assets/fonts", DIST / "fonts")
@@ -179,14 +196,14 @@ def main():
     shelves = f'<section class="group"><h3>Guitar amp</h3><p>The amps, pedals and cabinets of 487 songs</p><div class="cards">{card(amp, "./")}</div></section>'
     shelves += "".join(f'<section class="group"><h3>{e(n)}</h3><p>{e(t)}</p><div class="cards">{"".join(card(p, "./") for p in plugins if p["group"] == c)}</div></section>' for n, t, c in groups)
     body = f"""<section class="hero home"><h1>52 plugins for making music. One free pack.</h1>
-<p class="lead">Pianos, organs, synths, strings, guitars, drums, and the effects to mix them. With an app for playing right away.</p>
+<p class="lead">Pianos, organs, synths, strings, guitars, drums, and the effects to mix them. With an app for playing right away. Created by <a href="https://diellirexhaj.pages.dev/">Dielli Rexhaj</a>.</p>
 <p class="actions"><a class="button" href="{GET}">Download the pack</a><a class="plain" href="#plugins">See every plugin</a></p>
 <div class="trio" aria-hidden="true"><img src="pictures/wavewright.webp" alt=""><img src="pictures/tinewright.webp" alt=""><img src="pictures/hammerwright.webp" alt=""></div></section>
 <ul class="facts"><li><b>{total:,}</b> ready sounds</li><li><b>487</b> songs in the guitar amp</li><li><b>VST3, CLAP, app</b> Windows, macOS, Linux</li><li><b>Free</b> nothing locked</li></ul>
 <section id="plugins"><div class="find"><h2>Every plugin has its own page</h2><label>Search <input id="find" type="search" placeholder="piano, reverb, bass" autocomplete="off"></label></div><p id="none" hidden>No plugin fits. Try another word.</p>{shelves}</section>
 {PACK.replace("It holds this plugin, the other 51 and the app", "It holds all 52 plugins and the app")}
 <script src="find.js" defer></script>"""
-    (DIST / "index.html").write_text(page("Wright Instruments: 52 free music plugins in one pack", "Free, open-source instruments and effects as VST3, CLAP and app: pianos, organs, synths, strings, guitars, drums, mixing and vocals.", "", look(dark), body, "pictures/hammerwright.webp"), "utf8")
+    (DIST / "index.html").write_text(page("Wright Instruments: 52 free music plugins in one pack", "Free, open-source instruments and effects as VST3, CLAP and app: pianos, organs, synths, strings, guitars, drums, mixing and vocals. Created by Dielli Rexhaj.", "", look(dark), body, "pictures/hammerwright.webp"), "utf8")
     urls = [""] + [p["id"] + "/" for p in plugins] + ["ampwright/"]
     (DIST / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + "".join(f"<url><loc>{HOME}{u}</loc></url>" for u in urls) + "</urlset>\n", "utf8")
     print(len(urls), "pages")
