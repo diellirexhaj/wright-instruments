@@ -1,0 +1,47 @@
+@font-face { font-family: Inter; src: url(fonts/Inter-Regular.ttf); font-weight: 400; font-display: swap }
+@font-face { font-family: Inter; src: url(fonts/Inter-Medium.ttf); font-weight: 500 700; font-display: swap }
+@font-face { font-family: Display; src: url(fonts/InterDisplay-Light.ttf); font-display: swap }
+* { box-sizing: border-box }
+html { scroll-behavior: smooth; scroll-padding-top: 80px }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+body { margin: 0; background: var(--back); color: var(--ink); font: 400 17px/1.6 Inter, system-ui, sans-serif }
+a { color: var(--mark) }
+:focus-visible { outline: 2px solid var(--mark); outline-offset: 3px }
+.skip { position: absolute; left: -999px } .skip:focus { left: 16px; top: 16px; z-index: 9; background: var(--back); padding: 8px }
+.bar { position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px max(24px, calc(50vw - 600px)); background: var(--back); border-bottom: 1px solid var(--line) }
+.bar a { color: var(--ink); text-decoration: none } .brand { font-weight: 500; white-space: nowrap }
+nav { display: flex; align-items: center; gap: 24px; font-size: 15px } nav a:hover { text-decoration: underline }
+.open { width: 1.15em; height: 1.15em; vertical-align: -.2em; margin-right: 6px }
+main, footer { max-width: 1200px; margin: auto; padding: 0 24px }
+h1, h2 { font-family: Display, Inter, sans-serif; font-weight: 300; letter-spacing: -.02em; line-height: 1.08; margin: 0; text-wrap: balance }
+h1 { font-size: clamp(44px, 8vw, 104px) } h2 { font-size: clamp(30px, 4vw, 46px); margin-bottom: 24px }
+h3 { font-weight: 500; font-size: 18px; margin: 0 0 6px }
+main > section { padding: 72px 0 0 }
+.hero { text-align: center; padding-top: 72px !important }
+.version { margin: 14px 0 0; font-size: 15px; color: var(--mark) }
+.lead { font-size: clamp(18px, 2vw, 22px); color: var(--dim); max-width: 44ch; margin: 18px auto 0; text-wrap: balance }
+.actions { display: flex; gap: 28px; align-items: center; justify-content: center; flex-wrap: wrap; margin: 30px 0 0 }
+.button, .bar .button { background: var(--accent); color: var(--on); text-decoration: none; font-weight: 500; padding: 13px 26px; border-radius: 6px; display: inline-block }
+.button:hover { filter: brightness(1.08) } .bar .small-button { padding: 7px 16px }
+.shot { display: block; width: 100%; max-width: 1040px; height: auto; margin: 56px auto 0; border-radius: 8px; box-shadow: 0 30px 80px #0006 }
+.home h1 { font-size: clamp(40px, 6.4vw, 84px); max-width: 15ch; margin: auto }
+.trio { display: grid; grid-template-columns: repeat(12, 1fr); margin-top: 60px } .trio img { width: 100%; height: auto; border-radius: 8px; box-shadow: 0 24px 70px #000a; grid-row: 1; align-self: center }
+.trio img:nth-child(1) { grid-column: 1 / 7 } .trio img:nth-child(2) { grid-column: 7 / 13 } .trio img:nth-child(3) { grid-column: 3 / 11; z-index: 1 }
+.facts { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); padding: 0; margin: 64px 0 0; border-block: 1px solid var(--line) }
+.facts li { padding: 20px 16px 20px 0; color: var(--dim); font-size: 15px } .facts b { display: block; color: var(--ink); font-weight: 500; font-size: 22px }
+.text p { max-width: 68ch; font-size: 19px; margin: 0 0 16px }
+.points { list-style: none; padding: 0; margin: 32px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px 48px } .points strong { display: block; font-weight: 500 } .points li { color: var(--dim) } .points strong { color: var(--ink) }
+.lists { columns: 3 300px; column-gap: 48px } .lists section { break-inside: avoid; padding-bottom: 26px } .lists p { margin: 0; color: var(--dim); font-size: 15px } .lists h3 span { color: var(--mark); font-weight: 400; margin-left: 4px }
+.compare p, .compare ul { max-width: 80ch } .compare h3 { margin-top: 32px } .compare li { margin-bottom: 8px }
+.wide { overflow-x: auto; margin: 24px 0 } table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 15px } th, td { text-align: left; vertical-align: top; padding: 12px 20px 12px 0; border-bottom: 1px solid var(--line) } th { font-weight: 500 }
+code { font-size: .9em } .small { font-size: 14px; color: var(--dim); overflow-wrap: anywhere }
+.pack { text-align: center; margin-top: 88px; background: var(--panel); border-radius: 12px; padding: 56px 24px !important } .pack p { max-width: 62ch; margin-inline: auto } .pack .small { margin-top: 28px }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px }
+.card { display: flex; flex-direction: column; background: var(--panel); color: var(--ink); text-decoration: none; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); padding-bottom: 16px; transition: transform .15s } .card:hover { transform: translateY(-3px) }
+@media (prefers-reduced-motion: reduce) { .card { transition: none } }
+.card img { width: 100%; height: auto; aspect-ratio: 1040 / 662; object-fit: cover } .card span { padding: 0 16px } .card .name { font-weight: 500; font-size: 19px; margin-top: 14px } .card .tag { color: var(--dim); font-size: 14px; line-height: 1.45; margin-top: 2px }
+.find { display: flex; justify-content: space-between; align-items: end; gap: 24px; flex-wrap: wrap } .find h2 { margin: 0 } .find input { font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 9px 14px; margin-left: 10px; width: 240px } .find input::placeholder { color: var(--dim) }
+.group { padding-top: 44px } .group h3 { font-size: 22px; margin: 0 } .group > p { color: var(--dim); margin: 0 0 18px }
+footer { padding-block: 72px 48px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 32px; font-size: 15px; color: var(--dim) } footer p + p a { margin-left: 20px } footer p + p a:first-child { margin-left: 0 }
+[hidden] { display: none !important }
+@media (max-width: 720px) { body { font-size: 16px } nav { gap: 16px } nav a:first-child, .source { display: none } .facts { grid-template-columns: 1fr 1fr } main > section { padding-top: 56px } .shot { margin-top: 36px } .cards { grid-template-columns: 1fr 1fr; gap: 12px } .card .tag { display: none } .card span { padding-inline: 12px } .trio img:nth-child(3) { grid-column: 2 / 12 } .find input { width: 100%; margin: 6px 0 0 } .find label { width: 100% } }

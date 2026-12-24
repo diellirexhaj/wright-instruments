@@ -1,0 +1,52 @@
+{
+ "ampwright": {
+  "tagline": "A guitar amp that knows 487 songs. Search for a song, pick the part you want to play, and plug in.",
+  "facts": [
+   [
+    "487",
+    "songs by 254 artists"
+   ],
+   [
+    "1,165",
+    "guitar parts"
+   ],
+   [
+    "Amp and effects",
+    "VST3, CLAP and app"
+   ],
+   [
+    "Free",
+    "nothing locked"
+   ]
+  ],
+  "text": [
+   "Every guitar part of a song has its own tone: the amp, the pedals, the cabinet and the settings. No song in mind? There are 132 general tones as well."
+  ],
+  "points": [
+   [
+    "Knows your guitar.",
+    "Tell it which pickups you have, and it moves the signal towards the pickup the tone was made for."
+   ],
+   [
+    "Switches while you play.",
+    "Put the parts of a song in order and go through them with the keyboard or a foot switch. Echoes ring out over the change."
+   ],
+   [
+    "Plays in another tuning.",
+    "Leave the guitar in standard, and it comes out in E flat, D or C standard."
+   ],
+   [
+    "Lets you change everything.",
+    "Ten amps, eight pedals, nine cabinets, four microphones, equaliser, modulation, echoes and reverbs. Your own impulse responses work too."
+   ],
+   [
+    "Holds notes.",
+    "The sustainer keeps a single note ringing as long as your finger stays down, and follows bends and vibrato."
+   ],
+   [
+    "Is open about its sources.",
+    "Every part says whether its gear is documented, reported by magazines, or our estimate, with links."
+   ]
+  ]
+ }
+}
