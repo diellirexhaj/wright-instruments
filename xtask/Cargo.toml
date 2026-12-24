@@ -1,0 +1,27 @@
+[package]
+name = "xtask"
+description = "Repository chores of Wright Instruments: bundling and checking the plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+libloading = "0.9.1"
+tempfile = "3.27.0"
+vst3 = "0.3.0"
+
+[target.'cfg(windows)'.dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true

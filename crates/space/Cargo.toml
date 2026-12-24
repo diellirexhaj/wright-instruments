@@ -1,0 +1,22 @@
+[package]
+name = "wright-space"
+description = "Echoes, rooms, tape and colour"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wright-dsp.workspace = true
+wright-core.workspace = true
+
+[features]
+pictures = ["wright-core/pictures"]
+
+[lints]
+workspace = true
+
+[[example]]
+name = "bench-space"
+required-features = ["pictures"]

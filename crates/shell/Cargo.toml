@@ -1,0 +1,22 @@
+[package]
+name = "wright-shell"
+description = "Makes VST3 and CLAP plugins out of Wright instruments"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wright-core.workspace = true
+nice-plug.workspace = true
+nice-plug-egui.workspace = true
+egui.workspace = true
+serde_json = "1.0.157"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+
+[lints]
+workspace = true

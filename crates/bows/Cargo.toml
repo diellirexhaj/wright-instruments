@@ -1,0 +1,25 @@
+[package]
+name = "wright-bows"
+description = "Bowed strings, winds and voices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wright-dsp.workspace = true
+wright-core.workspace = true
+
+[features]
+pictures = ["wright-core/pictures"]
+
+[lints]
+workspace = true
+
+[[example]]
+name = "bench-bows"
+required-features = ["pictures"]
+
+[[example]]
+name = "lab"

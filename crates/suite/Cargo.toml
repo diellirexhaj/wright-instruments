@@ -1,0 +1,30 @@
+[package]
+name = "wright-suite"
+description = "All Wright instruments in one VST3 and CLAP file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "wright_suite"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wright-core.workspace = true
+wright-shell.workspace = true
+wright-bows.workspace = true
+wright-drums.workspace = true
+wright-keys.workspace = true
+wright-mix.workspace = true
+wright-plucked.workspace = true
+wright-polish.workspace = true
+wright-rhythm.workspace = true
+wright-space.workspace = true
+wright-synths.workspace = true
+wright-voice.workspace = true
+nice-plug.workspace = true
+
+[lints]
+workspace = true

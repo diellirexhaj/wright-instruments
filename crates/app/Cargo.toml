@@ -1,0 +1,60 @@
+[package]
+name = "wright-app"
+description = "All Wright instruments and effects in one small program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "wright-instruments"
+path = "src/main.rs"
+
+[dependencies]
+wright-core.workspace = true
+wright-dsp.workspace = true
+wright-keys = { workspace = true, optional = true }
+wright-drums = { workspace = true, optional = true }
+wright-plucked = { workspace = true, optional = true }
+wright-bows = { workspace = true, optional = true }
+wright-synths = { workspace = true, optional = true }
+wright-mix = { workspace = true, optional = true }
+wright-polish = { workspace = true, optional = true }
+wright-voice = { workspace = true, optional = true }
+wright-space = { workspace = true, optional = true }
+wright-rhythm = { workspace = true, optional = true }
+cpal = "0.18.2"
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "glow", "wayland", "x11"] }
+hound = "3.5.1"
+midir = "0.11.2"
+png = "0.18.1"
+rfd = "0.18.0"
+rtrb = "0.4.1"
+serde_json = "1.0.157"
+
+[target.'cfg(windows)'.dependencies]
+wright-wasapi = { path = "../wasapi" }
+
+# For the icon of the program file.
+[build-dependencies]
+png = "0.18.1"
+
+[features]
+default = ["keys", "drums", "plucked", "bows", "synths", "mix", "polish", "voice", "space", "rhythm"]
+keys = ["dep:wright-keys"]
+drums = ["dep:wright-drums"]
+plucked = ["dep:wright-plucked"]
+bows = ["dep:wright-bows"]
+synths = ["dep:wright-synths"]
+mix = ["dep:wright-mix"]
+polish = ["dep:wright-polish"]
+voice = ["dep:wright-voice"]
+space = ["dep:wright-space"]
+rhythm = ["dep:wright-rhythm"]
+# Draws the screens into files without opening a window, see `--pictures`.
+pictures = ["wright-core/pictures"]
+
+[lints]
+workspace = true

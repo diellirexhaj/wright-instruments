@@ -1,0 +1,27 @@
+WRIGHT INSTRUMENTS
+
+The app needs no installation. It is the file "wright-instruments" (on macOS "Wright Instruments").
+
+All instruments and effects are in one plugin file. Copy one of the two, whichever format your
+music program uses, and let the program search for new plugins. It then lists every instrument
+and effect by its own name:
+
+  Windows   Wright Instruments.vst3   to   C:\Program Files\Common Files\VST3
+            Wright Instruments.clap   to   C:\Program Files\Common Files\CLAP
+  macOS     Wright Instruments.vst3   to   ~/Library/Audio/Plug-Ins/VST3
+            Wright Instruments.clap   to   ~/Library/Audio/Plug-Ins/CLAP
+  Linux     Wright Instruments.vst3   to   ~/.vst3
+            Wright Instruments.clap   to   ~/.clap
+
+The files are not signed with a paid certificate, so the first start needs a yes from you:
+
+  Windows   "Windows protected your PC": More info, then Run anyway.
+  macOS     Open the app once, then System Settings, Privacy & Security, Open Anyway.
+            For the plugin, run this in Terminal after copying it:
+            xattr -dr com.apple.quarantine "$HOME/Library/Audio/Plug-Ins/VST3/Wright Instruments.vst3"
+
+To play with a digital piano or another keyboard, connect it by USB before you start the app and
+choose it under MIDI. If you hear the piano twice, turn its own sound off ("Local control off"
+in its menu) or turn its volume down.
+
+Help and source code: https://github.com/diellirexhaj/wright-instruments
