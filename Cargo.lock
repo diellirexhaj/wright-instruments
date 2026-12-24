@@ -4421,6 +4421,7 @@ name = "wright-suite"
 version = "0.1.0"
 dependencies = [
  "nice-plug",
+ "serde_json",
  "wright-bows",
  "wright-core",
  "wright-drums",
