@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/diellirexhaj/wright-instruments"
+rust-version = "1.95"
+
+[workspace.dependencies]
+wright-dsp = { path = "crates/dsp" }
+wright-core = { path = "crates/core" }
+wright-shell = { path = "crates/shell" }
+wright-keys = { path = "crates/keys" }
+wright-drums = { path = "crates/drums" }
+wright-plucked = { path = "crates/plucked" }
+wright-bows = { path = "crates/bows" }
+wright-synths = { path = "crates/synths" }
+wright-mix = { path = "crates/mix" }
+wright-polish = { path = "crates/polish" }
+wright-voice = { path = "crates/voice" }
+wright-space = { path = "crates/space" }
+wright-rhythm = { path = "crates/rhythm" }
+# One person looks after this framework, so the version is pinned.
+nice-plug = { version = "=0.4.2", default-features = false, features = ["vst3", "editor"] }
+nice-plug-egui = "=0.6.0"
+egui = { version = "0.37.0", default-features = false }
+
+[workspace.lints.clippy]
+# Rules about style and brevity. What finds faults stays on.
+style = { level = "allow", priority = -1 }
+complexity = { level = "allow", priority = -1 }
+perf = { level = "allow", priority = -1 }
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+excessive_precision = "allow"
+
+# Audio code is unusable in real time without optimisation, so tests optimise it too.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+# For trying things out: fast code, fast builds.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

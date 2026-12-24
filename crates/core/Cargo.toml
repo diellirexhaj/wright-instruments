@@ -1,0 +1,22 @@
+[package]
+name = "wright-core"
+description = "What all Wright instruments share: parameters, presets, tuning, modulation, effects and the window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wright-dsp.workspace = true
+egui.workspace = true
+rfd = "0.18.0"
+hound = "3.5.1"
+serde_json = "1.0.157"
+image = { version = "0.25.10", default-features = false, features = ["png"], optional = true }
+
+[features]
+pictures = ["dep:image"]
+
+[lints]
+workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "wright-drums"
+description = "Drums and percussion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wright-dsp.workspace = true
+wright-core.workspace = true
+
+[features]
+pictures = ["wright-core/pictures"]
+# Palmwright, until it has been compiled and tested for the first time.
+
+[lints]
+workspace = true
+
+[[example]]
+name = "bench-drums"
+required-features = ["pictures"]
+
+[[example]]
+name = "probe"
+required-features = ["pictures"]
