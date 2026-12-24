@@ -5,7 +5,7 @@ use crate::common::{BEATS, C, CONNECTIONS};
 use crate::def::{Def, Values};
 use crate::engine::{Ctx, Engine, Event, Family, Heavy, Io, ORDER, SLICE, Spec};
 use crate::rack::Rack;
-use crate::shared::Shared;
+use crate::shared::{Shared, ready};
 use crate::tuning::Tuning;
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -90,10 +90,11 @@ impl Runner {
             let helper = Arc::new(Helper {
                 order: Mutex::new([0.0; ORDER]),
                 number: AtomicU32::new(0),
-                done: Mutex::default(),
-                waste: Mutex::default(),
+                done: ready(),
+                waste: ready(),
                 stop: AtomicBool::new(false),
             });
+            drop(helper.order.lock()); // As in `ready`.
             let (h, s) = (helper.clone(), shared.clone());
             // If there is no thread, the sound stays as it was at the start.
             let _ = std::thread::Builder::new().name("wright-helper".into()).spawn(move || h.run(heavy, s, rate));
