@@ -63,6 +63,14 @@ pub struct Shared {
     pub app: AtomicBool,
 }
 
+/// On macOS a lock asks for memory when it is used for the first time. This does it at once, so that
+/// it never happens while the sound is calculated.
+pub(crate) fn ready<T: Default>() -> Mutex<T> {
+    let m = Mutex::default();
+    drop(lock(&m));
+    m
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -70,19 +78,19 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Shared {
     pub fn new(params: usize) -> Self {
         Self {
-            arrays: Mutex::default(),
+            arrays: ready(),
             changed: AtomicU32::new(1),
             held: Default::default(),
-            clicks: Mutex::default(),
+            clicks: ready(),
             peaks: Default::default(),
             probe: (0..PROBES).map(|_| Atom::default()).collect(),
             over: (0..params).map(|_| Atom::new(f32::NAN)).collect(),
             learning: AtomicI32::new(-1),
             load: Atom::default(),
             limited: Atom::default(),
-            touched: Mutex::default(),
-            message: Mutex::default(),
-            name: Mutex::default(),
+            touched: ready(),
+            message: ready(),
+            name: ready(),
             panic: AtomicBool::new(false),
             app: AtomicBool::new(false),
         }

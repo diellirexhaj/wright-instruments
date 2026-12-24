@@ -173,6 +173,9 @@ impl Sound {
     }
 
     pub fn write(&self, path: &str) {
+        if let Some(folder) = std::path::Path::new(path).parent() {
+            std::fs::create_dir_all(folder).expect("the folder can be made");
+        }
         let spec =
             hound::WavSpec { channels: 2, sample_rate: self.rate as u32, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
         let mut w = hound::WavWriter::create(path, spec).expect("the file can be written");
