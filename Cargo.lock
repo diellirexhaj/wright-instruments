@@ -4295,7 +4295,7 @@ dependencies = [
 
 [[package]]
 name = "wright-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cpal",
  "eframe",
@@ -4322,7 +4322,7 @@ dependencies = [
 
 [[package]]
 name = "wright-bows"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wright-core",
  "wright-dsp",
@@ -4330,7 +4330,7 @@ dependencies = [
 
 [[package]]
 name = "wright-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egui",
  "hound",
@@ -4342,7 +4342,7 @@ dependencies = [
 
 [[package]]
 name = "wright-drums"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wright-core",
  "wright-dsp",
@@ -4350,14 +4350,14 @@ dependencies = [
 
 [[package]]
 name = "wright-dsp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "realfft",
 ]
 
 [[package]]
 name = "wright-keys"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wright-core",
  "wright-dsp",
@@ -4365,7 +4365,7 @@ dependencies = [
 
 [[package]]
 name = "wright-mix"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wright-core",
  "wright-dsp",
@@ -4373,7 +4373,7 @@ dependencies = [
 
 [[package]]
 name = "wright-plucked"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wright-core",
  "wright-dsp",
@@ -4381,7 +4381,7 @@ dependencies = [
 
 [[package]]
 name = "wright-polish"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wright-core",
  "wright-dsp",
@@ -4389,15 +4389,16 @@ dependencies = [
 
 [[package]]
 name = "wright-rhythm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
+ "egui",
  "wright-core",
  "wright-dsp",
 ]
 
 [[package]]
 name = "wright-shell"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egui",
  "nice-plug",
@@ -4410,7 +4411,7 @@ dependencies = [
 
 [[package]]
 name = "wright-space"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wright-core",
  "wright-dsp",
@@ -4418,7 +4419,7 @@ dependencies = [
 
 [[package]]
 name = "wright-suite"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nice-plug",
  "serde_json",
@@ -4438,7 +4439,7 @@ dependencies = [
 
 [[package]]
 name = "wright-synths"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wright-core",
  "wright-dsp",
@@ -4446,7 +4447,7 @@ dependencies = [
 
 [[package]]
 name = "wright-voice"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egui",
  "wright-core",
@@ -4455,7 +4456,7 @@ dependencies = [
 
 [[package]]
 name = "wright-wasapi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows",
 ]
@@ -4536,7 +4537,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "libloading 0.9.1",

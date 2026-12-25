@@ -1,6 +1,7 @@
 //! Windwright: twenty-three instruments that are blown, from piccolo to duduk. The tubes are calculated;
 //! breath, tongue, lips and fingers belong to players who follow the music.
 
+mod bank;
 pub mod face;
 pub mod kinds;
 mod pipe;
@@ -11,6 +12,7 @@ mod tests;
 
 use crate::notes::{Manner, NOTES, Notes, Order, Orders, PEDALS, VOICES};
 use crate::player::{FROM, Hands, Mood, SWITCHES, Swell, TRILLS, intensity, place, slide_time, switch_base};
+use bank::Queue;
 use kinds::{BAGPIPE, KINDS, NAMES};
 use play::{Act, ENDINGS, Player, Style, TONGUES, Tongue};
 use wright_core::face::*;
@@ -432,6 +434,7 @@ impl Engine for Winds {
         let mut busy = false;
         let mut alive = [false; NOTES];
         let mut lead = (0.0, None);
+        let mut played = [false; POOL];
         for (q, p) in self.players.iter_mut().enumerate() {
             if !p.busy {
                 ctx.probe(LIGHTS + q, 0.0);
@@ -444,7 +447,19 @@ impl Engine for Winds {
             }
             let bend = self.hands.bend_of(self.notes.all.get(p.note).map_or(0, |n| n.ch));
             let tuning = &ctx.tuning;
-            p.render(&mut l[..n], &mut r[..n], e, gain, bend, k, &st, |note| tuning.at(note), self.rate, &mut self.learned[kind]);
+            p.prepare(n, e, gain, bend, k, &st, |note| tuning.at(note), self.rate, &mut self.learned[kind]);
+            played[q] = true;
+        }
+        for fine in [1, 2] {
+            let mut bank = Queue::new();
+            for (p, _) in self.players.iter_mut().zip(&played).filter(|(p, played)| **played && p.aim.fine == fine) {
+                if bank.push(p) {
+                    bank.play(k.family, st.growl, &mut l[..n], &mut r[..n], self.rate);
+                }
+            }
+            bank.play(k.family, st.growl, &mut l[..n], &mut r[..n], self.rate);
+        }
+        for (q, p) in self.players.iter().enumerate().filter(|(q, _)| played[*q]) {
             ctx.probe(LIGHTS + q, p.loudness() + 0.001);
             if p.level > lead.0 {
                 lead = (p.level, Some(q));
@@ -482,12 +497,17 @@ impl Engine for Winds {
             let tuning = &ctx.tuning;
             let quiet = Style { vib_depth: 0.0, scoop: 0.0, trill: 0, growl: 0.0, over: 0.0, ending: 0, scatter: 3.0, ..st };
             let drone = &KINDS[13];
-            for p in &mut self.drones {
-                if p.busy {
-                    busy = true;
-                    let level = 0.55 * self.droning.max(if p.down { 0.0 } else { v[P::DRONES] });
-                    p.render(&mut l[..n], &mut r[..n], 0.6, level, 0.0, drone, &quiet, |note| tuning.at(note), self.rate, &mut [1.0; 128]);
+            for p in self.drones.iter_mut().filter(|p| p.busy) {
+                busy = true;
+                let level = 0.55 * self.droning.max(if p.down { 0.0 } else { v[P::DRONES] });
+                p.prepare(n, 0.6, level, 0.0, drone, &quiet, |note| tuning.at(note), self.rate, &mut [1.0; 128]);
+            }
+            for fine in [1, 2] {
+                let mut bank = Queue::new();
+                for p in self.drones.iter_mut().filter(|p| p.busy && p.aim.fine == fine) {
+                    bank.push(p);
                 }
+                bank.play(drone.family, 0.0, &mut l[..n], &mut r[..n], self.rate);
             }
         }
 

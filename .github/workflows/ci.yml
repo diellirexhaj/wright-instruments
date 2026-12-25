@@ -37,5 +37,8 @@ jobs:
       - name: Build the plugin and load it in a test host
         if: ${{ !cancelled() }}
         run: cargo xtask bundle && cargo xtask check-vst3
+      # Closing a plugin while it calculates, and settings that nobody would choose.
+      - run: cargo xtask check-unload && cargo xtask check-random 2
+        if: ${{ !cancelled() }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
         if: ${{ !cancelled() }}

@@ -1,8 +1,8 @@
 //! Vocal folds and throats, eight singers at a time so that sixty cost little.
 
+use crate::lanes::{less, sines};
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
-use wright_dsp::osc::sine;
 
 pub const WIDE: usize = 8;
 /// Formants, the open nose, and what is above the formants that make vowels.
@@ -75,29 +75,61 @@ pub fn waves() -> &'static [f32] {
     })
 }
 
-/// The table for a shape and a step of phase per sample.
-pub fn table(shape: usize, step: f32) -> &'static [f32] {
-    let partials = (0.46 / step.max(1e-5)).max(1.0);
-    let level = (partials.log2() as usize).min(LEVELS - 1);
-    let at = (shape.min(ALL - 1) * LEVELS + level) * (LONG + 1);
-    &waves()[at..at + LONG + 1]
+/// One round of a source, and its beginning once more.
+pub type Round = [f32; LONG + 1];
+
+/// The tables for two shapes and a step of phase per sample.
+pub fn tables(shapes: [usize; 2], step: f32) -> [&'static Round; 2] {
+    // The exponent of a number is the whole part of its logarithm.
+    let partials = less(0.46 / step.max(1e-5), 1e6).max(1.0);
+    let level = ((partials.to_bits() >> 23) as usize - 127).min(LEVELS - 1);
+    shapes.map(|shape| {
+        let at = (shape.min(ALL - 1) * LEVELS + level) * (LONG + 1);
+        waves()[at..at + LONG + 1].try_into().expect("the slice has this length")
+    })
 }
 
-#[inline]
-pub fn read(t: &[f32], phase: f32) -> f32 {
-    let x = phase * LONG as f32;
-    let i = (x as usize).min(LONG - 1);
-    let q = x - i as f32;
-    t[i] + (t[i + 1] - t[i]) * q
+/// Reads the tables of eight singers.
+#[inline(always)]
+pub fn read(t: &[&Round; WIDE], phase: &[f32; WIDE]) -> [f32; WIDE] {
+    let (mut a, mut b, mut q) = ([0f32; WIDE], [0f32; WIDE], [0f32; WIDE]);
+    for s in 0..WIDE {
+        let x = phase[s] * LONG as f32;
+        let i = (x as i32 as usize).min(LONG - 1);
+        (a[s], b[s]) = (t[s][i], t[s][i + 1]);
+        q[s] = x - i as i32 as f32;
+    }
+    for s in 0..WIDE {
+        a[s] += (b[s] - a[s]) * q[s];
+    }
+    a
 }
 
-/// Numbers of a resonance whose gain at 0 Hz is one.
-#[inline]
-pub fn pole(hz: f32, wide: f32, rate: f32) -> [f32; 3] {
-    let r = (-PI * wide / rate).exp();
-    let c = -r * r;
-    let b = 2.0 * r * sine((hz / rate).min(0.49) + 0.25);
-    [1.0 - b - c, b, c]
+/// Numbers of eight resonances whose gain at 0 Hz is one.
+#[inline(always)]
+pub fn poles(hz: &[f32; WIDE], wide: &[f32; WIDE], rate: f32) -> [[f32; WIDE]; 3] {
+    let (mut turn, mut r, mut far) = ([0f32; WIDE], [0f32; WIDE], false);
+    for s in 0..WIDE {
+        turn[s] = less(hz[s] / rate, 0.49) + 0.25;
+        let x = -PI * wide[s] / rate;
+        far |= x < -0.4;
+        // The series of the exponential, which is short because `x` is small.
+        r[s] =
+            1.0 + x * (1.0 + x * (0.5 + x * (1.0 / 6.0 + x * (1.0 / 24.0 + x * (1.0 / 120.0 + x * (1.0 / 720.0 + x * (1.0 / 5040.0)))))));
+    }
+    if far {
+        for s in 0..WIDE {
+            r[s] = (-PI * wide[s] / rate).exp();
+        }
+    }
+    let sin = sines(&turn);
+    let mut out = [[0f32; WIDE]; 3];
+    for s in 0..WIDE {
+        let c = -r[s] * r[s];
+        let b = 2.0 * r[s] * sin[s];
+        (out[0][s], out[1][s], out[2][s]) = (1.0 - b - c, b, c);
+    }
+    out
 }
 
 /// What eight throats do during one slice.
@@ -106,9 +138,15 @@ pub struct Work {
     /// Source, hiss.
     pub x: [[f32; WIDE]; SLICE],
     pub hiss: [[f32; WIDE]; SLICE],
+    /// Frequency and width of every pole, and what comes out of them.
+    pub places: [[[f32; WIDE]; 2]; POLES + 1],
     pub poles: [[[f32; WIDE]; 3]; POLES],
-    /// The frequency the closed mouth swallows.
+    /// How much the frequency that the closed mouth swallows weighs, then the numbers of that zero.
+    pub dull: [f32; WIDE],
     pub zero: [[f32; WIDE]; 3],
+    /// Hiss: frequency, level, and what comes out of the frequency.
+    pub hiss_hz: [f32; WIDE],
+    pub hiss_level: [f32; WIDE],
     pub hiss_g: [f32; WIDE],
     pub hiss_k: [f32; WIDE],
     pub hisses: bool,
@@ -120,12 +158,44 @@ impl Default for Work {
         Self {
             x: [[0.0; WIDE]; SLICE],
             hiss: [[0.0; WIDE]; SLICE],
+            places: [[[0.0; WIDE]; 2]; POLES + 1],
             poles: [[[0.0; WIDE]; 3]; POLES],
+            dull: [0.0; WIDE],
             zero: [[0.0; WIDE]; 3],
+            hiss_hz: [0.0; WIDE],
+            hiss_level: [0.0; WIDE],
             hiss_g: [0.1; WIDE],
             hiss_k: [1.0; WIDE],
             hisses: false,
             gain: [[0.0; WIDE]; 2],
+        }
+    }
+}
+
+impl Work {
+    /// Nobody sings in column `s`.
+    pub fn rest(&mut self, s: usize) {
+        for p in &mut self.places {
+            (p[0][s], p[1][s]) = (1000.0, 100.0);
+        }
+        (self.dull[s], self.hiss_hz[s], self.hiss_level[s], self.hiss_k[s]) = (0.0, 1000.0, 0.0, 1.0);
+        (self.gain[0][s], self.gain[1][s]) = (0.0, 0.0);
+    }
+
+    /// Works out the numbers of all resonances from their places.
+    pub fn tune(&mut self, rate: f32) {
+        for (p, [hz, wide]) in self.poles.iter_mut().zip(&self.places) {
+            *p = poles(hz, wide, rate);
+        }
+        let [hz, wide] = &self.places[POLES];
+        let deep = poles(hz, wide, rate);
+        for s in 0..WIDE {
+            self.zero[0][s] = self.dull[s] / deep[0][s];
+            self.zero[1][s] = -self.dull[s] * deep[1][s] / deep[0][s];
+            self.zero[2][s] = -self.dull[s] * deep[2][s] / deep[0][s];
+        }
+        if self.hisses {
+            self.hiss_g = self.hiss_hz.map(|hz| (PI * hz / rate).tan());
         }
     }
 }
@@ -225,7 +295,7 @@ mod tests {
     #[test]
     fn a_resonance_sits_where_it_should() {
         let rate = 48_000.0;
-        let c = pole(700.0, 80.0, rate);
+        let c = poles(&[700.0; WIDE], &[80.0; WIDE], rate).map(|c| c[3]);
         let gain = |hz: f32| {
             let w = TAU * hz / rate;
             let re = 1.0 - c[1] * w.cos() - c[2] * (2.0 * w).cos();
@@ -240,7 +310,7 @@ mod tests {
     #[test]
     fn loose_folds_have_less_treble() {
         let power = |shape: usize, k: usize| {
-            let t = table(shape, 1.0 / 1200.0);
+            let [t, _] = tables([shape, shape], 1.0 / 1200.0);
             let (mut a, mut b) = (0.0, 0.0);
             for (i, x) in t[..LONG].iter().enumerate() {
                 let (s, c) = (TAU * (i * k % LONG) as f32 / LONG as f32).sin_cos();

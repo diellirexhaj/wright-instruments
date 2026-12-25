@@ -459,9 +459,10 @@ impl Voice for One {
         let mut last_half = [1f32; MOST];
         let mut any_wet = false;
         let first = std::mem::take(&mut self.fresh);
+        let mask = self.mask;
         for (k, q) in self.parts.iter_mut().enumerate() {
             let t = |t: T| x[track_at(k) + t as usize];
-            if self.mask >> k & 1 == 0 {
+            if mask >> k & 1 == 0 {
                 continue;
             }
             let lists = &d.lists[k];
@@ -498,13 +499,18 @@ impl Voice for One {
             let ring = t(T::RING) > 0.5 && k > 0;
             // The plain turns, for whoever comes next.
             let (mut turns, mut half) = ([f32::NAN; MOST], [1f32; MOST]);
-            for i in 0..len {
-                q.turn += dt;
-                if q.turn >= 1.0 {
-                    q.turn -= 1.0;
-                    turns[i] = (q.turn / dt).clamp(0.0, 1.0);
+            let next = (k + 1..TRACKS).find(|k| mask >> k & 1 == 1);
+            if next.is_some_and(|k| x[track_at(k) + T::SYNC as usize] > 0.5 || x[track_at(k) + T::RING as usize] > 0.5) {
+                for i in 0..len {
+                    q.turn += dt;
+                    if q.turn >= 1.0 {
+                        q.turn -= 1.0;
+                        turns[i] = (q.turn / dt).clamp(0.0, 1.0);
+                    }
+                    half[i] = if q.turn < 0.5 { 1.0 } else { -1.0 };
                 }
-                half[i] = if q.turn < 0.5 { 1.0 } else { -1.0 };
+            } else {
+                q.turn = frac(q.turn + dt * len as f32);
             }
             let mut y = [0f32; MOST];
             let hard = |i: usize| (sync && !last_turn[i].is_nan()).then(|| last_turn[i]);
@@ -521,9 +527,8 @@ impl Voice for One {
                         _ => 3,
                     });
                     let w1 = if kind == chip::TRIANGLE || kind == chip::MIXED { 0.5 } else { w };
-                    for (i, y) in y[..len].iter_mut().enumerate() {
-                        *y = q.osc.tick(&s, dt, w1, hard(i)).0;
-                    }
+                    let pull = sync.then_some(&last_turn);
+                    q.osc.run(&s, |_| dt, |_| w1, pull, &mut y[..len], &mut [0.0; MOST], None);
                     if kind == chip::MIXED {
                         // Two waves at once pull each other down: only the tops are left.
                         for y in &mut y[..len] {
@@ -623,6 +628,7 @@ impl Voice for One {
             let g = (std::f32::consts::PI * (p(P::HZ) * octaves.exp2()).clamp(20.0, fast * 0.4) / fast).tan();
             let k = 1.9 * (1.0 - p(P::RES)) + 0.12;
             let push = db(18.0 * p(P::PUSH));
+            let pull = push.powf(0.7);
             let kind = p(P::KIND) as usize;
             for i in 0..len {
                 // One filter for both sides, as there was only one on the chip.
@@ -634,7 +640,7 @@ impl Voice for One {
                     2 => high,
                     _ => low + high,
                 } * 1.5
-                    / push.powf(0.7);
+                    / pull;
                 dry[0][i] += y;
                 dry[1][i] += y;
             }
@@ -721,8 +727,7 @@ impl Voice for One {
         let bits = p(P::BITS);
         let steps = (bits - 1.0).exp2();
         let slower = (p(P::RATE) / rate).min(1.0);
-        let c = |hz: f32| corner(hz, rate);
-        for (a, b) in l.iter_mut().zip(r) {
+        for (a, b) in l.iter_mut().zip(r.iter_mut()) {
             d.at += slower;
             let take = d.at >= 1.0;
             if take {
@@ -740,35 +745,50 @@ impl Voice for One {
                 if slower < 1.0 || bits < 15.5 {
                     z = d.held[side];
                 }
-                let s = &mut d.speaker[side];
-                *y = match p(P::BOX) as usize {
-                    0 => z,
-                    1 => {
-                        let z = s[0].high(z, c(60.0));
-                        s[1].low(z, c(13_000.0))
+                *y = z;
+            }
+        }
+        let c = |hz: f32| corner(hz, rate);
+        let g = |hz: f32| (std::f32::consts::PI * hz / rate).tan();
+        for (side, y) in [l, r].into_iter().enumerate() {
+            let [s0, s1, s2, s3] = &mut d.speaker[side];
+            let ring = &mut d.ring[side];
+            match p(P::BOX) as usize {
+                0 => {}
+                1 => {
+                    s0.highs(y, c(60.0));
+                    s1.lows(y, c(13_000.0));
+                }
+                2 => {
+                    s0.highs(y, c(230.0));
+                    s1.highs(y, c(150.0));
+                    let g = g(3200.0);
+                    for y in y {
+                        let [low, band, _] = ring.tick(*y * 0.5, g, 0.9);
+                        *y = 2.4 * soft(low + 0.55 * band);
                     }
-                    2 => {
-                        let z = s[0].high(z, c(230.0));
-                        let z = s[1].high(z, c(150.0));
-                        let [low, band, _] = d.ring[side].tick(z * 0.5, (std::f32::consts::PI * 3200.0 / rate).tan(), 0.9);
-                        2.4 * soft(low + 0.55 * band)
+                }
+                3 => {
+                    s0.highs(y, c(12.0));
+                    s1.lows(y, c(9000.0));
+                    y.iter_mut().for_each(|y| *y = 1.6 * soft(*y * 0.7));
+                }
+                4 => {
+                    s0.highs(y, c(110.0));
+                    let g = g(2100.0);
+                    for y in y {
+                        let [low, band, _] = ring.tick(*y * 0.7, g, 0.7);
+                        *y = 1.7 * soft(0.75 * *y + 0.6 * band + 0.3 * low);
                     }
-                    3 => {
-                        let z = s[0].high(z, c(12.0));
-                        1.6 * soft(s[1].low(z, c(9000.0)) * 0.7)
-                    }
-                    4 => {
-                        let z = s[0].high(z, c(110.0));
-                        let [low, band, _] = d.ring[side].tick(z * 0.7, (std::f32::consts::PI * 2100.0 / rate).tan(), 0.7);
-                        1.7 * soft(0.75 * z + 0.6 * band + 0.3 * low)
-                    }
-                    _ => {
-                        let z = s[0].high(z, c(260.0));
-                        let z = s[2].high(z, c(140.0));
-                        let z = s[1].low(1.8 * soft(z), c(4200.0));
-                        s[3].low(z, c(5200.0)) * 1.3
-                    }
-                };
+                }
+                _ => {
+                    s0.highs(y, c(260.0));
+                    s2.highs(y, c(140.0));
+                    y.iter_mut().for_each(|y| *y = 1.8 * soft(*y));
+                    s1.lows(y, c(4200.0));
+                    s3.lows(y, c(5200.0));
+                    y.iter_mut().for_each(|y| *y *= 1.3);
+                }
             }
         }
         for k in 0..TRACKS {

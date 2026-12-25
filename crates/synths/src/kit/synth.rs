@@ -164,6 +164,13 @@ pub trait Voice: Send + 'static {
     fn begin(&mut self, b: &Basics, d: &Self::Data, fresh: bool, rng: &mut Rng);
     /// Adds a slice to `l` and `r`, with the loudness from `b.gain` to `b.goal`.
     fn play(&mut self, b: &mut Basics, m: &Moment<Self::Data>, rng: &mut Rng, l: &mut [f32], r: &mut [f32]);
+    /// Work that is quicker for all voices together, after each of them has played. Voices that
+    /// were not asked to play may be among them.
+    fn finish(_voices: &mut [(Basics, Self)], _m: &Moment<Self::Data>, _l: &mut [f32], _r: &mut [f32])
+    where
+        Self: Sized,
+    {
+    }
     /// The key was let go. For voices with envelopes of their own.
     fn end(&mut self) {}
     /// Whether the voice still sounds, for voices with envelopes of their own. Without an answer
@@ -419,6 +426,9 @@ impl<V: Voice> Synth<V> {
                 q.note.on = false;
                 self.hands.slots.done(i);
             }
+        }
+        if any {
+            V::finish(&mut self.voices, &m, &mut a[..len], &mut b[..len]);
         }
         for (c, (fast, slow)) in [(&mut a, &mut *l), (&mut b, &mut *r)].into_iter().enumerate() {
             match over {

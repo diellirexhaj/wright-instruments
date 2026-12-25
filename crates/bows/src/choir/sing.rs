@@ -2,10 +2,11 @@
 
 use super::kinds::Kind;
 use super::speech::{self, PARTS, Pose, Syllable, is_vowel, phone};
-use super::tract::{HOLLOW, POLES, SAW, SHAPES, WIDE, Work, open_part, pole, read, table};
+use super::tract::{HOLLOW, POLES, Round, SAW, SHAPES, WIDE, Work, open_part, read, tables};
+use crate::lanes::{loud, nearer, noises, two_to};
 use crate::player::{Slide, Sway};
 use wright_dsp::osc::sine;
-use wright_dsp::{Pole, Rng, corner, db, glide, hz as key_hz, mix, soft, span};
+use wright_dsp::{Rng, corner, glide, hz as key_hz, mix, soft, span};
 
 pub const SOURCES: &[&str] = &["Voice", "Saw wave", "Hollow wave", "Whisper"];
 pub const MANNERS: &[&str] = &["Long", "Short", "Accent", "Swell", "Slides in", "Falls away"];
@@ -20,7 +21,6 @@ pub struct Style {
     pub mouth: f32,
     pub opens: f32,
     pub wander: f32,
-    pub shift: f32,
     pub breath: f32,
     pub tense: f32,
     pub bright: f32,
@@ -45,6 +45,23 @@ pub struct Style {
     pub unlike: f32,
     pub manner: usize,
     pub even: f32,
+    /// What the size of the mouth does to every frequency in it.
+    pub big: f32,
+}
+
+/// What the folds of one singer do during a slice.
+#[derive(Clone, Copy, Debug)]
+struct Folds {
+    waves: [&'static Round; 2],
+    /// How much of the second wave.
+    blend: f32,
+    turn: f32,
+    open: f32,
+    cut: f32,
+    voiced: f32,
+    air: f32,
+    was: f32,
+    step: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -87,7 +104,8 @@ pub struct Singer {
     odd: bool,
     pub rng: Rng,
     own: [f32; 6],
-    tilt: [Pole; 2],
+    tilt: f32,
+    folds: Folds,
     /// Sounds still to be made, where in them the mouth is, and the vowel that is held.
     line: [u8; PARTS + 4],
     lines: (usize, usize),
@@ -128,7 +146,18 @@ impl Singer {
             amp: 1.0,
             odd: false,
             own,
-            tilt: [Pole(0.0); 2],
+            tilt: 0.0,
+            folds: Folds {
+                waves: tables([SAW, SAW], 0.01),
+                blend: 0.0,
+                turn: 0.0,
+                open: 1.0,
+                cut: 1.0,
+                voiced: 0.0,
+                air: 0.0,
+                was: 0.0,
+                step: 0.0,
+            },
             line: [0; PARTS + 4],
             lines: (0, 0),
             pose: (0, 0.0),
@@ -153,7 +182,7 @@ impl Singer {
         self.level = 0.0;
         self.lines = (0, 0);
         self.leaves = false;
-        self.tilt = [Pole(0.0); 2];
+        self.tilt = 0.0;
         self.m.voice = 0.0;
         self.m.air = 0.0;
         self.m.hiss = 0.0;
@@ -253,10 +282,12 @@ impl Singer {
 
     /// Formants of a vowel for this singer: tongue 0 to 1 from the back, jaw 0 to 1 from closed.
     pub fn vowel(x: f32, y: f32, round: f32) -> [f32; 3] {
-        let f1 = 290.0 * 2.41f32.powf(y);
-        let back = 600.0 * 1.8f32.powf(y.powf(1.3));
-        let front = 1950.0 * 0.641f32.powf(y);
-        let f2 = back * (front / back).powf(x) * (1.0 - 0.18 * round * x);
+        // 290 Hz times 2.41 to the power of `y`. The second runs from 600 * 1.8^(y^1.3) at the back to
+        // 1950 * 0.641^y in front, all as powers of two.
+        let f1 = 290.0 * two_to(y * 1.269_033_1);
+        let back = 9.228_819 + y.powf(1.3) * 0.847_996_9;
+        let front = 10.929_258 - y * 0.641_603_75;
+        let f2 = two_to(back + (front - back) * x) * (1.0 - 0.18 * round * x);
         [f1 * (1.0 - 0.04 * round), f2.max(f1 + 180.0), 1.0 + 0.09 * x * (1.0 - y) - 0.10 * round * x]
     }
 
@@ -410,7 +441,7 @@ impl Singer {
         let (want, quick) = self.mouth(dt, k, st);
         let q = if self.fresh { 1.0 } else { glide(quick, per) };
         for j in 0..3 {
-            self.m.f[j] *= (want.f[j] / self.m.f[j]).powf(q);
+            self.m.f[j] = nearer(self.m.f[j], want.f[j], q);
         }
         let qa = if self.fresh { 1.0 } else { glide(quick.min(0.009), per) };
         self.m.voice += (want.voice - self.m.voice) * qa;
@@ -459,45 +490,25 @@ impl Singer {
             _ => (shape as usize, (shape as usize + 1).min(SHAPES - 1), shape.fract()),
         };
         let turn = f0 / rate;
-        let (ta, tb) = (table(a, turn), table(b, turn));
-        let open = open_part(shape);
         let dark = 900.0
-            * 2f32.powf(3.4 * force + 1.4 * st.bright - 1.1 * st.breath)
+            * two_to(3.4 * force + 1.4 * st.bright - 1.1 * st.breath)
             * (k.above[0] / 2650.0)
             * if st.source == 1 || st.source == 2 { 2.0 } else { 1.0 };
-        let cut = corner(dark.min(rate * 0.45), rate);
         let whisper = if st.source == 3 { 1.0 } else { st.breath * st.breath * 0.6 };
-        let voiced = if st.source == 3 { 0.0 } else { 1.0 - 0.8 * st.breath.powi(3) } * self.m.voice;
-        let air = (0.010 + 0.030 * loose * loose + 0.30 * whisper) * self.m.voice + 0.30 * self.m.air;
-        let loud = db(-(1.0 - e) * st.range) * k.gain;
-        let step = (press - was) / n as f32;
-        let rasp = st.rasp;
-        for i in 0..n {
-            self.phase += turn * (1.0 + self.shiver);
-            if self.phase >= 1.0 {
-                self.phase -= 1.0;
-                self.odd = !self.odd;
-                // No two rounds of the folds are alike.
-                self.shiver = (0.0025 + 0.05 * rasp) * self.rng.both();
-                let half = if self.odd { 1.0 - 0.72 * st.throat } else { 1.0 };
-                self.amp = half * (1.0 + (0.03 + 0.55 * rasp) * self.rng.both());
-            }
-            let p = self.phase;
-            let mut x = read(ta, p);
-            if q > 0.0 {
-                x += (read(tb, p) - x) * q;
-            }
-            x *= self.amp * voiced;
-            x = self.tilt[0].low(x, cut);
-            let gate = if p < open { 1.0 } else { 0.35 };
-            let white = self.rng.both();
-            x += white * air * gate;
-            w.x[i][s] = x * (was + step * (i + 1) as f32);
-            w.hiss[i][s] = white;
-        }
+        self.folds = Folds {
+            waves: tables([a, b], turn),
+            blend: q,
+            turn,
+            open: open_part(shape),
+            cut: corner(dark.min(rate * 0.45), rate),
+            voiced: if st.source == 3 { 0.0 } else { 1.0 - 0.8 * st.breath.powi(3) } * self.m.voice,
+            air: (0.010 + 0.030 * loose * loose + 0.30 * whisper) * self.m.voice + 0.30 * self.m.air,
+            was,
+            step: (press - was) / n as f32,
+        };
 
         // Throat, mouth and nose.
-        let big = (-st.shift / 12.0).exp2().recip();
+        let big = st.big;
         let mut f = self.m.f;
         let (mut b1, mut b2, mut b3) = (62.0 + 0.045 * f[0], 72.0 + 0.022 * f[1], 95.0 + 0.012 * f[2]);
         b1 *= 1.0 + 1.2 * loose * st.breath + 0.8 * self.m.nose;
@@ -545,35 +556,28 @@ impl Singer {
             (self.m.zero, 120.0),
         ];
         for (p, (hz, wide)) in poles.into_iter().enumerate() {
-            let c = pole((hz * if p < 5 || p == 8 { big } else { big.sqrt() }).clamp(60.0, top), wide * big.max(0.6), rate);
-            for j in 0..3 {
-                w.poles[p][j][s] = c[j];
-            }
+            w.places[p][0][s] = (hz * if p < 5 || p == 8 { big } else { big.sqrt() }).clamp(60.0, top);
+            w.places[p][1][s] = wide * big.max(0.6);
         }
         // The nose adds a broad pole near 1 kHz and swallows what the closed mouth keeps.
-        let deep = pole((self.m.zero * big).clamp(60.0, top), mix(120.0, 60.0, self.m.nose), rate);
-        let dull = mix(1.0, 0.55, self.m.nose);
-        w.zero[0][s] = dull / deep[0];
-        w.zero[1][s] = -dull * deep[1] / deep[0];
-        w.zero[2][s] = -dull * deep[2] / deep[0];
+        w.places[POLES][0][s] = (self.m.zero * big).clamp(60.0, top);
+        w.places[POLES][1][s] = mix(120.0, 60.0, self.m.nose);
+        w.dull[s] = mix(1.0, 0.55, self.m.nose);
 
         // Vowels with a low first resonance are weaker; a good choir evens that out.
-        let weak = (650.0 / f[0].max(200.0)).powf(0.55 * st.even) * (key_hz(60.0) / f0.min(key_hz(60.0))).powf(0.12);
-        let gain = 0.115 * loud * weak * whistle;
+        let middle = key_hz(60.0);
+        let weak = two_to(0.55 * st.even * (650.0 / f[0].max(200.0)).log2()) * if f0 < middle { (middle / f0).powf(0.12) } else { 1.0 };
+        let gain = 0.115 * loud(-(1.0 - e) * st.range) * k.gain * weak * whistle;
         w.gain[0][s] = gain * self.at.0 * level;
         w.gain[1][s] = gain * self.at.1 * level;
         let hiss = self.m.hiss;
         if hiss > 1e-4 {
             w.hisses = true;
         }
-        let g = (std::f32::consts::PI * (self.hiss.0 * big.sqrt()).min(top) / rate).tan();
-        w.hiss_g[s] = g;
+        w.hiss_hz[s] = (self.hiss.0 * big.sqrt()).min(top);
         w.hiss_k[s] = 1.0 / self.hiss.1;
         // Hiss does not pass the glottis, so it does not follow the loudness of the voice fully.
-        let h = hiss * 5.0 * press.min(1.0) * span(e, 0.0, 1.0, 1.7, 0.75);
-        for row in &mut w.hiss[..n] {
-            row[s] *= h;
-        }
+        w.hiss_level[s] = hiss * 5.0 * press.min(1.0) * span(e, 0.0, 1.0, 1.7, 0.75);
         self.down || self.act.is_some() || self.press > 6e-4
     }
 
@@ -590,4 +594,62 @@ impl Singer {
 /// Eight singers share a lane.
 pub fn lane_of(q: usize) -> (usize, usize) {
     (q / WIDE, q % WIDE)
+}
+
+/// The folds of eight singers for `n` samples. Whoever is not busy stays as they are.
+pub fn breathe(eight: &mut [Singer], w: &mut Work, n: usize, st: &Style) {
+    let Some((first, _)) = eight.split_first() else { return };
+    let still = Folds { turn: 0.0, voiced: 0.0, air: 0.0, was: 0.0, step: 0.0, ..first.folds };
+    let folds: [Folds; WIDE] = std::array::from_fn(|s| eight.get(s).filter(|p| p.busy).map_or(still, |p| p.folds));
+    macro_rules! rows {
+        ($($name:ident),*) => { $(let $name: [f32; WIDE] = std::array::from_fn(|s| folds[s].$name);)* };
+    }
+    rows!(blend, turn, open, cut, voiced, air, was, step);
+    macro_rules! state {
+        ($($name:ident),*) => { $(let mut $name: [f32; WIDE] = std::array::from_fn(|s| eight.get(s).map_or(0.0, |p| p.$name));)* };
+    }
+    state!(phase, shiver, amp, tilt);
+    let mut rng: [Rng; WIDE] = std::array::from_fn(|s| eight.get(s).map_or(Rng::new(1), |p| p.rng));
+    let (first, second): ([&Round; WIDE], [&Round; WIDE]) = (folds.map(|f| f.waves[0]), folds.map(|f| f.waves[1]));
+    let (rasp, blends) = (st.rasp, blend.iter().any(|q| *q > 0.0));
+    for i in 0..n {
+        let mut round = false;
+        for s in 0..WIDE {
+            phase[s] += turn[s] * (1.0 + shiver[s]);
+            round |= phase[s] >= 1.0;
+        }
+        if round {
+            for (s, p) in eight.iter_mut().enumerate().take(WIDE) {
+                if phase[s] >= 1.0 {
+                    phase[s] -= 1.0;
+                    p.odd = !p.odd;
+                    // No two rounds of the folds are alike.
+                    shiver[s] = (0.0025 + 0.05 * rasp) * rng[s].both();
+                    let half = if p.odd { 1.0 - 0.72 * st.throat } else { 1.0 };
+                    amp[s] = half * (1.0 + (0.03 + 0.55 * rasp) * rng[s].both());
+                }
+            }
+        }
+        let mut x = read(&first, &phase);
+        if blends {
+            let y = read(&second, &phase);
+            for s in 0..WIDE {
+                x[s] += (y[s] - x[s]) * blend[s];
+            }
+        }
+        let white = noises(&mut rng);
+        for s in 0..WIDE {
+            tilt[s] += (x[s] * (amp[s] * voiced[s]) - tilt[s]) * cut[s];
+            let gate = if phase[s] < open[s] { 1.0 } else { 0.35 };
+            w.x[i][s] = (tilt[s] + white[s] * air[s] * gate) * (was[s] + step[s] * (i + 1) as i32 as f32);
+        }
+        if w.hisses {
+            for s in 0..WIDE {
+                w.hiss[i][s] = white[s] * w.hiss_level[s];
+            }
+        }
+    }
+    for (s, p) in eight.iter_mut().enumerate().take(WIDE).filter(|(_, p)| p.busy) {
+        (p.phase, p.shiver, p.amp, p.tilt, p.rng) = (phase[s], shiver[s], amp[s], tilt[s], rng[s]);
+    }
 }

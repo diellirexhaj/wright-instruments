@@ -1,8 +1,11 @@
 //! The sound board: a wooden plate with a few hundred resonances of its own, and where the
 //! microphones stand.
 
+use std::sync::Arc;
 use wright_dsp::Rng;
 use wright_dsp::convolver::Convolver;
+use wright_dsp::realfft::num_complex::Complex;
+use wright_dsp::realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use wright_dsp::spectrum::fade_tail;
 
 pub const VIEWS: &[&str] = &["Player", "Audience", "Close", "Under the lid", "Mono room", "Spaced pair"];
@@ -104,10 +107,163 @@ pub fn responses(b: &Board, rate: f32) -> [Vec<f32>; 2] {
     out
 }
 
-/// What the helper thread builds.
-pub struct Wood(pub [Convolver; 2]);
+/// Samples in a large block, and the numbers in its spectrum.
+const BLOCK: usize = 1024;
+const BINS: usize = BLOCK + 1;
 
-pub fn build(b: &Board, rate: f32) -> Wood {
+/// Convolution with a long response: the beginning without delay, the rest in large blocks, which
+/// need a sixth of the work of small ones all the way.
+struct Long {
+    head: Convolver,
+    fft: Arc<dyn RealToComplex<f32>>,
+    ifft: Arc<dyn ComplexToReal<f32>>,
+    /// Spectra of the parts of the response and of the blocks that were played, real parts first.
+    taps: Vec<[Vec<f32>; 2]>,
+    past: Vec<[Vec<f32>; 2]>,
+    newest: usize,
+    /// The block before and the one that is being filled.
+    input: Vec<f32>,
+    out: Vec<f32>,
+    fill: usize,
+    time: Vec<f32>,
+    bins: Vec<Complex<f32>>,
+    sum: [Vec<f32>; 2],
+    scratch: Vec<Complex<f32>>,
+}
+
+impl Long {
+    /// `turn` from 0 to 1 moves the moment in which the large blocks are worked on, so that several
+    /// of these do not take their time at once.
+    fn new(ir: &[f32], turn: f32) -> Self {
+        let mut planner = RealFftPlanner::<f32>::new();
+        let (fft, ifft) = (planner.plan_fft_forward(2 * BLOCK), planner.plan_fft_inverse(2 * BLOCK));
+        let mut scratch = vec![Complex::default(); fft.get_scratch_len().max(ifft.get_scratch_len())];
+        let (mut time, mut bins) = (vec![0f32; 2 * BLOCK], vec![Complex::default(); BINS]);
+        let split = |bins: &[Complex<f32>]| [bins.iter().map(|z| z.re).collect(), bins.iter().map(|z| z.im).collect()];
+        let taps: Vec<[Vec<f32>; 2]> = ir
+            .get(BLOCK..)
+            .unwrap_or(&[])
+            .chunks(BLOCK)
+            .map(|part| {
+                time.fill(0.0);
+                time.iter_mut().zip(part).for_each(|(t, x)| *t = x / (2 * BLOCK) as f32);
+                fft.process_with_scratch(&mut time, &mut bins, &mut scratch).expect("buffer sizes come from the plan");
+                split(&bins)
+            })
+            .collect();
+        Self {
+            head: Convolver::new(&ir[..ir.len().min(BLOCK)]),
+            fft,
+            ifft,
+            past: vec![[vec![0.0; BINS], vec![0.0; BINS]]; taps.len()],
+            taps,
+            newest: 0,
+            input: vec![0.0; 2 * BLOCK],
+            out: vec![0.0; BLOCK],
+            fill: (turn * BLOCK as f32) as usize % BLOCK,
+            time,
+            bins,
+            sum: [vec![0.0; BINS], vec![0.0; BINS]],
+            scratch,
+        }
+    }
+
+    fn process(&mut self, x: &mut [f64]) {
+        let mut rest = x;
+        while !rest.is_empty() {
+            // A slice may reach into the next block.
+            let n = rest.len().min(BLOCK - self.fill);
+            let (now, later) = rest.split_at_mut(n);
+            for (z, x) in self.input[BLOCK + self.fill..].iter_mut().zip(&*now) {
+                *z = *x as f32;
+            }
+            self.head.process(now);
+            for (x, y) in now.iter_mut().zip(&self.out[self.fill..]) {
+                *x += *y as f64;
+            }
+            self.fill += n;
+            if self.fill == BLOCK {
+                self.fill = 0;
+                self.next_block();
+            }
+            rest = later;
+        }
+    }
+
+    fn next_block(&mut self) {
+        let count = self.taps.len();
+        if count == 0 {
+            return;
+        }
+        self.newest = (self.newest + count - 1) % count;
+        for (t, x) in self.time.iter_mut().zip(&self.input) {
+            // What fades into denormals would slow everything down.
+            *t = if x.abs() < 1e-20 { 0.0 } else { *x };
+        }
+        self.fft.process_with_scratch(&mut self.time, &mut self.bins, &mut self.scratch).expect("buffer sizes come from the plan");
+        let [re, im] = &mut self.past[self.newest];
+        for ((re, im), z) in re.iter_mut().zip(im).zip(&self.bins) {
+            (*re, *im) = (z.re, z.im);
+        }
+        let [yr, yi] = &mut self.sum;
+        let (yr, yi) = (&mut yr[..BINS], &mut yi[..BINS]);
+        yr.fill(0.0);
+        yi.fill(0.0);
+        for (p, [hr, hi]) in self.taps.iter().enumerate() {
+            let [xr, xi] = &self.past[(self.newest + p) % count];
+            let (xr, xi, hr, hi) = (&xr[..BINS], &xi[..BINS], &hr[..BINS], &hi[..BINS]);
+            for k in 0..BINS {
+                yr[k] += xr[k] * hr[k] - xi[k] * hi[k];
+                yi[k] += xr[k] * hi[k] + xi[k] * hr[k];
+            }
+        }
+        for ((z, re), im) in self.bins.iter_mut().zip(&*yr).zip(&*yi) {
+            *z = Complex::new(*re, *im);
+        }
+        self.bins[0].im = 0.0;
+        self.bins[BLOCK].im = 0.0;
+        self.ifft.process_with_scratch(&mut self.bins, &mut self.time, &mut self.scratch).expect("buffer sizes come from the plan");
+        self.out.copy_from_slice(&self.time[BLOCK..]);
+        self.input.copy_within(BLOCK.., 0);
+    }
+}
+
+/// What the helper thread builds.
+pub struct Wood([Long; 2]);
+
+impl Wood {
+    pub fn process(&mut self, l: &mut [f64], r: &mut [f64]) {
+        self.0[0].process(l);
+        self.0[1].process(r);
+    }
+}
+
+/// `turn` as in [`Long::new`].
+pub fn build(b: &Board, rate: f32, turn: f32) -> Wood {
     let [l, r] = responses(b, rate);
-    Wood([Convolver::new(&l), Convolver::new(&r)])
+    Wood([Long::new(&l, turn), Long::new(&r, turn + 0.5)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_blocks_sound_like_small_ones() {
+        let mut rng = Rng::new(3);
+        let ir: Vec<f32> = (0..5300).map(|i| rng.both() * (-i as f32 / 900.0).exp()).collect();
+        let (mut large, mut small) = (Long::new(&ir, 0.3), Convolver::new(&ir));
+        let (mut off, mut all) = (0f64, 0f64);
+        for round in 0..700 {
+            let mut a: Vec<f64> = (0..1 + round % 32).map(|_| rng.both() as f64).collect();
+            let mut b = a.clone();
+            large.process(&mut a);
+            small.process(&mut b);
+            for (a, b) in a.iter().zip(&b) {
+                off += (a - b).powi(2);
+                all += b * b;
+            }
+        }
+        assert!(all > 1.0 && off < 1e-11 * all, "{off} of {all}");
+    }
 }

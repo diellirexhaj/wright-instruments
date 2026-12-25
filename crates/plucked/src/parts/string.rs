@@ -343,8 +343,9 @@ impl Strand {
     #[inline]
     fn push(&mut self) -> f32 {
         let p = &self.pluck;
-        // The pick cannot be faster than the sound is sampled.
-        let edge = (p.edge * self.rate).clamp(1.5, self.period * 0.45);
+        // The pick cannot be faster than the sound is sampled. On a string of a few samples the
+        // two limits cross, which `clamp` answers by stopping the whole program.
+        let edge = (p.edge * self.rate).min(self.period * 0.45).max(1.5);
         if self.t > self.period + edge + 1.0 {
             return 0.0;
         }

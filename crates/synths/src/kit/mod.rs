@@ -77,6 +77,30 @@ macro_rules! rows {
 }
 pub(crate) use rows;
 
+/// Remembers the answer to the last question. Powers, angles and exponentials take long, and from
+/// slice to slice most of them are asked the same.
+#[derive(Clone, Copy)]
+pub struct Last<const N: usize, const M: usize> {
+    of: [f32; N],
+    is: [f32; M],
+}
+
+impl<const N: usize, const M: usize> Default for Last<N, M> {
+    fn default() -> Self {
+        Self { of: [f32::NAN; N], is: [0.0; M] }
+    }
+}
+
+impl<const N: usize, const M: usize> Last<N, M> {
+    #[inline]
+    pub fn get(&mut self, of: [f32; N], answer: impl FnOnce() -> [f32; M]) -> [f32; M] {
+        if of != self.of {
+            (self.of, self.is) = (of, answer());
+        }
+        self.is
+    }
+}
+
 /// The part after the point, for numbers of any sign that are not huge. Quick in long loops.
 #[inline(always)]
 pub fn frac(x: f32) -> f32 {

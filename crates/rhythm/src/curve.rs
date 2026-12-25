@@ -105,7 +105,7 @@ impl Curve {
         }
         let mut last = 0.0f32;
         for (p, t) in self.points.iter_mut().zip(table[1..1 + 4 * n].chunks_exact(4)) {
-            last = t[0].clamp(last, 1.0);
+            last = t[0].max(last).min(1.0);
             *p = Point { x: last, y: t[1].clamp(0.0, 1.0), bend: t[2].clamp(-1.0, 1.0), kind: t[3].clamp(0.0, 4.0) };
         }
         self.n = n;

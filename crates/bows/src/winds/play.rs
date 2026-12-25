@@ -1,11 +1,12 @@
 //! One player: breath, tongue, lips and fingers.
 
+use super::bank::Aim;
 use super::kinds::Kind;
 use super::pipe::{Blow, Family, Pipe, low};
-use crate::player::sine;
+use crate::lanes::{Moves, Tuned};
+use crate::line::Line;
 use crate::player::{Slide, Sway, TRILL_STEPS};
-use wright_dsp::svf::{Svf, Tune};
-use wright_dsp::{Pole, Rng, corner, db, glide, mix, soft, span};
+use wright_dsp::{Rng, corner, db, glide, mix, soft, span};
 
 pub const TONGUES: &[&str] = &["By touch", "Soft", "Firm", "Short", "Breath alone", "Slap", "Flutter", "Repeated", "Only air"];
 pub const ENDINGS: &[&str] = &["Just ends", "Falls", "Falls far", "Rises", "Drops"];
@@ -63,7 +64,9 @@ pub enum Act {
 
 #[derive(Clone)]
 pub struct Player {
-    pipe: Pipe,
+    pub(super) aim: Aim,
+    pub(super) line: Line,
+    pub(super) pipe: Pipe,
     pub note: usize,
     pub busy: bool,
     pub down: bool,
@@ -82,14 +85,14 @@ pub struct Player {
     upper: bool,
     trill_t: f32,
     beat: f32,
-    growl: f32,
+    pub(super) growl: f32,
     pub rng: Rng,
     own: [f32; 4],
-    form: [Svf; 3],
-    out: [Pole; 3],
-    wind: (Svf, Pole),
-    click: (f32, f32, Svf),
-    last: f32,
+    pub(super) form: [Moves; 3],
+    pub(super) out: [f32; 3],
+    pub(super) wind: Moves,
+    pub(super) click: (f32, Moves),
+    pub(super) last: f32,
     /// Times the tube is calculated per sample, and whether that is to be chosen anew.
     os: usize,
     choose: bool,
@@ -103,7 +106,9 @@ impl Player {
         let mut rng = Rng::new(seed * 13 + 5);
         let own = [rng.bell(), rng.bell(), rng.bell(), rng.bell()];
         Self {
-            pipe: Pipe::new(longest),
+            aim: Aim::default(),
+            line: Line::new(longest),
+            pipe: Pipe::new(),
             note: 0,
             busy: false,
             down: false,
@@ -123,10 +128,10 @@ impl Player {
             beat: 0.0,
             growl: 0.0,
             own,
-            form: [Svf::default(); 3],
-            out: [Pole(0.0); 3],
-            wind: (Svf::default(), Pole(0.0)),
-            click: (0.0, 0.0, Svf::default()),
+            form: [[0.0; 2]; 3],
+            out: [0.0; 3],
+            wind: [0.0; 2],
+            click: (0.0, [0.0; 2]),
             last: 0.0,
             os: 1,
             choose: true,
@@ -138,8 +143,9 @@ impl Player {
     }
 
     pub fn silence(&mut self) {
+        self.line.clear();
         self.pipe.clear();
-        self.form = [Svf::default(); 3];
+        self.form = [[0.0; 2]; 3];
         self.busy = false;
         self.down = false;
         self.act = None;
@@ -218,12 +224,12 @@ impl Player {
         }
     }
 
-    /// Adds this player to both sides. `e` is how loud it should be, 0 to 1.
+    /// Decides what this player does in the next `n` samples; the bank then plays them. `e` is how
+    /// loud it should be, 0 to 1.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub fn render(
+    pub fn prepare(
         &mut self,
-        l: &mut [f32],
-        r: &mut [f32],
+        n: usize,
         e: f32,
         level: f32,
         bend: f32,
@@ -233,7 +239,6 @@ impl Player {
         rate: f32,
         learned: &mut [f32; 128],
     ) {
-        let n = l.len();
         let dt = n as f32 / rate;
         let per = rate / n as f32;
         if let Some(act) = self.act {
@@ -344,6 +349,7 @@ impl Player {
             };
             let os = if rate < 60_000.0 && (level > 0.99 || f > limit) { 2 } else { 1 };
             if os != self.os && self.level < 0.002 {
+                self.line.clear();
                 self.pipe.clear();
                 self.os = os;
             }
@@ -422,93 +428,61 @@ impl Player {
             blow.drive *= 0.25;
             blow.lips *= if k.family == Family::Cone { 1.0 } else { 0.35 };
         }
-        let mut raw = [0f32; wright_core::SLICE];
-        let growl_f = f * (st.growl_step / 12.0).exp2();
-        let beat_f = 24.0 + 2.5 * self.own[1];
-        self.pipe.fit(period);
-        let wide = (low(5400.0, fast), low(14.0, fast));
-        for (i, y) in raw[..n].iter_mut().enumerate() {
-            let p = was + (self.press - was) * (i + 1) as f32 / n as f32;
-            // The voice of the player, and the tip of the tongue, cut into the air stream.
-            self.growl += dt / n as f32;
-            let mut cut = 1.0;
-            if st.growl > 0.0 {
-                let v = sine((self.growl * growl_f).fract());
-                cut *= 1.0 + st.growl * (0.55 * v + 0.35 * v * v * v - 0.2);
-            }
-            if flutter > 0.0 {
-                let v = sine((self.growl * beat_f).fract());
-                cut *= 1.0 - flutter * 0.75 * (0.5 - 0.5 * v).powi(2);
-            }
-            let mut b = blow;
-            if k.family == Family::Reed {
-                b.press *= (p * gap).min(1.3).sqrt() * (0.6 + 0.4 * cut);
-            } else {
-                b.press *= p * gap * (0.5 + 0.5 * cut);
-            }
-            let mut sum = 0.0;
-            for _ in 0..os {
-                let new = self.pipe.tick(k.family, period, delay, &b, wide, &mut self.rng);
-                sum += if os == 2 { 0.25 * (new + self.last) } else { new };
-                self.last = new;
-            }
-            *y = sum * (0.35 + 0.65 * cut) * if k.family == Family::Reed { p.min(1.4) } else { 1.0 };
-        }
-        if self.down && !self.slide.moves() && st.trill == 0 && st.growl < 0.05 && over < 0.05 && t > 0.12 && !only_air && self.press > 0.6
-        {
-            self.pipe.tune((8.0 * period).max(900.0));
-        } else {
-            self.pipe.forget();
-        }
-
-        // What leaves the tube: treble rather than bass, coloured by the shape of the instrument.
+        self.line.fit((period * 1.12) as usize + 2);
         let size = st.size;
-        let treble = corner((mix(k.gleam.0, k.gleam.1, e.powf(1.2)) * 2f32.powf(st.bright * 1.5) * up.powf(0.25)).min(rate * 0.45), rate);
-        let bells: [(Tune, f32); 3] = std::array::from_fn(|j| {
-            let (hz, d, q) = k.formants[j];
-            (Tune::q((hz / size * (1.0 + 0.02 * self.own[j])).min(rate * 0.4), q * 1.4, rate), db(d * st.voice * (0.6 + 0.6 * e)) - 1.0)
-        });
-        let body = corner(if k.family == Family::Cone { k.end } else { 60.0 }, rate);
-        let wind = Tune::q((k.hiss / size).min(rate * 0.4), 0.8, rate);
         let blown = air
             * self.press.min(1.5)
             * if matches!(k.family, Family::Jet | Family::Closed) { mix(0.007, 0.035, e) } else { mix(0.016, 0.070, e) }
             * (0.5 + 0.8 * st.near)
             * if only_air { 3.0 } else { 1.0 }
             * (1.0 + 1.6 * chiff * (-t / 0.035).exp());
-        let click = Tune::q((1500.0 / size * (1.0 + 0.2 * self.own[2])).min(rate * 0.4), 2.2, rate);
-        let fade = (-1.0 / (0.007 * rate)).exp();
-        let keys = k.keys * st.keys * (0.3 + 0.9 * st.near) * 0.12 + if self.tongue == Tongue::Slap && t < 0.05 { 0.25 } else { 0.0 };
         let shine = db(breath * 2.6);
-        let g = scale * k.gain * loud * shine * if only_air { 0.5 } else { 1.0 };
-        let mut top = 0f32;
-        for i in 0..n {
-            let white = self.rng.both();
-            let mut x = raw[i];
-            x = match k.family {
-                // Radiation rises with the pitch until the corner of the open holes.
-                Family::Cone => self.out[0].high(x, body),
-                Family::Reed => x * 1.0,
-                _ => x + 0.6 * self.out[0].high(x, treble),
-            };
-            let dry = x;
-            for (s, (t, g)) in self.form.iter_mut().zip(&bells) {
-                x += g * s.tick(dry, t).band;
-            }
-            x = self.out[1].low(x, treble);
-            x = self.out[2].low(x, treble.max(0.5));
-            let mut y = x * g;
-            y += self.wind.0.tick(white, &wind).band * blown;
-            if self.click.0 > 1e-4 {
-                y += self.click.2.tick(white * self.click.0, &click).band * keys;
-                self.click.0 *= fade;
-            }
-            top = top.max(y.abs());
-            l[i] += y * self.at.0 * level;
-            r[i] += y * self.at.1 * level;
-        }
-        for s in &mut self.form {
-            s.settle();
+        self.aim = Aim {
+            fine: os,
+            was,
+            rise: self.press - was,
+            gap,
+            growl_f: f * (st.growl_step / 12.0).exp2(),
+            flutter,
+            beat_f: 24.0 + 2.5 * self.own[1],
+            period,
+            delay,
+            blow,
+            wide: (low(5400.0, fast), low(14.0, fast)),
+            listens: self.down
+                && !self.slide.moves()
+                && st.trill == 0
+                && st.growl < 0.05
+                && over < 0.05
+                && t > 0.12
+                && !only_air
+                && self.press > 0.6,
+            bells: std::array::from_fn(|j| {
+                let (hz, d, q) = k.formants[j];
+                (
+                    Tuned::q((hz / size * (1.0 + 0.02 * self.own[j])).min(rate * 0.4), q * 1.4, rate),
+                    db(d * st.voice * (0.6 + 0.6 * e)) - 1.0,
+                )
+            }),
+            body: corner(if k.family == Family::Cone { k.end } else { 60.0 }, rate),
+            treble: corner((mix(k.gleam.0, k.gleam.1, e.powf(1.2)) * 2f32.powf(st.bright * 1.5) * up.powf(0.25)).min(rate * 0.45), rate),
+            wind: Tuned::q((k.hiss / size).min(rate * 0.4), 0.8, rate),
+            blown,
+            click: Tuned::q((1500.0 / size * (1.0 + 0.2 * self.own[2])).min(rate * 0.4), 2.2, rate),
+            keys: k.keys * st.keys * (0.3 + 0.9 * st.near) * 0.12 + if self.tongue == Tongue::Slap && t < 0.05 { 0.25 } else { 0.0 },
+            fade: (-1.0 / (0.007 * rate)).exp(),
+            gain: scale * k.gain * loud * shine * if only_air { 0.5 } else { 1.0 },
+            left: self.at.0 * level,
+            right: self.at.1 * level,
+        };
+    }
+
+    /// Ends a slice whose loudest sample was `top`.
+    pub(super) fn rest(&mut self, top: f32) {
+        if self.aim.listens {
+            self.pipe.tune((8.0 * self.aim.period).max(900.0));
+        } else {
+            self.pipe.forget();
         }
         self.level = self.level * 0.9 + 0.1 * top;
         if !self.down && self.act.is_none() && self.press < 1e-3 && top < 2e-5 {

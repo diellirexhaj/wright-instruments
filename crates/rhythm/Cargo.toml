@@ -12,6 +12,9 @@ rust-version.workspace = true
 wright-dsp.workspace = true
 wright-core.workspace = true
 
+[dev-dependencies]
+egui.workspace = true
+
 [features]
 pictures = ["wright-core/pictures"]
 

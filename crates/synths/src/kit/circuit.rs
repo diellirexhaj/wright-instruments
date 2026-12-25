@@ -5,8 +5,16 @@
 /// `tanh(x) / x`: how much a pair of transistors still conducts.
 #[inline(always)]
 pub fn grip(x: f32) -> f32 {
+    let (p, q) = grips(x);
+    p / q
+}
+
+/// The same as a fraction. Divisions take longer than everything else in a filter, so the
+/// circuits below carry the two halves along and divide only once for several things.
+#[inline(always)]
+fn grips(x: f32) -> (f32, f32) {
     let a = (x * x).min(60.0);
-    ((a + 105.0) * a + 945.0) / ((15.0 * a + 420.0) * a + 945.0)
+    ((a + 105.0) * a + 945.0, (15.0 * a + 420.0) * a + 945.0)
 }
 
 #[inline(always)]
@@ -37,24 +45,39 @@ impl Transistors {
     /// the voltage of the four steps.
     #[inline(always)]
     pub fn tick(&mut self, x: f32, g: f32, k: f32) -> [f32; 5] {
-        let g = quicker(k - 4.0, g, 0.076, 0.65, 8.5);
+        self.step(x, Self::tuned(g, k), k)
+    }
+
+    /// The corner for [`Transistors::step`]. Below a feedback of 4 it stays as it is.
+    #[inline(always)]
+    pub fn tuned(g: f32, k: f32) -> f32 {
+        quicker(k - 4.0, g, 0.076, 0.65, 8.5)
+    }
+
+    #[inline(always)]
+    pub fn step(&mut self, x: f32, g: f32, k: f32) -> [f32; 5] {
         let s = &mut self.s;
         let half = 0.5 * (x + self.before);
         self.before = x;
-        let t0 = grip(half - k * s[3]);
-        let t = [grip(s[0]), grip(s[1]), grip(s[2]), grip(s[3])];
-        let d = [1.0 / (1.0 + g * t[0]), 1.0 / (1.0 + g * t[1]), 1.0 / (1.0 + g * t[2]), 1.0 / (1.0 + g * t[3])];
-        let f3 = g * t[2] * d[3];
-        let f2 = g * t[1] * d[2] * f3;
-        let f1 = g * t[0] * d[1] * f2;
-        let f0 = g * t0 * d[0] * f1;
-        let y3 = (d[3] * s[3] + f3 * d[2] * s[2] + f2 * d[1] * s[1] + f1 * d[0] * s[0] + f0 * x) / (1.0 + k * f0);
-        let u = x - k * y3;
-        let x0 = t0 * u;
-        let y0 = t[0] * d[0] * (s[0] + g * x0);
-        let y1 = t[1] * d[1] * (s[1] + g * y0);
-        let y2 = t[2] * d[2] * (s[2] + g * y1);
-        let y3l = t[3] * y3;
+        // Every step is `y = h * (s + g * before)`, with `h = t / (1 + g * t)` and `t = p / q`.
+        let (p, q) = grips(half - k * s[3]);
+        let ([p0, p1, p2, p3], [q0, q1, q2, q3]) = {
+            let t = [grips(s[0]), grips(s[1]), grips(s[2]), grips(s[3])];
+            (t.map(|t| t.0), t.map(|t| t.1))
+        };
+        let h0 = p0 / (q0 + g * p0);
+        let h1 = p1 / (q1 + g * p1);
+        let h2 = p2 / (q2 + g * p2);
+        let e3 = 1.0 / (q3 + g * p3);
+        let d3 = q3 * e3;
+        // The voltage of the last step as a line over what goes in, which closes the loop.
+        let a = d3 * (s[3] + g * h2 * (s[2] + g * h1 * (s[1] + g * h0 * s[0])));
+        let b = d3 * g * h2 * g * h1 * g * h0 * g;
+        let x0 = p * (x - k * a) / (q + k * b * p);
+        let y0 = h0 * (s[0] + g * x0);
+        let y1 = h1 * (s[1] + g * y0);
+        let y2 = h2 * (s[2] + g * y1);
+        let y3l = p3 * e3 * (s[3] + g * y2);
         s[0] += 2.0 * g * (x0 - y0);
         s[1] += 2.0 * g * (y0 - y1);
         s[2] += 2.0 * g * (y1 - y2);
@@ -95,11 +118,14 @@ impl Diode {
         let k = 17.0 * res;
         let s = &mut self.s;
         let fed = if block > 0.0 { self.slow } else { 0.0 };
-        let t0 = grip(x - k * (s[3] - fed));
-        let t1 = f * grip(s[0] - s[1]);
-        let t2 = f * grip(s[1] - s[2]);
-        let t3 = f * grip(s[2] - s[3]);
-        let t4 = f * grip(s[3]);
+        let (p0, q0) = grips(x - k * (s[3] - fed));
+        let ((p1, q1), (p2, q2)) = (grips(s[0] - s[1]), grips(s[1] - s[2]));
+        let ((p3, q3), (p4, q4)) = (grips(s[2] - s[3]), grips(s[3]));
+        // Four fractions with one division.
+        let (q12, q34) = (q1 * q2, q3 * q4);
+        let i = f / (q12 * q34);
+        let (i12, i34) = (i * q34, i * q12);
+        let (t1, t2, t3, t4) = (p1 * q2 * i12, p2 * q1 * i12, p3 * q4 * i34, p4 * q3 * i34);
         let d4 = 1.0 / (1.0 + t3 + t4);
         let (a4, b4) = (s[3] * d4, t3 * d4);
         let d3 = 1.0 / (1.0 + t2 + t3 - t3 * b4);
@@ -107,11 +133,10 @@ impl Diode {
         let d2 = 1.0 / (1.0 + t1 + t2 - t2 * b3);
         let (a2, b2) = ((s[1] + t2 * a3) * d2, t1 * d2);
         let d1 = 1.0 / (1.0 + 2.0 * t1 - 2.0 * t1 * b2);
-        let (a1, b1) = ((s[0] + 2.0 * t1 * a2) * d1, 2.0 * f * t0 * d1);
+        let (a1, b1) = ((s[0] + 2.0 * t1 * a2) * d1, 2.0 * f * p0 * d1);
         // The last step as a line over what goes in, which closes the loop.
         let (a, b) = (a4 + b4 * (a3 + b3 * (a2 + b2 * a1)), b4 * b3 * b2 * b1);
-        let u = (x + k * fed - k * a) / (1.0 + k * b);
-        let y1 = a1 + b1 * u;
+        let y1 = a1 + b1 * (x + k * fed - k * a) / (q0 + k * b);
         let y2 = a2 + b2 * y1;
         let y3 = a3 + b3 * y2;
         let y4 = a4 + b4 * y3;
@@ -140,15 +165,27 @@ impl Cascade {
     /// Like [`Transistors::tick`].
     #[inline(always)]
     pub fn tick(&mut self, x: f32, g: f32, k: f32) -> [f32; 5] {
-        let g = quicker(k - 4.0, g, 0.187, 0.5, 6.2);
+        self.step(x, Self::tuned(g, k), k)
+    }
+
+    /// The corner for [`Cascade::step`]. Below a feedback of 4 it stays as it is.
+    #[inline(always)]
+    pub fn tuned(g: f32, k: f32) -> f32 {
+        quicker(k - 4.0, g, 0.187, 0.5, 6.2)
+    }
+
+    #[inline(always)]
+    pub fn step(&mut self, x: f32, g: f32, k: f32) -> [f32; 5] {
         let s = &mut self.s;
         // The feedback goes through an amplifier of its own, which bends first.
         let loop_grip = grip(0.8 * k * s[3].abs().min(4.0) * 0.5);
         let k = k * loop_grip;
         let u0 = x - k * s[3];
-        let t = [g * grip(0.7 * (u0 - s[0])), g * grip(0.7 * (s[0] - s[1])), g * grip(0.7 * (s[1] - s[2])), g * grip(0.7 * (s[2] - s[3]))];
-        let d = t.map(|t| 1.0 / (1.0 + t));
-        let h = [t[0] * d[0], t[1] * d[1], t[2] * d[2], t[3] * d[3]];
+        let t = [grips(0.7 * (u0 - s[0])), grips(0.7 * (s[0] - s[1])), grips(0.7 * (s[1] - s[2])), grips(0.7 * (s[2] - s[3]))];
+        // `d = 1 / (1 + t)` and `h = t / (1 + t)`, where `t = g * p / q`.
+        let e = t.map(|(p, q)| 1.0 / (q + g * p));
+        let d = [t[0].1 * e[0], t[1].1 * e[1], t[2].1 * e[2], t[3].1 * e[3]];
+        let h = [g * t[0].0 * e[0], g * t[1].0 * e[1], g * t[2].0 * e[2], g * t[3].0 * e[3]];
         let a = d[3] * s[3] + h[3] * (d[2] * s[2] + h[2] * (d[1] * s[1] + h[1] * d[0] * s[0]));
         let b = h[0] * h[1] * h[2] * h[3];
         let u = (x - k * a) / (1.0 + k * b);
@@ -212,7 +249,7 @@ impl Scream {
         let low1 = d + s[0];
         s[0] = low1 + d;
         // The diodes let the loop grow to about one volt and then hold it there, unevenly.
-        let clip = |u: f32| if u > 0.0 { u * grip(0.9 * u) } else { u * grip(0.75 * u) };
+        let clip = |u: f32| u * grip(if u > 0.0 { 0.9 } else { 0.75 } * u);
         if high {
             let u = clip(a0 * (x - low1 - s[1] * h * i + s[2] * i));
             let y = k * u;
@@ -235,6 +272,135 @@ impl Scream {
 
     pub fn settle(&mut self) {
         self.s = self.s.map(alive);
+    }
+}
+
+/// A circuit whose state is a few numbers, so that several can be worked out side by side.
+pub trait Circuit: Copy + Default {
+    fn pack(&self) -> [f32; 6];
+    fn unpack(s: [f32; 6]) -> Self;
+}
+
+impl Circuit for Transistors {
+    #[inline(always)]
+    fn pack(&self) -> [f32; 6] {
+        let [a, b, c, d] = self.s;
+        [a, b, c, d, self.before, 0.0]
+    }
+    #[inline(always)]
+    fn unpack([a, b, c, d, before, _]: [f32; 6]) -> Self {
+        Self { s: [a, b, c, d], before }
+    }
+}
+
+impl Circuit for Diode {
+    #[inline(always)]
+    fn pack(&self) -> [f32; 6] {
+        let [a, b, c, d] = self.s;
+        [a, b, c, d, self.slow, 0.0]
+    }
+    #[inline(always)]
+    fn unpack([a, b, c, d, slow, _]: [f32; 6]) -> Self {
+        Self { s: [a, b, c, d], slow }
+    }
+}
+
+impl Circuit for Cascade {
+    #[inline(always)]
+    fn pack(&self) -> [f32; 6] {
+        let [a, b, c, d] = self.s;
+        [a, b, c, d, 0.0, 0.0]
+    }
+    #[inline(always)]
+    fn unpack([a, b, c, d, ..]: [f32; 6]) -> Self {
+        Self { s: [a, b, c, d] }
+    }
+}
+
+impl Circuit for Ring2 {
+    #[inline(always)]
+    fn pack(&self) -> [f32; 6] {
+        [self.s[0], self.s[1], 0.0, 0.0, 0.0, 0.0]
+    }
+    #[inline(always)]
+    fn unpack([a, b, ..]: [f32; 6]) -> Self {
+        Self { s: [a, b] }
+    }
+}
+
+impl Circuit for Scream {
+    #[inline(always)]
+    fn pack(&self) -> [f32; 6] {
+        let [a, b, c] = self.s;
+        [a, b, c, 0.0, 0.0, 0.0]
+    }
+    #[inline(always)]
+    fn unpack([a, b, c, ..]: [f32; 6]) -> Self {
+        Self { s: [a, b, c] }
+    }
+}
+
+/// Two of them, one behind the other.
+impl Circuit for [Scream; 2] {
+    #[inline(always)]
+    fn pack(&self) -> [f32; 6] {
+        let ([a, b, c], [d, e, f]) = (self[0].s, self[1].s);
+        [a, b, c, d, e, f]
+    }
+    #[inline(always)]
+    fn unpack([a, b, c, d, e, f]: [f32; 6]) -> Self {
+        [Scream { s: [a, b, c] }, Scream { s: [d, e, f] }]
+    }
+}
+
+/// Hands out a list in groups of at most eight of the same kind, because only those can go side by
+/// side. The list changes its order.
+pub fn alike<T: Copy>(mut list: &mut [T], kind: impl Fn(T) -> usize, mut run: impl FnMut(usize, &[T])) {
+    while let Some(first) = list.first() {
+        let now = kind(*first);
+        let mut same = 0;
+        for k in 0..list.len() {
+            if kind(list[k]) == now {
+                list.swap(k, same);
+                same += 1;
+            }
+        }
+        let (group, rest) = list.split_at_mut(same);
+        group.chunks(8).for_each(|g| run(now, g));
+        list = rest;
+    }
+}
+
+/// `W` circuits of one kind side by side. Each is a long chain in which every step waits for the
+/// one before, so four or eight of them take hardly longer than one.
+pub struct Row<const W: usize>([[f32; W]; 6]);
+
+impl<const W: usize> Row<W> {
+    pub fn new() -> Self {
+        Self([[0.0; W]; 6])
+    }
+
+    pub fn put(&mut self, j: usize, c: &impl Circuit) {
+        for (row, x) in self.0.iter_mut().zip(c.pack()) {
+            row[j] = x;
+        }
+    }
+
+    pub fn get<C: Circuit>(&self, j: usize) -> C {
+        C::unpack(self.0.map(|row| row[j]))
+    }
+
+    /// One sample of each. `tick` has to be the same work for all of them.
+    #[inline(always)]
+    pub fn tick<C: Circuit>(&mut self, tick: impl Fn(&mut C, usize) -> f32) -> [f32; W] {
+        let mut out = [0f32; W];
+        let [a, b, c, d, e, f] = &mut self.0;
+        for j in 0..W {
+            let mut q = C::unpack([a[j], b[j], c[j], d[j], e[j], f[j]]);
+            out[j] = tick(&mut q, j);
+            [a[j], b[j], c[j], d[j], e[j], f[j]] = q.pack();
+        }
+        out
     }
 }
 

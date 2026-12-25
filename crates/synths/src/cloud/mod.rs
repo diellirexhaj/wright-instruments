@@ -19,7 +19,7 @@ use crate::kit::over::MOST;
 use crate::kit::sine;
 use crate::kit::synth::{Basics, Layout, Moment, PATTERN, Synth, Time, Voice, show, sources, src};
 use crate::kit::{beats, join, rows, start, total};
-use source::Source;
+use source::{Source, Zone};
 use std::any::Any;
 use std::sync::Arc;
 use wright_core::face::*;
@@ -331,6 +331,76 @@ pub struct Mist {
     filter: Filter,
     winds: [Wind; 5],
     shown: bool,
+    /// The sum of the grains, which waits for the filter, and how loud it is at both ends.
+    sound: [[f32; MOST]; 2],
+    set: filter::Set,
+    gain: [f32; 2],
+    waits: bool,
+    /// Whether the filter changes anything.
+    filters: bool,
+}
+
+/// Reads `y.len()` samples of a zone from `at` on and returns the next place.
+fn read(z: &Zone, at: f64, step: f64, y: &mut [f32]) -> f64 {
+    let whole = z.len as f64;
+    let end = at + step * y.len() as f64;
+    if end >= whole || end < 0.0 || z.data.len() < z.len + 4 {
+        return around(z, at, step, y);
+    }
+    // Added to a small number, it leaves the nearest whole number, also as the lowest bits.
+    const ROUND: f32 = 12_582_912.0;
+    let n = y.len();
+    let first = at as usize;
+    let (from, by) = ((at - first as f64) as f32, step as f32);
+    let (mut spot, mut f) = ([0i32; MOST], [0f32; MOST]);
+    for (i, (spot, f)) in spot[..n].iter_mut().zip(&mut f).enumerate() {
+        let x = from + by * i as f32;
+        let near = (x + ROUND) - ROUND;
+        let whole = near - if near > x { 1.0 } else { 0.0 };
+        *spot = (whole + ROUND).to_bits() as i32 - ROUND.to_bits() as i32;
+        *f = x - whole;
+    }
+    // Four samples at once, whose neighbours are turned from rows into columns.
+    let none = [0f32; 4];
+    for (i, y) in y.chunks_mut(4).enumerate() {
+        let p: [[f32; 4]; 4] = std::array::from_fn(|k| {
+            let j = (first as i32 + spot[4 * i + k]) as usize;
+            z.data.get(j..j + 4).and_then(|p| p.first_chunk()).copied().unwrap_or(none)
+        });
+        let f = &f[4 * i..4 * i + 4];
+        let four: [f32; 4] = std::array::from_fn(|k| spline(p[k], f[k]));
+        y.copy_from_slice(&four[..y.len()]);
+    }
+    end
+}
+
+/// The cubic spline whose weights a zone holds.
+#[inline(always)]
+fn spline([p0, p1, p2, p3]: [f32; 4], f: f32) -> f32 {
+    let (c0, c1, c2, c3) =
+        ((p0 + 4.0 * p1 + p2) * (1.0 / 6.0), 0.5 * (p2 - p0), 0.5 * (p0 + p2) - p1, (p3 - p0) * (1.0 / 6.0) + 0.5 * (p1 - p2));
+    ((c3 * f + c2) * f + c1) * f + c0
+}
+
+/// [`read`] where it passes the end of the zone.
+#[inline(never)]
+fn around(z: &Zone, mut at: f64, step: f64, y: &mut [f32]) -> f64 {
+    let whole = z.len as f64;
+    y.fill(0.0);
+    for y in y {
+        let i = at as usize;
+        let Some(four) = z.data.get(i..i + 4).and_then(|s| s.first_chunk::<4>()) else {
+            break;
+        };
+        *y = spline(*four, (at - i as f64) as f32);
+        at += step;
+        if at >= whole {
+            at -= whole;
+        } else if at < 0.0 {
+            at += whole;
+        }
+    }
+    at
 }
 
 pub struct Data {
@@ -341,6 +411,17 @@ pub struct Data {
     drone: Drone,
     blur: Blur,
     sky: Sky,
+}
+
+impl Data {
+    /// [`shape`] from a table.
+    #[inline]
+    fn height(&self, kind: usize, t: f32) -> f32 {
+        let y = t.clamp(0.0, 1.0) * FINE as f32;
+        let i = y as usize;
+        let s = &self.shapes[kind.min(7)];
+        mix(s[i], s[i + 1], y - i as f32)
+    }
 }
 
 impl Mist {
@@ -440,6 +521,11 @@ impl Voice for Mist {
             filter: Filter::new(rate),
             winds: Default::default(),
             shown: false,
+            sound: [[0.0; MOST]; 2],
+            set: filter::Set::default(),
+            gain: [0.0; 2],
+            waits: false,
+            filters: false,
         }
     }
 
@@ -463,13 +549,12 @@ impl Voice for Mist {
         self.layers = Default::default();
     }
 
-    fn play(&mut self, b: &mut Basics, m: &Moment<Data>, rng: &mut Rng, l: &mut [f32], r: &mut [f32]) {
+    fn play(&mut self, b: &mut Basics, m: &Moment<Data>, rng: &mut Rng, _: &mut [f32], _: &mut [f32]) {
         let speed = b.x[P::W_SPEED as usize] * m.dt;
         // Every wind has its own pace, else all of them would turn together.
         let wind: [f32; 5] = std::array::from_fn(|k| self.winds[k].step(speed * [1.0, 0.83, 1.21, 0.67, 1.43][k], rng));
         b.from[WEATHER..WEATHER + 3].copy_from_slice(&[wind[0], wind[2], wind[3]]);
         let len = m.len;
-        let (mut a, mut c) = ([0f32; MOST], [0f32; MOST]);
         let balance = (b.x[P::BALANCE as usize] + b.x[P::W_BALANCE as usize] * wind[3]).clamp(-1.0, 1.0);
         let sides = [(0.5 * (1.0 - balance)).sqrt(), (0.5 * (1.0 + balance)).sqrt()];
         let mut gains = [0f32; 2];
@@ -502,70 +587,45 @@ impl Voice for Mist {
             }
             self.layers[k].wait -= len as f32;
         }
+        self.sound = [[0.0; MOST]; 2];
+        let [a, c] = &mut self.sound;
         for g in self.grains.iter_mut().filter(|g| g.on) {
             let source = &m.data.sources[g.layer as usize];
             let z = &source.zones[g.zone.min(source.zones.len() - 1)];
             let from = g.wait;
             g.wait = 0;
             let n = ((1.0 - g.turn) / g.by).ceil().clamp(1.0, (len - from) as f32) as usize;
-            let window = |t: f32| {
-                let y = t.clamp(0.0, 1.0) * FINE as f32;
-                let s = &m.data.shapes[g.shape.min(7)];
-                mix(s[y as usize], s[y as usize + 1], y.fract())
-            };
+            let window = |t: f32| m.data.height(g.shape, t);
             let next = g.turn + g.by * n as f32;
-            let mut w = window(g.turn);
+            let w = window(g.turn);
             let dw = (window(next) - w) / n as f32;
             g.turn = next;
             let gain = gains[g.layer as usize];
             let (gl, gr) = (g.l * gain, g.r * gain);
-            let whole = z.len as f64;
             // Another sound may have come in the meantime, which can be shorter.
-            let mut at = if g.at < whole { g.at } else { 0.0 };
-            let step = g.step as f64;
-            for (y1, y2) in a[from..from + n].iter_mut().zip(&mut c[from..from + n]) {
-                let i = at as usize;
-                let f = (at - i as f64) as f32;
-                let Some(&[p0, p1, p2, p3]) = z.data.get(i..i + 4).and_then(|s| s.first_chunk::<4>()) else {
-                    break;
-                };
-                // The cubic spline whose weights the zone holds.
-                let (c0, c1, c2, c3) =
-                    ((p0 + 4.0 * p1 + p2) * (1.0 / 6.0), 0.5 * (p2 - p0), 0.5 * (p0 + p2) - p1, (p3 - p0) * (1.0 / 6.0) + 0.5 * (p1 - p2));
-                let mut y = ((c3 * f + c2) * f + c1) * f + c0;
-                if g.open < 1.0 {
-                    y = g.low.low(y, g.open);
-                }
-                y *= w;
-                w += dw;
+            let at = if g.at < z.len as f64 { g.at } else { 0.0 };
+            let mut y = [0f32; MOST];
+            let y = &mut y[..n];
+            g.at = read(z, at, g.step as f64, y);
+            if g.open < 1.0 {
+                g.low.lows(y, g.open);
+            }
+            for (i, ((y, y1), y2)) in y.iter().zip(&mut a[from..from + n]).zip(&mut c[from..from + n]).enumerate() {
+                let y = y * (w + dw * i as f32);
                 *y1 += y * gl;
                 *y2 += y * gr;
-                at += step;
-                if at >= whole {
-                    at -= whole;
-                } else if at < 0.0 {
-                    at += whole;
-                }
             }
-            g.at = at;
             g.on = g.turn < 1.0;
         }
         let x = &b.x;
         let p = |p: P| x[p as usize];
         let hz = p(P::HZ)
             * (p(P::BY_KEY) * (b.pitch - 60.0) / 12.0 + 6.0 * p(P::BY_ENV) * b.from[ENV1 + 1] + 2.5 * p(P::W_COLOUR) * wind[2]).exp2();
-        let set = filter::Set { kind: p(P::KIND) as usize, hz, res: p(P::RES), drive: p(P::PUSH), more: p(P::MORE) };
+        self.set = filter::Set { kind: p(P::KIND) as usize, hz, res: p(P::RES), drive: p(P::PUSH), more: p(P::MORE) };
         // An open low-pass that does nothing need not be calculated.
-        if hz < 19_000.0 || set.drive > 0.0 || !(8..=10).contains(&set.kind) {
-            self.filter.run(&mut a[..len], &mut c[..len], &set, m.fast);
-        }
-        let dg = (b.goal - b.gain) / len as f32;
-        let mut g = b.gain;
-        for i in 0..len {
-            g += dg;
-            l[i] += a[i] * g;
-            r[i] += c[i] * g;
-        }
+        self.filters = hz < 19_000.0 || self.set.drive > 0.0 || !(8..=10).contains(&self.set.kind);
+        self.gain = [b.gain, b.goal];
+        self.waits = true;
         b.loud = b.goal.min(1.0);
         // The window draws every grain as a drop of light.
         let ends = !b.env[0].is_on() && b.goal <= 1e-5;
@@ -575,9 +635,27 @@ impl Voice for Mist {
             let place = g.place + if g.layer { 2.0 } else { 0.0 };
             m.ctx.probe(from + 3 * i, place);
             m.ctx.probe(from + 3 * i + 1, g.pitch);
-            m.ctx.probe(from + 3 * i + 2, if on { shape(g.shape, g.turn) * (0.25 + 0.75 * b.goal.min(1.0)) } else { 0.0 });
+            m.ctx.probe(from + 3 * i + 2, if on { m.data.height(g.shape, g.turn) * (0.25 + 0.75 * b.goal.min(1.0)) } else { 0.0 });
         }
         self.shown = !ends;
+    }
+
+    fn finish(voices: &mut [(Basics, Self)], m: &Moment<Data>, l: &mut [f32], r: &mut [f32]) {
+        let jobs = voices.iter_mut().filter(|(_, v)| v.waits && v.filters).map(|(_, v)| {
+            let [l, r] = &mut v.sound;
+            filter::Job { filter: &mut v.filter, l: &mut l[..m.len], r: &mut r[..m.len], set: v.set }
+        });
+        filter::run_all(jobs, m.fast);
+        let step = 1.0 / m.len as f32;
+        for (_, v) in voices.iter_mut().filter(|v| v.1.waits) {
+            v.waits = false;
+            let ([a, c], [from, to]) = (&v.sound, v.gain);
+            for (i, (l, r)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
+                let g = from + (to - from) * ((i + 1) as f32 * step);
+                *l += a[i] * g;
+                *r += c[i] * g;
+            }
+        }
     }
 
     fn show(&self, _: &Basics, _: &Data, ctx: &Ctx, any: bool) {
@@ -898,5 +976,31 @@ impl Sky {
             r[i] = r[i] * dry + b[i] * wet;
         }
         self.was = to;
+    }
+}
+
+#[cfg(test)]
+mod reading {
+    use super::*;
+
+    #[test]
+    fn many_samples_at_once_are_the_same_as_one_by_one() {
+        let mut rng = Rng::new(4);
+        let mut data: Vec<f32> = (0..5000).map(|i| (i as f32 * 0.3).sin() + 0.1 * rng.both()).collect();
+        data.extend_from_within(..4);
+        let z = Zone { data, len: 5000, rate: 48_000.0, root: 60.0 };
+        let mut far = 0f32;
+        for step in [0.37, 1.0, 2.9, -0.61, -1.7] {
+            let (mut at, mut old) = (13.7, 13.7);
+            for round in 0..900 {
+                let n = 1 + round % MOST;
+                let (mut x, mut y) = ([0f32; MOST], [0f32; MOST]);
+                at = read(&z, at, step, &mut x[..n]);
+                old = around(&z, old, step, &mut y[..n]);
+                assert!((at - old).abs() < 1e-6, "{step}: {at} {old}");
+                far = x.iter().zip(&y).fold(far, |m, (x, y)| m.max((x - y).abs()));
+            }
+        }
+        assert!(far < 3e-5, "{far}");
     }
 }

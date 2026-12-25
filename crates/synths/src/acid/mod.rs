@@ -11,14 +11,14 @@ use crate::analog::osc::{Osc, shape};
 use crate::fm::op::sine;
 use crate::kit::arp::{Notes, arp_defs};
 use crate::kit::chain::chain_defs;
-use crate::kit::circuit::{Diode, Ring2, Scream, Transistors};
+use crate::kit::circuit::{Diode, Ring2, Row, Scream, Transistors, alike};
 use crate::kit::env::env_defs;
 use crate::kit::hands::MODES;
 use crate::kit::lfo::lfo_defs;
 use crate::kit::matrix::connections;
 use crate::kit::over::MOST;
 use crate::kit::synth::{Basics, Layout, Moment, PATTERN, Synth, Time, Voice, show, sources, src};
-use crate::kit::{beats, frac, join, start, total};
+use crate::kit::{Last, beats, frac, join, start, total};
 use line::{Line, Play};
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Event, Shared, Spec, params};
@@ -258,14 +258,13 @@ struct Filter {
 
 impl Filter {
     /// `block` keeps the bass out of the feedback of the silver box.
-    #[inline(always)]
     fn tick(&mut self, kind: usize, x: f32, g: f32, res: f32, block: f32) -> f32 {
         match kind {
-            0 => 1.35 * self.diode.tick(x, g, res, block),
-            1 => 1.35 * self.diode.tick(x, g, res, 0.0),
-            2 => 1.5 * self.ladder.tick(x, g, 4.0 * res)[4] * (1.0 + 0.5 * res),
-            3 => self.ring.tick(x, g, (2.0 - 1.97 * res).max(0.02))[0],
-            _ => self.scream.tick(x, g, 2.05 * res, false),
+            0 => diodes(&mut self.diode, x, g, res, block),
+            1 => diodes(&mut self.diode, x, g, res, 0.0),
+            2 => transistors(&mut self.ladder, x, g, res),
+            3 => two_poles(&mut self.ring, x, g, res),
+            _ => scream(&mut self.scream, x, g, res),
         }
     }
 
@@ -275,6 +274,26 @@ impl Filter {
         self.ring.settle();
         self.scream.settle();
     }
+}
+
+#[inline(always)]
+fn diodes(q: &mut Diode, x: f32, g: f32, res: f32, block: f32) -> f32 {
+    1.35 * q.tick(x, g, res, block)
+}
+
+#[inline(always)]
+fn transistors(q: &mut Transistors, x: f32, g: f32, res: f32) -> f32 {
+    1.5 * q.tick(x, g, 4.0 * res)[4] * (1.0 + 0.5 * res)
+}
+
+#[inline(always)]
+fn two_poles(q: &mut Ring2, x: f32, g: f32, res: f32) -> f32 {
+    q.tick(x, g, (2.0 - 1.97 * res).max(0.02))[0]
+}
+
+#[inline(always)]
+fn scream(q: &mut Scream, x: f32, g: f32, res: f32) -> f32 {
+    q.tick(x, g, 2.05 * res, false)
 }
 
 /// Feedback for a knob from 0 to 1. The old box stops just before it would sing by itself.
@@ -306,6 +325,22 @@ struct Silver {
     loud: f32,
     hum: Pole,
     out: Pole,
+    times: Last<6, 6>,
+    speeds: Last<3, 2>,
+    poles: Last<3, 4>,
+}
+
+/// What a box hands to its filter: the wave, the corner for each sample, and how the loudness goes.
+#[derive(Clone, Copy)]
+struct Wait {
+    x: [f32; MOST],
+    g: [f32; MOST],
+    kind: usize,
+    res: f32,
+    block: f32,
+    end: f32,
+    loud: [f32; 2],
+    on: bool,
 }
 
 impl Default for Silver {
@@ -328,6 +363,9 @@ impl Default for Silver {
             loud: 0.0,
             hum: Pole::default(),
             out: Pole::default(),
+            times: Last::default(),
+            speeds: Last::default(),
+            poles: Last::default(),
         }
     }
 }
@@ -349,7 +387,7 @@ impl Silver {
         self.gate || self.loud > 2e-5
     }
 
-    /// Adds a slice to `out`. `hz_at` gives the frequency of a pitch.
+    /// A slice up to the filter. `hz_at` gives the frequency of a pitch.
     #[allow(clippy::too_many_arguments)]
     fn run(
         &mut self,
@@ -359,78 +397,145 @@ impl Silver {
         fast: f32,
         dt: f32,
         rng: &mut Rng,
-        mut dirt: Option<(&mut Dirt, &DirtSet)>,
-        out: &mut [f32],
+        dirt: Option<(&mut Dirt, &DirtSet)>,
+        len: usize,
+        out: &mut Wait,
     ) {
         let to = |t: f32| 1.0 - (-dt / t).exp();
+        // The envelope of the filter. Accents always use their own short decay.
+        let decay = if self.accent { s.accent_decay } else { s.decay };
+        let [slide, falls, starts, fades, ends, settles] = self.times.get([dt, s.slide, decay, s.attack, s.fade, s.release], || {
+            // At the end of the knob the note stays.
+            let fades = if s.fade > 9.9 { 1.0 } else { (-dt / s.fade).exp() };
+            [to(0.38 * s.slide), (-dt / decay).exp(), to(s.attack.max(0.0004)), fades, (-dt / (0.35 * s.release)).exp(), to(0.004)]
+        });
         if self.jump {
             self.at = pitch;
             self.jump = false;
         } else {
             // A capacitor charges over a resistor: quick at first, then slower.
-            self.at += (pitch - self.at) * to(0.38 * s.slide);
+            self.at += (pitch - self.at) * slide;
         }
         let d = (hz_at(self.at) / fast).min(0.45);
-        // The envelope of the filter. Accents always use their own short decay.
-        let decay = if self.accent { s.accent_decay } else { s.decay };
-        self.main *= (-dt / decay).exp();
+        self.main *= falls;
         let push = if self.accent { self.main * s.accent } else { 0.0 };
-        let speed = if push > self.charge { 0.012 + 0.09 * s.sweep * (0.35 + 0.65 * s.res) } else { 0.06 + 0.25 * s.sweep };
-        self.charge += (push - self.charge) * to(speed);
+        let [fills, empties] =
+            self.speeds.get([dt, s.sweep, s.res], || [to(0.012 + 0.09 * s.sweep * (0.35 + 0.65 * s.res)), to(0.06 + 0.25 * s.sweep)]);
+        self.charge += (push - self.charge) * if push > self.charge { fills } else { empties };
         // Loudness: a quick start, a slow fade, a short end.
         if self.gate {
             if self.up {
-                self.amp += (1.05 - self.amp) * to(s.attack.max(0.0004));
+                self.amp += (1.05 - self.amp) * starts;
                 self.up = self.amp < 1.0;
             } else {
-                // At the end of the knob the note stays.
-                self.fading *= if s.fade > 9.9 { 1.0 } else { (-dt / s.fade).exp() };
-                self.amp = self.amp.min(1.0) + (self.fading - self.amp.min(1.0)) * to(0.004);
+                self.fading *= fades;
+                self.amp = self.amp.min(1.0) + (self.fading - self.amp.min(1.0)) * settles;
             }
         } else {
-            self.amp *= (-dt / (0.35 * s.release)).exp();
+            self.amp *= ends;
         }
         let loud = self.amp * (1.0 + 1.3 * push + 0.5 * self.charge);
         // The corner in octaves. With more envelope the resting corner sinks a little, as in the box.
         let octaves = 4.6 * s.depth * (self.main - 0.22) + 2.6 * self.charge * (0.55 + 0.45 * s.res) + s.by_key * (self.at - 36.0) / 12.0;
         let g = (std::f32::consts::PI * (s.hz * octaves.exp2()).clamp(20.0, 18_000.0) / fast).tan();
-        let n = out.len() as f32;
         let (was, before) = (if self.g > 0.0 { self.g } else { g }, self.loud);
         (self.g, self.loud) = (g, loud);
-        let res = loop_gain(s.res, s.sing);
-        let block = corner(150.0, fast);
-        let (hum, end) = (corner(26.0, fast), corner(20.0, fast));
-        let (saw, square) = (shape(2), shape(3));
+        let [res, block, hum, end] = self.poles.get([s.res, s.sing as u8 as f32, fast], || {
+            [loop_gain(s.res, s.sing), corner(150.0, fast), corner(26.0, fast), corner(20.0, fast)]
+        });
+        (out.kind, out.res, out.block, out.end, out.loud, out.on) = (s.kind.min(4), res, block, end, [before, loud], true);
         // The square of the box comes out of its saw and is a little softer.
         let (a, b) = (1.0 - s.wave, 0.8 * s.wave);
         let w = 0.08 + 0.84 * s.width;
-        for (i, y) in out.iter_mut().enumerate() {
-            let t = i as f32 / n;
-            let mut x = 0.0;
-            if a > 0.0 {
-                x += a * self.saw.tick(&saw, d, 0.5, None).0;
-            }
-            if b > 0.0 {
-                x += b * self.square.tick(&square, d, w, None).0;
-            }
-            if s.sub > 0.0 {
-                self.below = frac(self.below + 0.5 * d);
-                // A sine with bent tops, so that it can be heard on small speakers too.
-                let z = 1.6 * sine(self.below);
-                x += s.sub * 1.1 * z / (1.0 + 0.35 * z * z);
-            }
-            if s.noise > 0.0 {
-                x += s.noise * s.noise * rng.both();
-            }
-            let mut x = self.hum.high(x, hum);
-            if let Some((q, set)) = &mut dirt {
-                x = 1.3 * q.tick(0.75 * x, set);
-            }
-            let g = (was + (g - was) * t) * if s.bite > 0.0 { (1.0 + 1.4 * s.bite * x).max(0.1) } else { 1.0 };
-            let z = self.filter.tick(s.kind, 0.9 * x, g, res, block);
-            *y += self.out.high(z, end) * (before + (loud - before) * t);
+        let (mut y, mut raw) = ([0f32; MOST], [0f32; MOST]);
+        let x = &mut out.x[..len];
+        x.fill(0.0);
+        if a > 0.0 {
+            self.saw.run(&shape(2), |_| d, |_| 0.5, None, &mut y[..len], &mut raw, None);
+            x.iter_mut().zip(&y).for_each(|(x, y)| *x += a * y);
         }
-        self.filter.settle();
+        if b > 0.0 {
+            self.square.run(&shape(3), |_| d, |_| w, None, &mut y[..len], &mut raw, None);
+            x.iter_mut().zip(&y).for_each(|(x, y)| *x += b * y);
+        }
+        if s.sub > 0.0 {
+            for y in &mut y[..len] {
+                self.below = frac(self.below + 0.5 * d);
+                *y = self.below;
+            }
+            for (x, y) in x.iter_mut().zip(&y) {
+                // A sine with bent tops, so that it can be heard on small speakers too.
+                let z = 1.6 * sine(*y);
+                *x += s.sub * 1.1 * z / (1.0 + 0.35 * z * z);
+            }
+        }
+        if s.noise > 0.0 {
+            x.iter_mut().for_each(|x| *x += s.noise * s.noise * rng.both());
+        }
+        self.hum.highs(x, hum);
+        if let Some((q, set)) = dirt {
+            x.iter_mut().for_each(|x| *x = 1.3 * q.tick(0.75 * *x, set));
+        }
+        let step = 1.0 / len as f32;
+        for (i, (g_at, x)) in out.g.iter_mut().zip(x).enumerate() {
+            *g_at = was + (g - was) * (i as f32 * step);
+            if s.bite > 0.0 {
+                *g_at *= (1.0 + 1.4 * s.bite * *x).max(0.1);
+            }
+            *x *= 0.9;
+        }
+    }
+}
+
+/// The filters of up to `W` boxes of one kind, side by side. The sound takes the place of the wave.
+#[inline(never)]
+fn side_by_side<const W: usize>(voices: &mut [(Basics, One)], list: &[(u8, u8)], kind: usize, len: usize) {
+    let (mut xs, mut gs) = ([[0f32; W]; MOST], [[0f32; W]; MOST]);
+    let (mut res, mut block) = ([0f32; W], [0f32; W]);
+    for (j, (v, c)) in list.iter().enumerate() {
+        let w = &voices[*v as usize].1.waits[*c as usize];
+        for i in 0..len {
+            (xs[i][j], gs[i][j]) = (w.x[i], w.g[i]);
+        }
+        (res[j], block[j]) = (w.res, w.block);
+    }
+    macro_rules! through {
+        ($C:ty, $part:ident, |$q:ident, $x:ident, $g:ident, $j:ident| $body:expr) => {{
+            let mut row = Row::<W>::new();
+            for (j, (v, c)) in list.iter().enumerate() {
+                row.put(j, &voices[*v as usize].1.boxes[*c as usize].filter.$part);
+            }
+            for i in 0..len {
+                let (x, g) = (xs[i], &gs[i]);
+                xs[i] = row.tick::<$C>(|$q, $j| {
+                    let ($x, $g) = (x[$j], g[$j]);
+                    $body
+                });
+            }
+            for (j, (v, c)) in list.iter().enumerate() {
+                voices[*v as usize].1.boxes[*c as usize].filter.$part = row.get::<$C>(j);
+            }
+        }};
+    }
+    match kind {
+        0 => through!(Diode, diode, |q, x, g, j| diodes(q, x, g, res[j], block[j])),
+        1 => through!(Diode, diode, |q, x, g, j| diodes(q, x, g, res[j], 0.0)),
+        2 => through!(Transistors, ladder, |q, x, g, j| transistors(q, x, g, res[j])),
+        3 => through!(Ring2, ring, |q, x, g, j| two_poles(q, x, g, res[j])),
+        _ => through!(Scream, scream, |q, x, g, j| scream(q, x, g, res[j])),
+    }
+    let step = 1.0 / len as f32;
+    for (j, (v, c)) in list.iter().enumerate() {
+        let one = &mut voices[*v as usize].1;
+        let (w, b) = (&mut one.waits[*c as usize], &mut one.boxes[*c as usize]);
+        b.filter.settle();
+        let x = &mut w.x[..len];
+        x.iter_mut().zip(&xs).for_each(|(x, y)| *x = y[j]);
+        b.out.highs(x, w.end);
+        let [from, to] = w.loud;
+        for (i, x) in x.iter_mut().enumerate() {
+            *x *= from + (to - from) * (i as f32 * step);
+        }
     }
 }
 
@@ -574,6 +679,7 @@ impl Dirt {
     }
 }
 
+#[derive(Clone, Copy, Default)]
 struct DirtSet {
     kind: usize,
     gain: f32,
@@ -594,12 +700,15 @@ impl DirtSet {
     fn read(x: &[f32], fast: f32) -> Self {
         let p = |p: P| x[p as usize];
         let (kind, gain) = (p(P::DIRT) as usize, p(P::GAIN));
+        if kind == 0 || p(P::MIX) <= 0.0 {
+            return Self::default();
+        }
         // Louder input is made softer again, so that the knob changes the colour and not the level.
         let make_up = match kind {
             1 | 2 | 7 => db(-7.0 * gain),
             3 => db(-6.0 - 3.0 * gain),
             4 => db(-4.0 * gain),
-            0 | 6 => 1.0,
+            6 => 1.0,
             _ => {
                 // The others are measured with a wave as it comes out of the box.
                 const N: usize = 12;
@@ -616,7 +725,7 @@ impl DirtSet {
             kind,
             gain,
             bass: p(P::BASS),
-            mix: if kind == 0 { 0.0 } else { p(P::MIX) },
+            mix: p(P::MIX),
             low: corner(180.0, fast),
             tone: corner(400.0 * (5.4 * p(P::TONE)).exp2(), fast),
             block: corner(18.0, fast),
@@ -633,7 +742,13 @@ impl DirtSet {
 struct One {
     k: usize,
     boxes: [Silver; 2],
+    waits: [Wait; 2],
+    /// How loud each box is on each side, before and after the dirt.
+    out: [[f32; 3]; 2],
     dirt: [Dirt; 2],
+    dirt_set: DirtSet,
+    /// The knobs that `dirt_set` was made from.
+    dirt_of: [f32; 6],
     seen: u32,
     follows: bool,
 }
@@ -680,7 +795,18 @@ impl Voice for One {
     }
 
     fn new(_: f32, k: usize) -> Self {
-        Self { k, boxes: Default::default(), dirt: Default::default(), seen: 0, follows: false }
+        let wait = Wait { x: [0.0; MOST], g: [0.0; MOST], kind: 0, res: 0.0, block: 0.0, end: 0.0, loud: [0.0; 2], on: false };
+        Self {
+            k,
+            boxes: Default::default(),
+            waits: [wait; 2],
+            out: [[0.0; 3]; 2],
+            dirt: Default::default(),
+            dirt_set: DirtSet::default(),
+            dirt_of: [f32::NAN; 6],
+            seen: 0,
+            follows: false,
+        }
     }
 
     fn read(d: &mut Data, shared: &Shared) -> bool {
@@ -726,7 +852,7 @@ impl Voice for One {
         Some(self.boxes[0].sounds() || self.boxes[1].sounds() || self.follows)
     }
 
-    fn play(&mut self, b: &mut Basics, m: &Moment<Data>, rng: &mut Rng, l: &mut [f32], r: &mut [f32]) {
+    fn play(&mut self, b: &mut Basics, m: &Moment<Data>, rng: &mut Rng, _: &mut [f32], _: &mut [f32]) {
         let x = &b.x;
         let p = |p: P| x[p as usize];
         let set = Set::read(x);
@@ -747,13 +873,16 @@ impl Voice for One {
             self.boxes[0].accent = line.accent;
         }
         let hz_at = |pitch: f32| m.ctx.tuning.at(pitch.clamp(-12.0, 135.0));
-        let mut one = [0f32; MOST];
-        let mut other = [0f32; MOST];
         let touch = mix(1.0, b.note.vel.max(0.2), p(P::TOUCH));
-        let dirt = DirtSet::read(x, m.fast);
+        let of = [m.fast, p(P::DIRT), p(P::GAIN), p(P::BASS), p(P::MIX), p(P::TONE)];
+        if of != self.dirt_of {
+            (self.dirt_of, self.dirt_set) = (of, DirtSet::read(x, m.fast));
+        }
+        let dirt = self.dirt_set;
         let before = p(P::BEFORE) > 0.5 && dirt.mix > 0.0;
         let [dirt_1, dirt_2] = &mut self.dirt;
-        self.boxes[0].run(&set, b.pitch, hz_at, m.fast, m.dt, rng, before.then_some((&mut *dirt_1, &dirt)), &mut one[..m.len]);
+        let [wait_1, wait_2] = &mut self.waits;
+        self.boxes[0].run(&set, b.pitch, hz_at, m.fast, m.dt, rng, before.then_some((dirt_1, &dirt)), m.len, wait_1);
         let mut both = false;
         if two || self.boxes[1].sounds() {
             both = true;
@@ -767,24 +896,53 @@ impl Voice for One {
                 self.boxes[1].gate = line.two.on;
             }
             let set = Set { wave: p(P::T_WAVE), hz: set.hz * (3.0 * p(P::T_HZ)).exp2(), sub: 0.0, noise: 0.0, ..set };
-            self.boxes[1].run(&set, pitch, hz_at, m.fast, m.dt, rng, before.then_some((&mut *dirt_2, &dirt)), &mut other[..m.len]);
+            self.boxes[1].run(&set, pitch, hz_at, m.fast, m.dt, rng, before.then_some((dirt_2, &dirt)), m.len, wait_2);
         }
         let level = p(P::T_LEVEL).powi(2);
         let far = if both { p(P::APART) } else { 0.0 };
         let (g1, g2) = (pan(-0.8 * far), pan(0.8 * far));
-        for i in 0..m.len {
-            let (mut a, mut c) = (one[i] * touch, other[i] * touch * level);
-            if dirt.mix > 0.0 && !before {
-                a = dirt_1.tick(a, &dirt);
-                if both {
-                    c = dirt_2.tick(c, &dirt);
-                }
-            }
-            l[i] += a * g1.0 + c * g2.0;
-            r[i] += a * g1.1 + c * g2.1;
-        }
+        self.out = [[touch, g1.0, g1.1], [touch * level, g2.0, g2.1]];
         b.from[ACC] = self.boxes[0].charge;
         b.loud = self.boxes[0].loud.max(self.boxes[1].loud * level).min(1.0);
+    }
+
+    fn finish(voices: &mut [(Basics, Self)], m: &Moment<Data>, l: &mut [f32], r: &mut [f32]) {
+        let mut list = [(0u8, 0u8); 2 * VOICES];
+        let mut kinds = [[0usize; 2]; VOICES];
+        let mut n = 0;
+        for (i, (_, v)) in voices.iter().enumerate() {
+            for (c, w) in v.waits.iter().enumerate().filter(|w| w.1.on) {
+                list[n] = (i as u8, c as u8);
+                kinds[i][c] = w.kind;
+                n += 1;
+            }
+        }
+        alike(
+            &mut list[..n],
+            |(v, c)| kinds[v as usize][c as usize],
+            |kind, group| {
+                if group.len() > 4 {
+                    side_by_side::<8>(voices, group, kind, m.len);
+                } else {
+                    side_by_side::<4>(voices, group, kind, m.len);
+                }
+            },
+        );
+        for (b, v) in voices.iter_mut() {
+            let after = v.dirt_set.mix > 0.0 && b.x[P::BEFORE as usize] <= 0.5;
+            for ((w, dirt), [gain, gl, gr]) in v.waits.iter_mut().zip(&mut v.dirt).zip(v.out).filter(|w| w.0.0.on) {
+                w.on = false;
+                let y = &mut w.x[..m.len];
+                y.iter_mut().for_each(|y| *y *= gain);
+                if after {
+                    y.iter_mut().for_each(|y| *y = dirt.tick(*y, &v.dirt_set));
+                }
+                for ((l, r), y) in l.iter_mut().zip(r.iter_mut()).zip(y) {
+                    *l += *y * gl;
+                    *r += *y * gr;
+                }
+            }
+        }
     }
 
     fn hears(d: &mut Data, e: Event, x: &[f32]) -> bool {

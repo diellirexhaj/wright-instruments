@@ -131,6 +131,38 @@ impl Tables {
         let (a, b) = (self.0[row], self.0[row + 1]);
         a + (b - a) * (p - i as f32)
     }
+
+    /// [`Tables::at`] for many places, with the same values. Places first, then the table, then the
+    /// arithmetic: only the middle part has to go sample by sample.
+    #[inline]
+    pub fn read(&self, kind: usize, places: &[f32], out: &mut [f32]) {
+        const N: usize = 64;
+        const ROUND: f32 = 12_582_912.0;
+        #[inline(always)]
+        fn floor(x: f32) -> f32 {
+            let y = (x + ROUND) - ROUND;
+            y - if y > x { 1.0 } else { 0.0 }
+        }
+        let row = &self.0[kind * (SIZE + 1)..][..SIZE + 1];
+        for (t, out) in places.chunks(N).zip(out.chunks_mut(N)) {
+            let n = t.len();
+            let (mut at, mut part, mut a, mut b) = ([0u32; N], [0f32; N], [0f32; N], [0f32; N]);
+            for i in 0..n {
+                let p = (t[i] - floor(t[i])) * SIZE as f32;
+                let whole = floor(p).min((SIZE - 1) as f32);
+                // The whole part stands in the lowest bits of the sum.
+                at[i] = (whole + ROUND).to_bits();
+                part[i] = p - whole;
+            }
+            for i in 0..n {
+                let j = at[i] as usize & (SIZE - 1);
+                (a[i], b[i]) = (row[j], row[j + 1]);
+            }
+            for i in 0..n {
+                out[i] = a[i] + (b[i] - a[i]) * part[i];
+            }
+        }
+    }
 }
 
 pub fn picture(kind: usize, t: f32) -> f32 {
@@ -204,6 +236,19 @@ pub struct Set {
     pub out: f32,
 }
 
+/// Where each of the four parts goes and how quick it is, in doublings and doublings in a second.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Way {
+    goals: [f32; 4],
+    speeds: [f32; 4],
+}
+
+impl Set {
+    pub fn way(&self) -> Way {
+        Way { goals: std::array::from_fn(|k| Env::goal(self, k)), speeds: std::array::from_fn(|k| Env::speed(self.rates[k], self.quick)) }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Env {
     /// Loudness in doublings: 15 is the loudest, 0 is silence.
@@ -242,9 +287,9 @@ impl Env {
         self.stage = 3;
     }
 
-    pub fn step(&mut self, s: &Set, dt: f32) -> f32 {
-        let goal = Self::goal(s, self.stage);
-        let speed = Self::speed(s.rates[self.stage], s.quick) * dt;
+    pub fn step(&mut self, way: &Way, dt: f32) -> f32 {
+        let goal = way.goals[self.stage];
+        let speed = way.speeds[self.stage] * dt;
         let done = if self.at < goal {
             // Rises start where one begins to hear them and get slower towards the top.
             self.at = self.at.max(6.7);
@@ -338,5 +383,25 @@ impl Hiss {
             self.to = rng.both();
         }
         self.from + (self.to - self.from) * self.at
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_places_of_a_table_at_once_are_the_same_as_each() {
+        let tables = Tables::new();
+        let mut rng = Rng::new(8);
+        let mut places: Vec<f32> = (0..3000).map(|k| rng.both() * if k % 2 == 0 { 3.0 } else { 900.0 }).collect();
+        places.extend([0.0, 1.0, -1.0, 0.999_999_94, -1e-9, 0.5, 2047.0 / 2048.0]);
+        let mut out = vec![0f32; places.len()];
+        for kind in 0..WAVES.len() {
+            tables.read(kind, &places, &mut out);
+            for (t, y) in places.iter().zip(&out) {
+                assert_eq!(tables.at(kind, *t), *y, "{} at {t}", WAVES[kind]);
+            }
+        }
     }
 }

@@ -130,6 +130,8 @@ unsafe impl Params for ShellParams {
 pub struct Shell<U: Unit> {
     params: Arc<ShellParams>,
     runner: Option<Runner>,
+    /// The sound has met a fault and stays off until the next start.
+    failed: bool,
     events: Vec<(u32, Event)>,
     unit: PhantomData<U>,
 }
@@ -141,6 +143,7 @@ impl<U: Unit> Default for Shell<U> {
         Self {
             params: Arc::new(ShellParams::new(defs, shared, (U::SPEC.presets)().into_iter().next())),
             runner: None,
+            failed: false,
             events: Vec::with_capacity(1024),
             unit: PhantomData,
         }
@@ -199,6 +202,7 @@ impl<U: Unit> Plugin for Shell<U> {
         runner.new_latency();
         context.set_latency_samples(runner.latency() as u32);
         self.runner = Some(runner);
+        self.failed = false;
         true
     }
 
@@ -208,6 +212,9 @@ impl<U: Unit> Plugin for Shell<U> {
 
     fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let started = Instant::now();
+        if self.failed {
+            return ProcessStatus::Normal;
+        }
         let Some(runner) = &mut self.runner else {
             return ProcessStatus::Error("not activated");
         };
@@ -246,7 +253,16 @@ impl<U: Unit> Plugin for Shell<U> {
             .filter(|b| b.channels() == 2 && b.samples() == samples)
             .map(|b| b.as_slice_immutable())
             .map(|b| (&*b[0], &*b[1]));
-        runner.process(left, right, side, &mut self.events);
+        // A fault in one plugin must not end the program that holds the user's song. It becomes
+        // silent (an effect lets the sound pass) until the host starts it again.
+        let play = std::panic::AssertUnwindSafe(|| runner.process(left, right, side, &mut self.events));
+        if std::panic::catch_unwind(play).is_err() {
+            left.fill(0.0);
+            right.fill(0.0);
+            self.events.clear();
+            self.failed = true;
+            return ProcessStatus::Normal;
+        }
         if let Some(late) = runner.new_latency() {
             context.set_latency_samples(late as u32);
         }

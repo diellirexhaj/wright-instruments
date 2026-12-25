@@ -562,7 +562,7 @@ fn hands(pn: &mut Panel, track: &Track, all: &mut Vec<Note>, now: &mut Vec<usize
             }
             Held::From(k) if k < all.len() => {
                 let least = if k > 0 { hand.notes[k - 1].from + 0.05 } else { 0.0 };
-                let to = view.beat(q.0).clamp(least, hand.notes[k].to - 0.05);
+                let to = view.beat(q.0).min(hand.notes[k].to - 0.05).max(least);
                 all[k].from = to;
                 // A neighbour that touched it still does.
                 if k > 0 && (hand.notes[k - 1].to - hand.notes[k].from).abs() < 0.03 {
@@ -571,7 +571,7 @@ fn hands(pn: &mut Panel, track: &Track, all: &mut Vec<Note>, now: &mut Vec<usize
             }
             Held::To(k) if k < all.len() => {
                 let most = hand.notes.get(k + 1).map_or(1e9, |n| n.to - 0.05);
-                let to = view.beat(q.0).clamp(hand.notes[k].from + 0.05, most);
+                let to = view.beat(q.0).min(most).max(hand.notes[k].from + 0.05);
                 all[k].to = to;
                 if k + 1 < all.len() && ((hand.notes[k + 1].from - hand.notes[k].to).abs() < 0.03 || to > hand.notes[k + 1].from) {
                     all[k + 1].from = to;

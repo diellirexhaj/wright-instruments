@@ -65,6 +65,7 @@ jobs:
           fi
       - name: Upload
         run: |
-          # The three jobs race to create the release; only the first one succeeds.
-          gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag || true
+          # The three jobs race to create the release; only the first one succeeds. It stays a
+          # preview until the workflows "Mac installer" and "pluginval" have tried its files.
+          gh release create "$TAG" --title "Wright Instruments ${TAG#v}" --prerelease --generate-notes --verify-tag || true
           gh release upload "$TAG" "$ASSET" --clobber
