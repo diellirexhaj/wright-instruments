@@ -12,6 +12,7 @@ DIST = SITE / "dist"
 HOME = "https://diellirexhaj.github.io/wright-instruments/"
 REPO = "https://github.com/diellirexhaj/wright-instruments"
 GET = REPO + "/releases/latest"
+VERSION = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text("utf8"), re.M).group(1)
 e = html.escape
 
 
@@ -93,7 +94,7 @@ def data(name, about, path, picture, version):
     return json.dumps(d, ensure_ascii=False).replace("</", "<\\/")
 
 
-def page(title, about, path, style, body, picture, version="0.1.0"):
+def page(title, about, path, style, body, picture, version=VERSION):
     up = "../" if path else "./"
     return f"""<!doctype html>
 <html lang="en">
@@ -135,7 +136,7 @@ def card(p, up):
 PACK = f"""<section class="pack"><h2>One pack, all 52</h2>
 <p>There is one free download. It holds this plugin, the other 51 and the app, for Windows, macOS and Linux.</p>
 <p class="actions"><a class="button" href="{GET}">Download the pack</a></p>
-<p class="small">The pack holds version 0.1 of the 51 Wright plugins, their first one, and Ampwright 0.3.0. The 51 were tested by measurement, but not yet in a real music program or with a real keyboard. Their macOS and Linux versions are built by GitHub, and nobody has used them yet.</p></section>"""
+<p class="small">On a Mac, open Wright-Instruments-Mac.pkg, which installs everything. The pack holds version {VERSION} of the 51 Wright plugins and Ampwright 0.3.0. They are tested by measurement and by an independent plugin tester, but not yet in a real music program or with a real keyboard.</p></section>"""
 
 
 def plugin(p, near, about):
@@ -149,7 +150,7 @@ def plugin(p, near, about):
     banks = "".join(f'<section><h3>{e(b["bank"])} <span>{len(b["names"])}</span></h3><p>{e(", ".join(b["names"]))}</p></section>' for b in p["sounds"])
     pages = "".join(f'<section><h3>{e(c["page"] or "Main")} <span>{len(c["all"])}</span></h3><p>' + ", ".join(
         e(d["name"]) + (f' <small>({len(d["choices"])} choices)</small>' if len(d["choices"]) > 2 else "") for d in c["all"]) + "</p></section>" for c in p["controls"])
-    body = f"""<section class="hero"><h1>{e(p["name"])}</h1><p class="version">Version 0.1.0</p><p class="lead">{e(p["tagline"])}</p>
+    body = f"""<section class="hero"><h1>{e(p["name"])}</h1><p class="version">Version {VERSION}</p><p class="lead">{e(p["tagline"])}</p>
 <p class="actions"><a class="button" href="{GET}">Download free</a><a class="plain" href="#sounds">See all {sounds} sounds</a></p>
 <img class="shot" src="../pictures/{p["id"]}.webp" alt="The window of {e(p["name"])}" width="1040" height="662"></section>
 <ul class="facts"><li><b>{sounds}</b> ready sounds</li><li><b>{controls}</b> controls of its own</li><li><b>{"Instrument" if p["instrument"] else "Effect"}</b> VST3, CLAP and app</li><li><b>Free</b> nothing locked</li></ul>

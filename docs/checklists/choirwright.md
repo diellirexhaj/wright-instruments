@@ -23,6 +23,8 @@ Compared with EastWest Hollywood Choirs (review in Sound on Sound), the recorded
 | Size on disk | gigabytes | a few megabytes |
 
 
+Processor load of the slowest sound (Gloria, loud): 7.4 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 12.9 %.
+
 ## Where it falls short
 
 - It is calculated and sounds like it when a soloist is close and alone; recorded singers are more believable there. Its place is choirs, pads and words that change while they are played.

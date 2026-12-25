@@ -14,6 +14,8 @@ Compared with Phoscyon 2 (D16 Group). Read on the page below, not tried by hand.
 | Movement | MIDI | envelope, 2 slow waves, 16 connections |
 | Sounds | over 800 with patterns | 71, each with 4 patterns, and 42 phrases to start from |
 
+Processor load of the slowest sound (Many small boxes): 3.3 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 9.6 %.
+
 Falls short: far fewer sounds, no second way to write a pattern, the kinds of distortion are inventions of our own and not models of known pedals, never compared with a real machine.
 
 Source: d16.pl/phoscyon2.

@@ -15,6 +15,8 @@ Pianoteq is the best known modelled piano. Version 9 costs €139 (Stage), €26
 | Half pedal, sostenuto, soft pedal, sympathetic strings | Yes | Yes |
 | Effects | Yes | Eight, plus two LFOs, macros and a modulation matrix |
 
+Processor load of the slowest sound (Grand and celesta): 6.7 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 13 %.
+
 ## Where it falls short
 
 - Pianoteq has been refined for about twenty years, and many of its instruments are matched to real ones together with their makers. Ours are general models of each type.

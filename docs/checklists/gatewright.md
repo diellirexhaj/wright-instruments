@@ -6,7 +6,7 @@ Compared with Pro-G (FabFilter), Oxford Drum Gate 2 (Sonnox), Tremolator (Soundt
 |---|---|---|
 | Kinds of gate | Pro-G: 5 or 6 styles, one of them upwards, and ducking | Gate or expander by ratio and knee, ducker, upwards. One behaviour each instead of several tuned styles |
 | Hysteresis | Pro-G: built in, not adjustable | 0 to 24 dB, shown in the picture |
-| Look ahead | Pro-G: up to 10 ms, can be switched off for no latency | Up to 10 ms; the plugin is always 10 ms late, because the latency cannot change while it runs |
+| Look ahead | Pro-G: up to 10 ms, can be switched off for no latency | Up to 10 ms, then the plugin is 10 ms late. Or "Delay: None" for playing live: no delay at all and no look ahead. It can be switched while it runs, the host is told, and no sound changes it |
 | Range, hold, knee | Pro-G: yes | Yes, up to 90 dB, 2 s and 24 dB |
 | Key filter and side input | Pro-G: high-pass and low-pass, side input | The same |
 | Opened by notes | Pro-G: MIDI trigger | Notes, level, or both |
@@ -21,6 +21,8 @@ Compared with Pro-G (FabFilter), Oxford Drum Gate 2 (Sonnox), Tremolator (Soundt
 | Hum | X-Hum is another plugin | Up to 16 harmonics of 50 or 60 Hz |
 | Presets | - | 56 in seven banks |
 
-Measured: at most 2.8 % of real time on a six core PC from the middle of the range, always 10 ms late.
+Measured: at most 2.8 % of real time on a six core PC from the middle of the range, 10 ms late, or not at all.
+
+What works less well without delay: a stroke loses as much of its beginning as the attack takes; "Drums" has to hear 6 ms before it knows which drum it was, so the wanted ones open that much later, and while one of them still rings the first 6 ms of any other drum come through; the noise reduction notices the beginning of a sound about 10 ms late. Gate, steps, tremolo, chord and hum are the same as with delay.
 
 Sources: fabfilter.com/help/pro-g, thomann.co.uk/fabfilter_pro_g.htm, musicradar.com (review of Pro-G), sonnox.com/drumgate, soundonsound.com (reviews of Drum Gate and Drum Gate 2), pluginboutique.com (Tremolator, Oxford Drum Gate 2, X-Noise), josephnilo.com (X-Noise explained), manuals.plus (manual of X-Noise).

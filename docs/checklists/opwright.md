@@ -14,6 +14,8 @@ Compared with FM8 (Native Instruments) and the free and paid copies of the old s
 | Arpeggiator | 32 steps, 48 patterns | 9 orders, 32 steps with loudness, pitch, length and movement. No list of ready patterns |
 | Sounds | 960 to over 1200 | 64 |
 
+Processor load of the slowest sound (Forty violins): 4.4 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 10.2 %.
+
 Falls short: fewer sounds, no morph square, no envelopes with free points, no second machine beside the first one. Whether an old bank sounds exactly like the old machine was only compared with calculations.
 
 Sources: native-instruments.com/en/products/komplete/synths/fm8, musicradar.com (review of FM8), thomann.co.uk.
