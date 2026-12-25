@@ -1,0 +1,41 @@
+name: mac panic
+
+# Runs pluginval many times on Intel Macs, to read the text of a rare error.
+on:
+  push:
+    branches: [mac-installer]
+    paths: [.github/workflows/mac-panic.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix: { part: [1, 2, 3] }
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUST_BACKTRACE: "full"
+    steps:
+      - run: |
+          mkdir pack tool
+          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" --pattern '*Mac.pkg' --dir pack
+          gh release download --repo Tracktion/pluginval --pattern '*macOS*' --dir tool
+          (cd tool && unzip -q ./*.zip); sudo installer -pkg pack/*.pkg -target /
+      - run: |
+          set +e +o pipefail
+          for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            tool/pluginval.app/Contents/MacOS/pluginval --strictness-level 3 --skip-gui-tests --timeout-ms 120000 \
+              --validate "/Library/Audio/Plug-Ins/VST3/Wright Instruments.vst3" > "try$n.txt" 2>&1
+            r=$?
+            echo "== try $n ended with $r, begun $(grep -c 'Testing plugin' "try$n.txt")"
+            [ $r = 0 ] && { rm "try$n.txt"; continue; }
+            grep 'Testing plugin' "try$n.txt" | tail -1; tail -70 "try$n.txt" | cut -c1-220
+          done
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "panics-${{ matrix.part }}", path: "try*.txt", if-no-files-found: ignore }
