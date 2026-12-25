@@ -44,15 +44,35 @@ jobs:
           cd src && cargo build --release --locked -p wright-suite
           at=$(find ../pack -name 'Wright Instruments.vst3' -type f)
           cp target/release/wright_suite.dll "$at"; cp target/release/wright_suite.pdb "$(dirname "$at")/"
+      - uses: actions/upload-artifact@v4
+        if: matrix.file == 'with-lines'
+        with: { name: plugins-with-lines, path: "pack/**/x86_64-win/*" }
+      - name: Let Windows save a dump of a crash
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\pluginval.exe'
+          New-Item -Path $k -Force | Out-Null
+          New-Item -ItemType Directory -Force dumps | Out-Null
+          Set-ItemProperty $k DumpFolder "$pwd\dumps"; Set-ItemProperty $k DumpType 2 -Type DWord; Set-ItemProperty $k DumpCount 3 -Type DWord
       - name: Catch the crash
         run: |
+          set +e +o pipefail
           at=$(find pack -name 'Wright Instruments.vst3' -type d)
-          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe" -o -g -G -lines \
-            -y "$(cygpath -w "$(dirname "$(find pack -name 'Wright Instruments.vst3' -type f)")")" \
-            -c ".lines -e; .echo CAUGHT; .lastevent; .exr -1; r; u @rip L4; lm m Wright*; k 60; !teb; ~* k 25; q" \
-            tool/pluginval.exe --strictness-level 3 --skip-gui-tests --timeout-ms 120000 --validate "$(cygpath -w "$at")" > crash.txt 2>&1 || true
-          grep -n 'Testing plugin' crash.txt | tail -1
-          sed -n '/CAUGHT/,$p' crash.txt | cut -c1-220 | head -220
+          for n in 1 2; do
+            tool/pluginval.exe --strictness-level 3 --skip-gui-tests --timeout-ms 120000 --validate "$at" > "plain$n.txt" 2>&1
+            echo "plain $n ended with $?, begun $(grep -c 'Testing plugin' "plain$n.txt")"; sleep 5
+          done
+          ls -la dumps
+          cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
+          sym=$(cygpath -w "$(dirname "$(find pack -name 'Wright Instruments.vst3' -type f)")")
+          show=".lines -e; .echo CAUGHT; .lastevent; .exr -1; .ecxr; r; u @rip L4; lm; k 60; !teb; ~* k 25; q"
+          export MSYS_NO_PATHCONV=1
+          for d in dumps/*.dmp; do [ -f "$d" ] && "$cdb" -lines -y "$sym" -z "$(cygpath -w "$d")" -c "$show" >> crash.txt 2>&1; done
+          "$cdb" -hd -o -g -G -lines -y "$sym" -c "$show" tool/pluginval.exe --strictness-level 3 --skip-gui-tests \
+            --timeout-ms 120000 --validate "$(cygpath -w "$at")" > nodebugheap.txt 2>&1
+          echo "== dump"; sed -n '/CAUGHT/,$p' crash.txt | cut -c1-200 | head -150
+          echo "== debugger without its heap"; sed -n '/CAUGHT/,$p' nodebugheap.txt | cut -c1-200 | head -120
+          exit 0
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: "crash-${{ matrix.file }}", path: crash.txt }
+        with: { name: "crash-${{ matrix.file }}", path: "*.txt" }
