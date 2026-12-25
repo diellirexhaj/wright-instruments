@@ -6,12 +6,12 @@ on:
     inputs:
       tag: { description: "Release of Wright Instruments", required: true, default: v0.1.0 }
       amp: { description: "Release of Ampwright inside it", required: true, default: v0.3.0 }
-  # Macs are often all taken at GitHub, so the second branch asks for another kind.
   push:
-    branches: [mac-installer, mac-installer-b]
+    branches: [mac-installer]
 
 permissions:
   contents: read
+  actions: read
 
 env:
   TAG: ${{ inputs.tag || 'v0.1.0' }}
@@ -21,13 +21,14 @@ env:
 
 jobs:
   intel:
+    if: ${{ github.event_name != 'push' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { repo: diellirexhaj/wright-instruments, packages: "-p wright-suite -p wright-app", files: "libwright_suite.dylib wright-instruments" }
           - { repo: diellirexhaj/ampwright, packages: "-p ampwright-plugin -p ampwright-app", files: "libampwright_plugin.dylib ampwright" }
-    runs-on: ${{ github.ref_name == 'mac-installer-b' && 'macos-14' || 'macos-15-intel' }}
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,11 +45,17 @@ jobs:
 
   pack:
     needs: intel
-    runs-on: ${{ github.ref_name == 'mac-installer-b' && 'macos-14' || 'macos-15' }}
+    if: ${{ !cancelled() && needs.intel.result != 'failure' }}
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { pattern: "intel-*", merge-multiple: true, path: intel }
+        with:
+          pattern: "intel-*"
+          merge-multiple: true
+          path: intel
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event_name == 'push' && '51689173356' || github.run_id }}
       - run: |
           gh release download "$TAG" --pattern '*macos-arm64*'
           mkdir arm && tar xzf ./*macos-arm64.tar.gz -C arm --strip-components 1
@@ -59,6 +66,7 @@ jobs:
 
   try:
     needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' }}
     strategy:
       fail-fast: false
       matrix: { os: [macos-15, macos-15-intel] }
