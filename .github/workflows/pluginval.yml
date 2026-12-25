@@ -1,0 +1,62 @@
+name: pluginval
+
+# Loads the plugins of a release in an independent tester, the way music programs do.
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: "Release to test", required: true, default: v0.1.0 }
+  push:
+    branches: [mac-installer]
+    paths: [.github/workflows/pluginval.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, asset: "*windows-x86_64.zip", tool: "*Windows*" }
+          - { os: ubuntu-22.04, asset: "*linux-x86_64.tar.gz", tool: "*Linux*" }
+          - { os: macos-15-intel, asset: "*Mac.pkg", tool: "*macOS*" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ inputs.tag || 'v0.1.0' }}
+      GH_TOKEN: ${{ github.token }}
+      RUST_BACKTRACE: "1"
+    steps:
+      - name: Fetch the release and the tester
+        run: |
+          mkdir pack tool
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '${{ matrix.asset }}' --dir pack
+          gh release download --repo Tracktion/pluginval --pattern '${{ matrix.tool }}' --dir tool
+          (cd tool && 7z x -y ./*.zip > /dev/null 2>&1 || unzip -q ./*.zip); ls -R tool | head -20
+          case "$RUNNER_OS" in
+            Windows) (cd pack && 7z x -y ./*.zip > /dev/null) ;;
+            Linux) tar xzf pack/*.tar.gz -C pack
+              sudo apt-get update > /dev/null; sudo apt-get install -y xvfb libasound2 libjack-jackd2-0 libfreetype6 libcurl4 libgl1 libwebkit2gtk-4.0-37 > /dev/null; chmod +x tool/pluginval ;;
+            macOS) sudo installer -pkg pack/*.pkg -target / ;;
+          esac
+      - name: Try the plugins
+        run: |
+          case "$RUNNER_OS" in
+            Windows) run="tool/pluginval.exe"; at=$(find pack -name 'Wright Instruments.vst3' -type d) ;;
+            Linux) run="xvfb-run -a tool/pluginval"; at=$(find pack -name 'Wright Instruments.vst3' -type d) ;;
+            macOS) run="tool/pluginval.app/Contents/MacOS/pluginval"; at="/Library/Audio/Plug-Ins/VST3/Wright Instruments.vst3" ;;
+          esac
+          for n in 1 2 3; do
+            $run --strictness-level 3 --skip-gui-tests --timeout-ms 120000 --random-seed "$n" --validate "$at" > "try$n.txt" 2>&1 && r=passed || { r=FAILED; bad=1; }
+            echo "== try $n $r, plugins begun: $(grep -c 'Testing plugin' "try$n.txt")"
+            grep -n '!!!\|FAILED' "try$n.txt" | head
+            grep -m1 -n 'panicked' "try$n.txt" > /dev/null && { grep 'Testing plugin' "try$n.txt" | tail -1; grep -m1 -B6 -A28 'panicked' "try$n.txt" | cut -c1-220; }
+          done
+          exit ${bad:-0}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "tries-${{ matrix.os }}", path: "try*.txt" }
