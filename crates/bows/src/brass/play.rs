@@ -4,10 +4,11 @@
 //! round wave leaves with a steep front, and that is why brass blares when it is loud (Hirschberg,
 //! Msallam). Here every sample asks where on the lips' wave it left: `x = p + B * lips(x)`.
 
+use super::bank::Aim;
 use super::kinds::{Kind, Mute, partial_near};
+use crate::lanes::{Moves, Tuned};
 use crate::player::{Slide, Sway, TRILL_STEPS, both, sine};
-use wright_dsp::svf::{Svf, Tune};
-use wright_dsp::{Pole, Rng, corner, db, glide, mix, soft, span};
+use wright_dsp::{Rng, corner, db, glide, mix, soft, span};
 
 pub const TONGUES: &[&str] = &["By touch", "Long", "Accent", "Short", "Stab", "Swell", "Breath", "Flutter", "Double"];
 pub const STARTS: &[&str] = &["Straight", "Scoop", "Rip", "Plop", "Bent up"];
@@ -68,21 +69,25 @@ pub enum Act {
 
 /// What only changes when somebody turns a knob.
 #[derive(Clone, Copy, Default)]
-struct Fixed {
+pub(super) struct Fixed {
     /// Instrument and mute, and the values that go in.
     key: (usize, usize, [f32; 3]),
-    bell: f32,
-    under: f32,
-    bells: [(Tune, f32); 3],
-    mutes: [(Tune, f32); 3],
-    cut: f32,
-    top: f32,
+    /// How much smaller a mute is here than on a trumpet.
+    fit: f32,
+    pub(super) bell: f32,
+    pub(super) under: f32,
+    pub(super) bells: [(Tuned, f32); 3],
+    pub(super) mutes: [(Tuned, f32); 3],
+    pub(super) cut: f32,
+    pub(super) top: f32,
+    pub(super) noise: Tuned,
 }
 
 #[derive(Clone)]
 pub struct Player {
-    fixed: Fixed,
-    wave: &'static [[f32; 2]; PLACES],
+    pub(super) fixed: Fixed,
+    pub(super) aim: Aim,
+    pub(super) wave: &'static [[f32; 2]; PLACES],
     pub note: usize,
     pub part: usize,
     pub busy: bool,
@@ -105,21 +110,22 @@ pub struct Player {
     upper: bool,
     trill_t: f32,
     beat: f32,
-    turns: f32,
-    phase: f32,
-    shiver: f32,
-    shimmer: f32,
-    last: f32,
-    held: f32,
+    pub(super) turns: f32,
+    pub(super) phase: f32,
+    pub(super) shiver: f32,
+    pub(super) shimmer: f32,
+    pub(super) last: f32,
+    pub(super) held: f32,
     pub rng: Rng,
     own: [f32; 4],
-    form: [Svf; 3],
-    muted: [Svf; 3],
-    out: [Pole; 7],
-    under: Pole,
+    pub(super) form: [Moves; 3],
+    pub(super) muted: [Moves; 3],
+    pub(super) out: [f32; 7],
+    pub(super) under: f32,
     hand: f32,
-    wah: Svf,
-    puff: (f32, Svf),
+    pub(super) wah: Moves,
+    pub(super) wah_tune: Tuned,
+    pub(super) puff: (f32, Moves),
     pub at: (f32, f32),
     pub cents: f32,
     pub level: f32,
@@ -134,7 +140,7 @@ fn lips(p: f32) -> f32 {
 }
 
 /// Places in the table of the lips' wave.
-const PLACES: usize = 2048;
+pub(super) const PLACES: usize = 2048;
 
 /// The wave of the lips in small steps: height in the middle of a step, and how far it rises there. Where a moment
 /// left the lips is found by asking for the wave four times, each time with the last answer, and
@@ -148,22 +154,13 @@ fn wave_of_lips() -> &'static [[f32; 2]; PLACES] {
     })
 }
 
-/// `x` counts in steps from the middle of the first one.
-#[inline(always)]
-fn read(wave: &[[f32; 2]; PLACES], x: f32) -> f32 {
-    // Added to a small number, it leaves the nearest whole number in the lowest bits.
-    const M: f32 = 12_582_912.0;
-    let near = x + M;
-    let [y, rise] = wave[near.to_bits() as usize & (PLACES - 1)];
-    y + rise * (x - (near - M))
-}
-
 impl Player {
     pub fn new(seed: u32) -> Self {
         let mut rng = Rng::new(seed * 17 + 3);
         let own = [rng.bell(), rng.bell(), rng.bell(), rng.bell()];
         Self {
             fixed: Fixed::default(),
+            aim: Aim::default(),
             wave: wave_of_lips(),
             note: 0,
             part: 0,
@@ -192,13 +189,14 @@ impl Player {
             last: 0.0,
             held: 0.0,
             own,
-            form: [Svf::default(); 3],
-            muted: [Svf::default(); 3],
-            out: [Pole(0.0); 7],
-            under: Pole(0.0),
+            form: [[0.0; 2]; 3],
+            muted: [[0.0; 2]; 3],
+            out: [0.0; 7],
+            under: 0.0,
             hand: 1.0,
-            wah: Svf::default(),
-            puff: (0.0, Svf::default()),
+            wah: [0.0; 2],
+            wah_tune: Tuned::default(),
+            puff: (0.0, [0.0; 2]),
             at: (0.7, 0.7),
             cents: 0.0,
             level: 0.0,
@@ -207,10 +205,10 @@ impl Player {
     }
 
     pub fn silence(&mut self) {
-        self.form = [Svf::default(); 3];
-        self.muted = [Svf::default(); 3];
-        self.wah = Svf::default();
-        self.out = [Pole(0.0); 7];
+        self.form = [[0.0; 2]; 3];
+        self.muted = [[0.0; 2]; 3];
+        self.wah = [0.0; 2];
+        self.out = [0.0; 7];
         self.busy = false;
         self.down = false;
         self.act = None;
@@ -325,22 +323,10 @@ impl Player {
         (far, time * st.end_time)
     }
 
-    /// Adds this player to both sides. `e` is how loud it should be, 0 to 1.
+    /// Decides what this player does in the next `n` samples; the bank then plays them. `e` is how
+    /// loud it should be, 0 to 1.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub fn render(
-        &mut self,
-        l: &mut [f32],
-        r: &mut [f32],
-        e: f32,
-        level: f32,
-        bend: f32,
-        k: &Kind,
-        m: &Mute,
-        st: &Style,
-        hz: impl Fn(f32) -> f32,
-        rate: f32,
-    ) {
-        let n = l.len();
+    pub fn prepare(&mut self, n: usize, e: f32, level: f32, bend: f32, k: &Kind, m: &Mute, st: &Style, hz: impl Fn(f32) -> f32, rate: f32) {
         let dt = n as f32 / rate;
         let per = rate / n as f32;
         if let Some(act) = self.act {
@@ -447,119 +433,58 @@ impl Player {
         let big = st.size;
         let loud = db(-(1.0 - e) * st.range);
         let treble = corner((k.gleam * 2f32.powf(st.bright * 1.5) * mix(0.35, 1.3, e)).min(rate * 0.45), rate);
-        // Mutes are as large as the bell they fit.
-        let fit = (k.bell / 1200.0).powf(0.8) / big;
         let key = (std::ptr::from_ref(k) as usize, std::ptr::from_ref(m) as usize, [big, st.voice, rate]);
         if self.fixed.key != key {
+            // Mutes are as large as the bell they fit.
+            let fit = (k.bell / 1200.0).powf(0.8) / big;
             self.fixed = Fixed {
                 key,
+                fit,
                 bell: corner(k.bell / big, rate),
                 // Long waves turn round at the bell; the first partials of low notes are weak for that reason.
                 under: corner(0.5 * k.bell / big, rate),
                 bells: std::array::from_fn(|j| {
                     let (hz, d, q) = k.formants[j];
-                    (Tune::q((hz / big * (1.0 + 0.03 * self.own[j])).min(rate * 0.4), q * 1.4, rate), db(d * st.voice) - 1.0)
+                    (Tuned::q((hz / big * (1.0 + 0.03 * self.own[j])).min(rate * 0.4), q * 1.4, rate), db(d * st.voice) - 1.0)
                 }),
                 mutes: std::array::from_fn(|j| {
                     let (hz, d, q) = m.bells[j];
-                    (Tune::q((hz * fit).min(rate * 0.4), q * 1.4, rate), db(d) - 1.0)
+                    (Tuned::q((hz * fit).min(rate * 0.4), q * 1.4, rate), db(d) - 1.0)
                 }),
                 cut: corner(m.cut * fit, rate),
                 top: corner((m.top * fit.max(0.6)).min(rate * 0.45), rate),
+                noise: Tuned::q((1100.0 * fit.max(0.5)).min(rate * 0.4), 0.9, rate),
             };
         }
-        let Fixed { bell, under, bells, mutes, cut, top, .. } = self.fixed;
         self.hand += (st.hand - self.hand) * glide(0.018, per);
-        let wah = Tune::q((360.0 * 9f32.powf(self.hand) * fit).min(rate * 0.4), 1.5, rate);
         let wah_mix = if st.mute == 5 || st.mute == 4 { 1.0 - 0.75 * self.hand } else { 0.0 };
-        let noise = Tune::q((1100.0 * fit.max(0.5)).min(rate * 0.4), 0.9, rate);
-        let fade = (-1.0 / (0.010 * rate)).exp();
-        let growl_f = f * (st.growl_step / 12.0).exp2();
-        let beat_f = 25.0 + 2.5 * self.own[1];
-        let g = loud * k.gain * db(m.level) * 0.42;
-        let mut topmost = 0f32;
-        for i in 0..n {
-            let p = (was + (self.press - was) * (i + 1) as f32 / n as f32) * gap;
-            let time = self.turns + i as f32 / rate;
-            let mut cut_in = 1.0;
-            if st.growl > 0.0 {
-                let v = sine((time * growl_f).fract());
-                cut_in *= 1.0 + st.growl * (0.5 * v + 0.35 * v * v * v - 0.2);
-            }
-            if flutter > 0.0 {
-                let v = sine((time * beat_f).fract());
-                cut_in *= 1.0 - flutter * 0.8 * (0.5 - 0.5 * v).powi(2);
-            }
-            let b = bent * (0.75 + 0.25 * cut_in).min(1.15).min(0.99 / (steep.max(0.05)));
-            let mut sum = 0.0;
-            for _ in 0..os {
-                self.phase += turn * (1.0 + self.shiver);
-                if self.phase >= 1.0 {
-                    self.phase -= 1.0;
-                    let nervous = 1.0 + 5.0 * (-t / 0.03).exp();
-                    self.shiver = 0.0010 * nervous * self.rng.both();
-                    self.shimmer = 0.035 * nervous.min(3.0) * self.rng.both();
-                }
-                // Where on the lips' wave did this moment leave? Three steps are enough because the
-                // last answer is a good guess.
-                let (from, far) = (self.phase * PLACES as f32 - 0.5, b * PLACES as f32);
-                let mut x = from + far * self.held;
-                for _ in 0..3 {
-                    x = from + far * read(self.wave, x);
-                }
-                let y = read(self.wave, x);
-                self.held = y;
-                let new = y * (1.0 + self.shimmer);
-                sum += if os == 2 { 0.25 * (new + self.last) } else { new };
-                self.last = new;
-            }
-            let white = self.rng.both();
-            // Air rushes while the lips are open.
-            let air = white * st.air * (0.012 + 0.03 * (1.0 - e)) * (0.5 + 0.5 * sum).max(0.0);
-            let mut x = (sum + air * 3.0) * p * cut_in;
-            // Only what is above its corner leaves the bell easily.
-            x = 0.16 * x + self.out[0].high(x, bell);
-            x -= 0.6 * self.under.low(x, under);
-            let dry = x;
-            for (s, (t, g)) in self.form.iter_mut().zip(&bells) {
-                x += g * s.tick(dry, t).band;
-            }
-            if st.mute > 0 {
-                x = self.out[1].high(x, cut);
-                if m.cut > 1000.0 {
-                    // A mute that seals the bell except for a slit lets the bottom through hardly at
-                    // all: 12 dB less for every octave below its corner.
-                    x = self.out[6].high(x, cut);
-                }
-                let dry = x;
-                for (s, (t, g)) in self.muted.iter_mut().zip(&mutes) {
-                    x += g * s.tick(dry, t).band;
-                }
-                x = self.out[2].low(x, top);
-                x = self.out[3].low(x, top);
-                if m.buzz > 0.0 {
-                    // Metal rattles along.
-                    x += m.buzz * 0.5 * self.out[4].high((x * 3.0).abs().min(2.0) * x.signum() * x.abs(), 0.35);
-                }
-            }
-            if wah_mix > 0.0 {
-                let w = self.wah.tick(x, &wah);
-                x += ((w.low * 0.7 + w.band * 1.1) - x) * wah_mix;
-            }
-            x = self.out[5].low(x, treble);
-            if self.puff.0 > 1e-4 {
-                x += self.puff.1.tick(white * self.puff.0, &noise).band * 0.10;
-                self.puff.0 *= fade;
-            }
-            let y = x * g;
-            topmost = topmost.max(y.abs());
-            l[i] += y * self.at.0 * level;
-            r[i] += y * self.at.1 * level;
+        if wah_mix > 0.0 {
+            self.wah_tune = Tuned::q((360.0 * 9f32.powf(self.hand) * self.fixed.fit).min(rate * 0.4), 1.5, rate);
         }
-        for s in self.form.iter_mut().chain(&mut self.muted) {
-            s.settle();
-        }
-        self.wah.settle();
+        self.aim = Aim {
+            fine: os,
+            was,
+            rise: self.press - was,
+            gap,
+            growl_f: f * (st.growl_step / 12.0).exp2(),
+            flutter,
+            beat_f: 25.0 + 2.5 * self.own[1],
+            bent,
+            most: 0.99 / steep.max(0.05),
+            turn,
+            nervous: 1.0 + 5.0 * (-t / 0.03).exp(),
+            air: st.air * (0.012 + 0.03 * (1.0 - e)),
+            gain: loud * k.gain * db(m.level) * 0.42,
+            treble,
+            wah_mix,
+            fade: (-1.0 / (0.010 * rate)).exp(),
+            left: self.at.0 * level,
+            right: self.at.1 * level,
+        };
+    }
+
+    /// Ends a slice whose loudest sample was `topmost`.
+    pub(super) fn rest(&mut self, topmost: f32) {
         self.level = self.level * 0.9 + 0.1 * topmost;
         if !self.down && self.act.is_none() && self.press < 1e-3 {
             self.silence();

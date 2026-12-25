@@ -16,7 +16,7 @@ use crate::kit::lfo::{self, L, Lfo, lfo_defs};
 use crate::kit::matrix::{Matrix, connections};
 use crate::kit::over::Half;
 use crate::kit::sine;
-use crate::kit::{frac, join, over_len as MOST, rows, start, total};
+use crate::kit::{Last, frac, join, over_len as MOST, rows, start, total};
 use osc::{Osc, STACKS, WARPS};
 use std::any::Any;
 use std::sync::Arc;
@@ -66,6 +66,8 @@ params! { P {
     }
 } }
 
+/// Most notes at once.
+const VOICES: usize = 24;
 const WAYS: &[&str] = &["Filter 1", "Filter 2", "Both filters", "Past filters"];
 const NOISES: &[&str] = &["White", "Pink", "Brown", "Crackle", "Rain", "Digital", "Wind", "Hum"];
 
@@ -279,6 +281,12 @@ struct Voice {
     /// The values of this voice, after everything that moves them.
     x: Vec<f32>,
     loud: f32,
+    /// What goes to the first filter, to the second and past both.
+    buses: [[[f32; MOST]; 2]; 3],
+    /// The note with all bends.
+    pitch: f32,
+    pans: [Last<1, 2>; 3],
+    tunes: [Last<1, 1>; 3],
 }
 
 #[derive(Clone, Copy, Default)]
@@ -364,6 +372,10 @@ impl Voice {
             from: [0.0; src::N],
             x: ALL[..MATRIX].iter().map(Def::default).collect(),
             loud: 0.0,
+            buses: [[[0.0; MOST]; 2]; 3],
+            pitch: 60.0,
+            pans: Default::default(),
+            tunes: Default::default(),
         }
     }
 }
@@ -438,8 +450,8 @@ struct Moment<'a> {
 }
 
 impl Voice {
-    /// Adds one slice at the inner rate. Returns whether it still sounds.
-    fn play(&mut self, m: &Moment, rng: &mut Rng, l: &mut [f32], r: &mut [f32]) -> bool {
+    /// One slice at the inner rate, up to the filters.
+    fn play(&mut self, m: &Moment, rng: &mut Rng) {
         let fast = m.rate * m.over as f32;
         let len = m.n * m.over;
         let dt = m.n as f32 / m.rate;
@@ -473,8 +485,10 @@ impl Voice {
             }
         }
         let note = self.note + m.bend + p(P::TUNE);
+        self.pitch = note;
         let hz = m.ctx.tuning.at(note);
-        let mut buses = [[[0f32; MOST]; 2]; 3];
+        self.buses = [[[0.0; MOST]; 2]; 3];
+        let buses = &mut self.buses;
         let (mut a, mut b) = ([0f32; MOST], [0f32; MOST]);
 
         if p(P::NOISE) > 0.5 {
@@ -504,7 +518,7 @@ impl Voice {
                 }
             }
             let g = p(P::NOISE_LEVEL).powi(2) * 1.1;
-            send(p(P::NOISE_TO) as usize, &mut buses, &a[..len], &b[..len], self.levels[4], [g, g]);
+            send(p(P::NOISE_TO) as usize, buses, &a[..len], &b[..len], self.levels[4], [g, g]);
             self.levels[4] = [g, g];
         }
         if p(P::SUB) > 0.5 {
@@ -523,7 +537,7 @@ impl Voice {
             }
             self.heard[3][..len].copy_from_slice(&a[..len]);
             let g = p(P::SUB_LEVEL).powi(2) * 1.1;
-            send(p(P::SUB_TO) as usize, &mut buses, &a[..len], &a[..len], self.levels[3], [g, g]);
+            send(p(P::SUB_TO) as usize, buses, &a[..len], &a[..len], self.levels[3], [g, g]);
             self.levels[3] = [g, g];
         }
         // The last one first, so that A can be bent by B and C, and B by C, without delay.
@@ -539,7 +553,7 @@ impl Voice {
             let set = osc::Set {
                 table: &m.tables[k],
                 place: g(O::PLACE),
-                hz: if g(O::KEYS) > 0.5 { hz } else { 261.626 } * (tune / 12.0).exp2(),
+                hz: if g(O::KEYS) > 0.5 { hz } else { 261.626 } * self.tunes[k].get([tune], || [(tune / 12.0).exp2()])[0],
                 warps: [(g(O::BEND1) as usize, g(O::BY1)), (g(O::BEND2) as usize, g(O::BY2))],
                 voices: g(O::COPIES) as usize,
                 detune: g(O::DETUNE),
@@ -551,72 +565,82 @@ impl Voice {
             let mut mono = [0f32; MOST];
             self.osc[k].run(&set, fast, &self.heard, &mut a[..len], &mut b[..len], &mut mono[..len]);
             self.heard[k] = mono;
-            let (gl, gr) = pan(g(O::PAN));
+            let [gl, gr] = self.pans[k].get([g(O::PAN)], || pan(g(O::PAN)).into());
             let level = g(O::LEVEL).powi(2);
             let now = [level * gl, level * gr];
             if level > 0.0 || self.levels[k][0] + self.levels[k][1] > 0.0 {
-                send(g(O::TO) as usize, &mut buses, &a[..len], &b[..len], self.levels[k], now);
+                send(g(O::TO) as usize, buses, &a[..len], &b[..len], self.levels[k], now);
             }
             self.levels[k] = now;
         }
+    }
 
-        let row = p(P::ROW);
-        let [mut one, mut two, mut out] = buses;
-        for k in 0..2 {
-            let at = FILTER + k * F::N;
-            let g = |f: F| x[at + f as usize];
-            let bus = if k == 0 { &mut one } else { &mut two };
-            if g(F::ON) > 0.5 {
-                let octaves = g(F::KEYS) * (note - 60.0) / 12.0 + 8.0 * g(F::BY_ENV) * self.from[src::ENV + 1];
-                let set = filter::Set {
-                    kind: g(F::KIND) as usize,
-                    hz: g(F::HZ) * octaves.exp2(),
-                    res: g(F::RES),
-                    drive: g(F::DRIVE),
-                    more: g(F::MORE),
-                };
-                let [bl, br] = bus;
-                let wet = g(F::MIX);
-                let level = db(g(F::LEVEL));
-                if wet >= 1.0 {
-                    self.filter[k].run(&mut bl[..len], &mut br[..len], &set, fast);
-                } else {
-                    let dry = (*bl, *br);
-                    self.filter[k].run(&mut bl[..len], &mut br[..len], &set, fast);
-                    for i in 0..len {
-                        bl[i] = mix(dry.0[i], bl[i], wet);
-                        br[i] = mix(dry.1[i], br[i], wet);
-                    }
-                }
-                if level != 1.0 {
-                    bl[..len].iter_mut().chain(&mut br[..len]).for_each(|y| *y *= level);
-                }
-            }
-            if k == 0 {
-                for c in 0..2 {
-                    for i in 0..len {
-                        two[c][i] += one[c][i] * row;
-                        out[c][i] += one[c][i] * (1.0 - row);
-                    }
-                }
-            }
-        }
+    /// How filter `k` is set, if it is on.
+    fn filter_set(&self, k: usize) -> Option<filter::Set> {
+        let g = |f: F| self.x[FILTER + k * F::N + f as usize];
+        let octaves = g(F::KEYS) * (self.pitch - 60.0) / 12.0 + 8.0 * g(F::BY_ENV) * self.from[src::ENV + 1];
+        (g(F::ON) > 0.5).then(|| filter::Set {
+            kind: g(F::KIND) as usize,
+            hz: g(F::HZ) * octaves.exp2(),
+            res: g(F::RES),
+            drive: g(F::DRIVE),
+            more: g(F::MORE),
+        })
+    }
+
+    /// Adds what comes out of the filters. Returns whether the voice still sounds.
+    fn close(&mut self, l: &mut [f32], r: &mut [f32]) -> bool {
+        let p = |p: P| self.x[p as usize];
         let apart = p(P::APART) * if self.from[src::OTHER] > 0.0 { 1.0 } else { -1.0 } * (0.4 + 0.6 * self.from[src::CHANCE].abs());
         let (gl, gr) = pan(apart);
         let touch = mix(1.0, self.vel * self.vel, p(P::TOUCH));
         let gain = self.from[src::ENV] * touch;
-        let step = (gain - self.gain) / len as f32;
+        let step = (gain - self.gain) / l.len() as f32;
         let mut top = 0f32;
-        for i in 0..len {
-            self.gain += step;
+        let [_, two, out] = &self.buses;
+        for (i, (l, r)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
+            let g = self.gain + step * (i + 1) as f32;
             let (y, z) = (out[0][i] + two[0][i], out[1][i] + two[1][i]);
-            top = top.max(y.abs());
-            l[i] += y * self.gain * gl;
-            r[i] += z * self.gain * gr;
+            top = if y.abs() > top { y.abs() } else { top };
+            *l += y * g * gl;
+            *r += z * g * gr;
         }
         self.gain = gain;
         self.loud += (top.min(1.5) - self.loud) * 0.1;
         self.env[0].is_on() || self.gain > 1e-5
+    }
+}
+
+/// Filter `k` of all voices, side by side.
+fn run_filters(voices: &mut [Voice], k: usize, len: usize, fast: f32) {
+    let wet = |v: &Voice| v.x[FILTER + k * F::N + F::MIX as usize];
+    let mut dry = [[[0f32; MOST]; 2]; VOICES];
+    for (v, dry) in voices.iter().filter(|v| v.on).zip(&mut dry) {
+        if wet(v) < 1.0 {
+            *dry = v.buses[k];
+        }
+    }
+    let jobs = voices.iter_mut().filter(|v| v.on).filter_map(|v| {
+        let set = v.filter_set(k)?;
+        let [l, r] = &mut v.buses[k];
+        Some(filter::Job { filter: &mut v.filter[k], l: &mut l[..len], r: &mut r[..len], set })
+    });
+    filter::run_all(jobs, fast);
+    for (v, dry) in voices.iter_mut().filter(|v| v.on).zip(&dry) {
+        if v.x[FILTER + k * F::N + F::ON as usize] <= 0.5 {
+            continue;
+        }
+        let (wet, level) = (wet(v), v.x[FILTER + k * F::N + F::LEVEL as usize]);
+        for (bus, dry) in v.buses[k].iter_mut().zip(dry) {
+            let bus = &mut bus[..len];
+            if wet < 1.0 {
+                bus.iter_mut().zip(dry).for_each(|(y, dry)| *y = mix(*dry, *y, wet));
+            }
+            if level != 0.0 {
+                let level = db(level);
+                bus.iter_mut().for_each(|y| *y *= level);
+            }
+        }
     }
 }
 
@@ -627,8 +651,8 @@ impl Wavewright {
         Self {
             rate,
             over,
-            voices: (0..24).map(|k| Voice::new(rate * over as f32, k + 1)).collect(),
-            hands: Hands::new(24),
+            voices: (0..VOICES as u32).map(|k| Voice::new(rate * over as f32, k + 1)).collect(),
+            hands: Hands::new(VOICES),
             tables: [saw.clone(), saw.clone(), saw],
             waves: Default::default(),
             seen: 0,
@@ -745,8 +769,7 @@ impl Wavewright {
         }
         let (mut a, mut b) = ([0f32; MOST], [0f32; MOST]);
         let mut any = false;
-        for i in 0..self.voices.len() {
-            let voice = &mut self.voices[i];
+        for voice in &mut self.voices {
             if !voice.on {
                 continue;
             }
@@ -774,7 +797,23 @@ impl Wavewright {
                 free: &self.free_now,
                 bend,
             };
-            if !voice.play(&m, &mut self.rng, &mut a[..len], &mut b[..len]) {
+            voice.play(&m, &mut self.rng);
+        }
+        let fast = self.rate * self.over as f32;
+        run_filters(&mut self.voices, 0, len, fast);
+        for v in self.voices.iter_mut().filter(|v| v.on) {
+            let row = v.x[P::ROW as usize];
+            let [one, two, out] = &mut v.buses;
+            for ((one, two), out) in one.iter().zip(two).zip(out) {
+                for ((one, two), out) in one[..len].iter().zip(two).zip(out) {
+                    *two += one * row;
+                    *out += one * (1.0 - row);
+                }
+            }
+        }
+        run_filters(&mut self.voices, 1, len, fast);
+        for (i, voice) in self.voices.iter_mut().enumerate().filter(|v| v.1.on) {
+            if !voice.close(&mut a[..len], &mut b[..len]) {
                 voice.on = false;
                 self.hands.slots.done(i);
             }

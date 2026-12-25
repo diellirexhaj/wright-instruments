@@ -36,6 +36,7 @@ pub fn draw(pn: &mut Panel) {
     let shown = scene_shown(pn);
     scenes(pn, shown);
     scope(pn);
+    links(pn);
     grid_of(pn, shown);
     lane_box(pn, shown);
     maker(pn, shown);
@@ -119,7 +120,7 @@ fn scenes(pn: &mut Panel, shown: usize) {
 
 /// What came out along the pattern, in columns of dots, and how far back it was taken from.
 fn scope(pn: &mut Panel) {
-    let (y, h) = (52.0, 64.0);
+    let (y, h) = (50.0, 40.0);
     pn.fill(GX, y, GW, h, 0.0, PIT);
     pn.frame(GX - 1.0, y - 1.0, GW + 2.0, h + 2.0, 0.0, 1.0, DARK);
     let steps = COUNT[pn.pick_of(STEPS_).min(6)] as f32;
@@ -151,10 +152,103 @@ fn scope(pn: &mut Panel) {
     // The prompt.
     let blink = (pn.time * 2.0).fract() < 0.5;
     let word = if down >= 0.0 { ALL[down as usize % LANES].name.to_uppercase() } else { "LIVE".into() };
-    pn.text(14.0, 62.0, 8.0, Al::Left, DIM, &format!("ROUND {:04}", (pn.probe(SHOW_ROUND).max(0.0) as i32) % 10_000));
-    pn.text(14.0, 80.0, 8.0, Al::Left, DIM, &format!("BACK {:5.2} STEPS", pn.probe(SHOW_BACK).clamp(0.0, 99.0)));
+    pn.text(14.0, 54.0, 8.0, Al::Left, DIM, &format!("ROUND {:04}", (pn.probe(SHOW_ROUND).max(0.0) as i32) % 10_000));
+    pn.text(14.0, 67.0, 8.0, Al::Left, DIM, &format!("BACK {:5.2} STEPS", pn.probe(SHOW_BACK).clamp(0.0, 99.0)));
     let color = if down >= 0.0 { tint(down as usize % LANES) } else { GREEN };
-    pn.text(14.0, 102.0, 15.0, Al::Left, color, &format!("> {word}{}", if blink { "_" } else { "" }));
+    pn.text(14.0, 84.0, 15.0, Al::Left, color, &format!("> {word}{}", if blink { "_" } else { "" }));
+}
+
+/// The effects in the order in which the sound goes through them. They can be dragged, or moved by
+/// their arrows.
+fn links(pn: &mut Panel) {
+    const Y: f32 = 97.0;
+    const H: f32 = 20.0;
+    const GAP: f32 = 18.0;
+    const W: f32 = (GW + GAP) / LINKS as f32 - GAP;
+    let old = Chain::read(&pn.shared.array(CHAIN).unwrap_or_default());
+    let mut new = None;
+    pn.text(14.0, Y + H / 2.0, 8.0, Al::Left, DIM, "ORDER");
+    if old != USUAL && key(pn, "AS USUAL", 84.0, Y, 80.0, H, false, GREEN) {
+        new = Some(USUAL);
+    }
+    // The one that is held, and where it would go.
+    let held = (pn.num("glitch link") as usize).checked_sub(1).filter(|_| pn.ui.input(|i| i.pointer.any_down()));
+    let mouse = pn.ui.input(|i| i.pointer.latest_pos()).map_or(0.0, |at| (at - pn.origin).x);
+    let left = mouse - pn.num("glitch grip");
+    let goal = (((left - GX + GAP / 2.0) / (W + GAP) + 0.5).floor().max(0.0) as usize).min(LINKS - 1);
+    let shown = held.map_or(old, |l| old.moved(old.place(l), goal));
+    for (place, l) in shown.links.into_iter().enumerate() {
+        let floats = held == Some(l);
+        let x = if floats { left.clamp(GX, GX + GW - W) } else { GX + place as f32 * (W + GAP) };
+        let r = pn.touch(("link", l), pn.rect(x, Y, W, H), Sense::click_and_drag());
+        if r.drag_started()
+            && let Some(at) = pn.ui.input(|i| i.pointer.press_origin())
+        {
+            pn.set_num("glitch link", (l + 1) as f32);
+            pn.set_num("glitch grip", (at - pn.origin).x - x);
+        }
+        if r.drag_stopped() && pn.num("glitch link") > 0.0 {
+            pn.set_num("glitch link", 0.0);
+            new = Some(old.moved(old.place(l), goal));
+        }
+        let lane = if l == CUTS { (pn.num("glitch lane") as usize).min(TIMES - 1) } else { chain::lane(l) };
+        if r.clicked() {
+            pn.set_num("glitch lane", lane as f32);
+        }
+        let lanes = if l == CUTS { 0..TIMES } else { lane..lane + 1 };
+        let glows = lanes.clone().map(|k| pn.probe(SHOW_LANES + k)).fold(0f32, f32::max).clamp(0.0, 1.0);
+        let on = lanes.clone().any(|k| pn.on(ON0 as usize + k));
+        let c = if on { if l == CUTS { PINK } else { tint(lane) } } else { DIM };
+        let back = if floats || r.hovered() { rgb(0x182a2b) } else { rgb(0x0d1518) };
+        pn.fill(x, Y, W, H, 0.0, between(back, c, 0.3 * glows));
+        pn.frame(x, Y, W, H, 0.0, 1.0, if floats { INK } else { between(DARK, c, 0.35 + 0.65 * glows) });
+        pn.text(x + W / 2.0, Y + H / 2.0, 8.0, Al::Mid, c, &chain::name(l).to_uppercase());
+        for (side, to) in [("<", place.checked_sub(1)), (">", Some(place + 1).filter(|k| *k < LINKS))] {
+            let Some(to) = to else { continue };
+            let ax = if side == "<" { x } else { x + W - 18.0 };
+            let a = pn.touch(("link to", side, l), pn.rect(ax, Y, 18.0, H), Sense::click());
+            pn.text(ax + 9.0, Y + H / 2.0, 8.0, Al::Mid, if a.hovered() { INK } else { DIM }, side);
+            if a.clicked() {
+                new = Some(old.moved(place, to));
+            }
+            a.on_hover_text(if side == "<" { "Earlier" } else { "Later" });
+        }
+        r.on_hover_text(if l == CUTS {
+            "Everything that cuts the tape: Stutter to Scratch. What stands before is cut, too. Drag it"
+        } else {
+            "What comes later works on what comes out here. Drag it"
+        });
+    }
+    for place in 0..LINKS - 1 {
+        let x = GX + place as f32 * (W + GAP) + W;
+        if shown.joint() == Some(place) && held.is_none() {
+            // Neighbours that only add something can also hear the same sound.
+            let r = pn.touch("glitch joint", pn.rect(x + 1.0, Y, GAP - 2.0, H), Sense::click());
+            let c = if r.hovered() { INK } else { GREEN };
+            if shown.through {
+                pn.fill(x + 3.0, Y + H / 2.0 - 1.0, GAP - 6.0, 2.0, 0.0, c);
+            } else {
+                pn.fill(x + 5.0, Y + H / 2.0 - 1.0, 8.0, 2.0, 0.0, c);
+                pn.fill(x + 8.0, Y + H / 2.0 - 4.0, 2.0, 8.0, 0.0, c);
+            }
+            if r.clicked() {
+                new = Some(Chain { through: !old.through, ..old });
+            }
+            r.on_hover_text(if shown.through {
+                "The second one also hears the first one. Click: side by side"
+            } else {
+                "Both hear the same sound. Click: one after the other"
+            });
+        } else {
+            pn.fill(x + 3.0, Y + H / 2.0 - 1.0, GAP - 6.0, 2.0, 0.0, DARK);
+        }
+    }
+    if let Some(c) = new
+        && c != old
+    {
+        pn.shared.set_array(CHAIN, c.write());
+        pn.mem.touched = true;
+    }
 }
 
 fn grid_of(pn: &mut Panel, shown: usize) {

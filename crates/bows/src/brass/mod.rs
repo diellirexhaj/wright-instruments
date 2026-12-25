@@ -1,6 +1,7 @@
 //! Brasswright: twelve brass instruments, alone or as sections up to a big band and the brass of an
 //! orchestra. The wave of the lips grows steep in the tube, so loud is not only louder.
 
+mod bank;
 pub mod face;
 pub mod kinds;
 mod play;
@@ -10,6 +11,7 @@ mod tests;
 
 use crate::notes::{Manner, NOTES, Notes, Order, Orders, PEDALS, VOICES};
 use crate::player::{FROM, Hands, Mood, SWITCHES, Swell, TRILLS, intensity, place, slide_time, switch_base};
+use bank::Queue;
 use kinds::{GROUPS, KINDS, MOST_PARTS, MUTE, MUTES, NAMES, Part, parts};
 use play::{Act, ENDINGS, Player, SLURS, STARTS, Style, TONGUES, Tongue};
 use wright_core::face::*;
@@ -582,6 +584,7 @@ impl Engine for Brass {
         let mut busy = false;
         let mut alive = [false; NOTES];
         let mut lead = (0.0, None);
+        let mut played = [false; POOL];
         for (q, p) in self.players.iter_mut().enumerate() {
             if !p.busy {
                 ctx.probe(LIGHTS + q, 0.0);
@@ -594,9 +597,21 @@ impl Engine for Brass {
             }
             let bend = self.hands.bend_of(self.notes.all.get(p.note).map_or(0, |n| n.ch));
             let tuning = &ctx.tuning;
-            let part = p.part.min(MOST_PARTS - 1);
-            p.render(&mut l[..n], &mut r[..n], e, gain, bend, &KINDS[all[part].kind], mute, &st, |note| tuning.at(note), self.rate);
-            ctx.probe(LIGHTS + q, p.loudness() + 0.001 + 2.0 * part as f32);
+            let kind = &KINDS[all[p.part.min(MOST_PARTS - 1)].kind];
+            p.prepare(n, e, gain, bend, kind, mute, &st, |note| tuning.at(note), self.rate);
+            played[q] = true;
+        }
+        for fine in [1, 2] {
+            let mut bank = Queue::new();
+            for (p, _) in self.players.iter_mut().zip(&played).filter(|(p, played)| **played && p.aim.fine == fine) {
+                if bank.push(p) {
+                    bank.play(st.growl, (st.mute > 0).then_some(mute), &mut l[..n], &mut r[..n], self.rate);
+                }
+            }
+            bank.play(st.growl, (st.mute > 0).then_some(mute), &mut l[..n], &mut r[..n], self.rate);
+        }
+        for (q, p) in self.players.iter().enumerate().filter(|(q, _)| played[*q]) {
+            ctx.probe(LIGHTS + q, p.loudness() + 0.001 + 2.0 * p.part.min(MOST_PARTS - 1) as f32);
             if p.level > lead.0 {
                 lead = (p.level, Some(q));
             }

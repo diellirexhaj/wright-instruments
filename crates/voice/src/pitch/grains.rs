@@ -180,7 +180,7 @@ impl Singer {
         // would only add overtones that were not there.
         let t = ((m.pure - 0.955) / 0.03).clamp(0.0, 1.0);
         let loose = how.loose.max(t * t * (3.0 - 2.0 * t));
-        (ratio, ((ratio.ln() * loose).exp() * how.throat).clamp(ratio / 7.5, 6.0))
+        (ratio, ((ratio.ln() * loose).exp() * how.throat).max(ratio / 7.5).min(6.0))
     }
 
     fn cut(&mut self, cycles: &Cycles, how: &Sung) {

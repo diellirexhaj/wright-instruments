@@ -1,6 +1,6 @@
 //! Artificial rooms: early reflections, smearing, and sixteen delay lines that feed each other.
 
-use crate::delay::{Line, Smear};
+use crate::delay::{BLOCK, Line, Smear};
 use crate::osc::sine;
 use crate::{Pole, corner};
 
@@ -120,61 +120,143 @@ impl Space {
         let g = 0.35 + 0.35 * room.diffusion;
         let depth = room.motion * 0.9 * ms;
         let hall = 1.0 / (N as f32).sqrt();
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            self.size += size_step;
-            self.phase = (self.phase + 0.37 / self.rate).fract();
-            let mono = 0.5 * (*l + *r);
-            let side = 0.5 * (*l - *r);
-            self.pre.push(mono);
-            let p = room.predelay.min(0.5) * self.rate;
-            let x = self.pre.read(p);
-            let (mut el, mut er) = (0.0, 0.0);
-            for (t, a, place) in EARLY {
-                let e = self.pre.at((p + t * ms * self.size.max(0.2)) as usize) * a;
-                el += e * (1.0 - place).min(1.0);
-                er += e * (1.0 + place).min(1.0);
+        let p = room.predelay.min(0.5) * self.rate;
+        // Nothing comes back sooner than the shortest line, so a few samples can go through
+        // everything together, which is many times quicker than one by one.
+        let least = self.size.min(self.size + size_step * left.len() as f32).max(0.0);
+        let line = LENGTHS[0] * ms * least - 0.01 * depth;
+        let smear = self.smear.iter().flatten().map(|s| s.len).fold(f32::MAX, f32::min) - 1.0 - 0.26 * depth;
+        let most = ((line.min(smear) - 2.0).max(1.0) as usize).min(BLOCK);
+        for (left, right) in left.chunks_mut(most).zip(right.chunks_mut(most)) {
+            let m = left.len();
+            let (mut size, mut phase) = ([0f32; BLOCK], [0f32; BLOCK]);
+            for i in 0..m {
+                self.size += size_step;
+                size[i] = self.size;
+                self.phase += 0.37 / self.rate;
+                if self.phase >= 1.0 {
+                    self.phase = self.phase.fract();
+                }
+                phase[i] = self.phase;
             }
-            let mut a = x + side * 0.5;
-            let mut b = x - side * 0.5;
-            let (wa, wb) = (sine(self.phase * 3.0) * depth * 0.25, sine(self.phase * 4.0 + 0.3) * depth * 0.25);
+            let (mut x, mut a, mut b) = ([0f32; BLOCK], [0f32; BLOCK], [0f32; BLOCK]);
+            for i in 0..m {
+                x[i] = 0.5 * (left[i] + right[i]);
+            }
+            self.pre.pushes(&x[..m]);
+            // The line is `m` samples ahead of the first one now.
+            for (i, x) in x[..m].iter_mut().enumerate() {
+                let d = p.clamp(0.0, self.pre.longest());
+                let n = d as usize;
+                let (y, z) = (self.pre.at(n + m - 1 - i), self.pre.at(n + m - i));
+                *x = y + (z - y) * (d - n as f32);
+            }
+            let (mut el, mut er) = ([0f32; BLOCK], [0f32; BLOCK]);
+            if room.early != 0.0 {
+                for (t, e, place) in EARLY {
+                    let (gl, gr) = ((1.0 - place).min(1.0), (1.0 + place).min(1.0));
+                    let far = |i: usize| (p + t * ms * size[i].max(0.2)) as usize;
+                    let mut y = [0f32; BLOCK];
+                    if far(0) == far(m - 1) {
+                        self.pre.piece(far(0) + m - 1, &mut y[..m]);
+                    } else {
+                        for (i, y) in y[..m].iter_mut().enumerate() {
+                            *y = self.pre.at(far(i) + m - 1 - i);
+                        }
+                    }
+                    for i in 0..m {
+                        let y = y[i] * e;
+                        el[i] += y * gl;
+                        er[i] += y * gr;
+                    }
+                }
+            }
+            let (mut wa, mut wb) = ([0f32; BLOCK], [0f32; BLOCK]);
+            for i in 0..m {
+                let side = 0.5 * (left[i] - right[i]);
+                a[i] = x[i] + side * 0.5;
+                b[i] = x[i] - side * 0.5;
+                wa[i] = (sine(phase[i] * 3.0) * depth * 0.25).min(0.0);
+                wb[i] = (sine(phase[i] * 4.0 + 0.3) * depth * 0.25).min(0.0);
+            }
             for k in 0..4 {
-                a = self.smear[0][k].tick(a, g, wa.min(0.0));
-                b = self.smear[1][k].tick(b, g, wb.min(0.0));
+                self.smear[0][k].run(&mut a[..m], g, &wa[..m]);
+                self.smear[1][k].run(&mut b[..m], g, &wb[..m]);
             }
-            let mut v = [0f32; N];
-            for k in 0..N {
-                let sway = if k % 2 == 0 { sine(self.phase * (1.0 + (k / 4) as f32) + k as f32 * 0.137) * depth } else { 0.0 };
-                let y = self.lines[k].curve(LENGTHS[k] * ms * self.size + depth + sway);
-                let y = if room.freeze { y } else { self.damp[k].low(y, damp) - self.low[k].low(y, low) * 0.35 };
-                v[k] = y * gains[k];
+            let mut v = [[0f32; BLOCK]; N];
+            for (k, v) in v.iter_mut().enumerate() {
+                let mut far = [0f32; BLOCK];
+                let long = LENGTHS[k] * ms;
+                if k % 2 == 0 {
+                    let (speed, start) = (1.0 + (k / 4) as f32, k as f32 * 0.137);
+                    for i in 0..m {
+                        far[i] = long * size[i] + depth + sine(phase[i] * speed + start) * depth;
+                    }
+                } else {
+                    for i in 0..m {
+                        far[i] = long * size[i] + depth + 0.0;
+                    }
+                }
+                self.lines[k].curves(&far[..m], &mut v[..m]);
             }
-            let mut out = [0f32; 2];
-            for k in 0..N {
-                out[k % 2] += v[k] * if (k / 2) % 2 == 0 { 1.0 } else { -1.0 };
+            if room.freeze {
+                v.iter_mut().zip(gains).for_each(|(v, g)| v.iter_mut().for_each(|y| *y *= g));
+            } else {
+                // Every line waits for its own last sample, but not for the other lines.
+                for i in 0..m {
+                    let mut y: [f32; N] = std::array::from_fn(|k| v[k][i]);
+                    for k in 0..N {
+                        let top = self.damp[k].0 + (y[k] - self.damp[k].0) * damp;
+                        self.damp[k].0 = if top.abs() < 1e-18 { 0.0 } else { top };
+                        let bass = self.low[k].0 + (y[k] - self.low[k].0) * low;
+                        self.low[k].0 = if bass.abs() < 1e-18 { 0.0 } else { bass };
+                        y[k] = (self.damp[k].0 - self.low[k].0 * 0.35) * gains[k];
+                    }
+                    for k in 0..N {
+                        v[k][i] = y[k];
+                    }
+                }
             }
-            touch(&mut out);
+            let mut out = [[0f32; BLOCK]; 2];
+            for (k, v) in v.iter().enumerate() {
+                let sign = if (k / 2) % 2 == 0 { 1.0 } else { -1.0 };
+                for (o, v) in out[k % 2][..m].iter_mut().zip(v) {
+                    *o += v * sign;
+                }
+            }
+            for i in 0..m {
+                let mut now = [out[0][i], out[1][i]];
+                touch(&mut now);
+                (out[0][i], out[1][i]) = (now[0], now[1]);
+            }
             // A fast Hadamard transform: every line reaches every other one, no energy is lost.
             let mut step = 1;
             while step < N {
-                for i in (0..N).step_by(step * 2) {
-                    for j in i..i + step {
-                        let (p, q) = (v[j], v[j + step]);
-                        v[j] = p + q;
-                        v[j + step] = p - q;
+                for pair in v.chunks_exact_mut(step * 2) {
+                    let (one, two) = pair.split_at_mut(step);
+                    for (p, q) in one.iter_mut().zip(two) {
+                        for (p, q) in p.iter_mut().zip(q) {
+                            (*p, *q) = (*p + *q, *p - *q);
+                        }
                     }
                 }
                 step *= 2;
             }
-            for k in 0..N {
-                let input = if k % 2 == 0 { a } else { b };
-                self.lines[k].push(v[k] * hall + input * feed);
+            for (k, v) in v.iter_mut().enumerate() {
+                let input = if k % 2 == 0 { &a } else { &b };
+                for (v, x) in v.iter_mut().zip(input) {
+                    *v = *v * hall + x * feed;
+                }
+                self.lines[k].pushes(&v[..m]);
             }
-            let (wl, wr) = (out[0] * 0.55 + el * room.early * 0.6, out[1] * 0.55 + er * room.early * 0.6);
-            let wl = self.cut[0].high(wl, 0.002);
-            let wr = self.cut[1].high(wr, 0.002);
-            let (m, s) = (0.5 * (wl + wr), 0.5 * (wl - wr) * room.width);
-            *l = m + s;
-            *r = m - s;
+            for i in 0..m {
+                let (wl, wr) = (out[0][i] * 0.55 + el[i] * room.early * 0.6, out[1][i] * 0.55 + er[i] * room.early * 0.6);
+                let wl = self.cut[0].high(wl, 0.002);
+                let wr = self.cut[1].high(wr, 0.002);
+                let (m, s) = (0.5 * (wl + wr), 0.5 * (wl - wr) * room.width);
+                left[i] = m + s;
+                right[i] = m - s;
+            }
         }
     }
 }
@@ -197,6 +279,28 @@ mod tests {
             let slope = 10.0 * (energy(0.2) / energy(0.2 + decay * 0.5)).log10() / (decay * 0.5);
             let measured = 60.0 / slope;
             assert!((measured / decay - 1.0).abs() < 0.25, "{decay}: {measured}");
+        }
+    }
+
+    #[test]
+    fn it_does_not_matter_how_many_samples_come_at_once() {
+        let mut rng = crate::Rng::new(3);
+        for rate in [8000.0, 44_100.0, 192_000.0] {
+            // The room keeps its first size, because it moves a little with every call.
+            let room = Room { size: 0.8, ..Room::default() };
+            let x: Vec<f32> = (0..6000).map(|k| if k < 3000 { rng.both() } else { 0.0 }).collect();
+            let run = |at_once: usize| {
+                let mut s = Space::new(rate);
+                let (mut l, mut r) = (x.clone(), vec![0f32; x.len()]);
+                for (l, r) in l.chunks_mut(at_once).zip(r.chunks_mut(at_once)) {
+                    s.process_with(l, r, &room, |x| x[0] *= 0.9);
+                }
+                [l, r]
+            };
+            let one = run(1);
+            for n in [7, 32, 6000] {
+                assert!(run(n) == one, "{rate} {n}");
+            }
         }
     }
 

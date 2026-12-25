@@ -12,7 +12,7 @@ mod tract;
 use crate::notes::{Manner, NOTES, Notes, Order, Orders, PEDALS, VOICES};
 use crate::player::{FROM, Hands, Mood, SWITCHES, Swell, intensity, place, slide_time, switch_base};
 use kinds::{GROUPS, KINDS, MOST_PARTS, NAMES, Part, parts};
-use sing::{Act, MANNERS, SOURCES, Singer, Style, lane_of};
+use sing::{Act, MANNERS, SOURCES, Singer, Style, breathe, lane_of};
 use speech::{Syllable, TABLE, take};
 use tract::{Lane, WIDE, Work};
 use wright_core::face::*;
@@ -191,7 +191,6 @@ impl Choir {
             round: v[P::LIPS],
             opens: v[P::OPENS],
             wander: v[P::WANDER],
-            shift: v[P::SHIFT],
             breath: v[P::BREATH],
             tense: v[P::TENSE],
             bright: v[P::BRIGHT],
@@ -221,6 +220,7 @@ impl Choir {
             unlike: if alone { 0.0 } else { v[P::UNLIKE] * 1.4 },
             manner: self.manner.unwrap_or(v.pick(P::MANNER)),
             even: v[P::EVEN],
+            big: (-v[P::SHIFT] / 12.0).exp2().recip(),
         }
     }
 
@@ -570,12 +570,7 @@ impl Engine for Choir {
             let mut over = [false; WIDE];
             for (s, p) in eight.iter_mut().enumerate() {
                 if !p.busy {
-                    for i in 0..n {
-                        w.x[i][s] = 0.0;
-                        w.hiss[i][s] = 0.0;
-                    }
-                    w.gain[0][s] = 0.0;
-                    w.gain[1][s] = 0.0;
+                    w.rest(s);
                     continue;
                 }
                 let (e, gain) = levels.get(p.note).copied().unwrap_or((0.3, 0.2));
@@ -587,6 +582,8 @@ impl Engine for Choir {
                 let kind = &KINDS[all[p.part.min(MOST_PARTS - 1)].kind];
                 over[s] = !p.sing(w, s, n, e, gain * p.share, bend, kind, &st, |note| tuning.at(note), self.rate);
             }
+            breathe(eight, w, n, &st);
+            w.tune(self.rate);
             let top = lane.run(w, &mut l[..n], &mut r[..n]);
             for (s, p) in eight.iter_mut().enumerate() {
                 if !p.busy {

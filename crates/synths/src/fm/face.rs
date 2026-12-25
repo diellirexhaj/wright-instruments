@@ -536,9 +536,9 @@ fn envelope(pn: &mut Panel, at: [usize; 2], x: f32, y: f32, w: f32, h: f32, colo
         };
         let mut e = Env::default();
         e.on(&set, true);
-        let (mut t, dt) = (0.0, 0.004);
+        let (mut t, dt, way) = (0.0, 0.004, set.way());
         while t < 20.0 && !(e.stage == 2 && (e.at - Env::goal(&set, 2)).abs() < 0.01) {
-            e.step(&set, dt);
+            e.step(&way, dt);
             t += dt;
         }
         let text = if t >= 20.0 { "OVER 20 S".to_owned() } else { format!("{t:.2} S") };

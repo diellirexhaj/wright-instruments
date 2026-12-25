@@ -1,5 +1,6 @@
 use super::{hosted, largest_step, level};
 use crate::curve;
+use crate::glitch::chain::{CHAIN, Chain, LINKS, USUAL, led_by};
 use crate::glitch::grid::*;
 use crate::glitch::{P, SPEC};
 use crate::time::length;
@@ -252,4 +253,200 @@ fn the_echo_is_in_time() {
     // The middle of the click is 12 samples after its start; the filters round it off a little.
     assert!((first as i32 - (10_012 + LATE as i32 + 18_000)).abs() < 14, "{first}");
     assert!((second as i32 - first as i32 - 18_000).abs() < 14, "{second}");
+}
+
+fn ordered(r: Rig, c: &Chain) -> Rig {
+    r.shared.set_array(CHAIN, c.write());
+    r
+}
+
+/// Some ways through the effects that differ as much as possible.
+fn chains() -> Vec<Chain> {
+    let mut rng = wright_dsp::Rng::new(21);
+    let mut all = vec![
+        USUAL,
+        Chain { links: [7, 6, 5, 4, 3, 2, 1, 0], through: true },
+        led_by(&["Pitch"]),
+        led_by(&["Gate"]),
+        led_by(&["Room", "Echo", "Gate"]),
+    ];
+    for _ in 0..5 {
+        let mut c = USUAL;
+        for k in 0..LINKS {
+            c = c.moved(k, (rng.unit() * LINKS as f32) as usize % LINKS);
+        }
+        all.push(c);
+    }
+    all
+}
+
+/// Whatever the order is, nothing happens without blocks, and the delay stays the same.
+#[test]
+fn every_order_is_clean_and_equally_late() {
+    let x = noise(48_000.0, 0.3, 0.5);
+    for c in chains() {
+        let mut r = ordered(rig(&[]), &c);
+        assert_eq!(r.run.latency(), LATE);
+        let y = hosted(&mut r, &x, 120.0, 256, 0.0, None);
+        for i in LATE..24_000 {
+            assert!((y.l[i] - x.l[i - LATE]).abs() < 1e-6 && (y.r[i] - x.r[i - LATE]).abs() < 1e-6, "{c:?}: {i}");
+        }
+    }
+}
+
+/// One lane alone sounds the same at every place, and stays on the grid to the sample.
+#[test]
+fn a_lane_keeps_its_time_at_every_place() {
+    let x = noise(48_000.0, 0.3, 2.0);
+    for rows in [[(STUTTER, "..5-....3---....")], [(REVERSE, "....1---........")], [(GATE, "4-6-2-8-....9---")]] {
+        let usual = hosted(&mut rig(&rows), &x, 97.0, 256, 0.0, None);
+        for c in chains() {
+            let y = hosted(&mut ordered(rig(&rows), &c), &x, 97.0, 256, 0.0, None);
+            let far = (100..96_000).map(|i| ((y.l[i] - usual.l[i]).abs(), i)).fold((0f32, 0), |a, x| if x.0 > a.0 { x } else { a });
+            // An edge may fall one sample to the side where it lies between two of them.
+            assert!(far.0 < 0.3 / 97.0 * 2.0 + 1e-3, "{rows:?} in {c:?}: {far:?}");
+        }
+    }
+}
+
+/// What stands later works on what stands before it: a gate behind the room cuts the ringing, a
+/// stutter behind the room repeats it.
+#[test]
+fn the_order_is_heard() {
+    let mut x = noise(48_000.0, 0.3, 3.0);
+    // Only the first quarter sounds.
+    x.l[24_000..].fill(0.0);
+    x.r[24_000..].fill(0.0);
+    let rows: &[(usize, &str)] = &[(ROOM, "9---............"), (GATE, "........0---....")];
+    let ring = |c: &Chain| {
+        let y = hosted(&mut ordered(rig(rows).with(P::RO_TIME, 6.0), c), &x, 120.0, 256, 0.0, None);
+        // Within the closed part of a step, and long after the sound.
+        (y.cut(1.30, 1.37).rms(), y.cut(0.7, 0.9).rms())
+    };
+    let ((shut, open), (cut, before)) = (ring(&USUAL), ring(&led_by(&["Room"])));
+    assert!(shut > 0.5 * open * 0.3 && open > 0.005, "the room falls silent by itself: {shut} {open}");
+    assert!(cut < shut * 0.01 && before > 0.5 * open, "{cut} is left of {shut}, before {before} and {open}");
+
+    let rows: &[(usize, &str)] = &[(ROOM, "9---............"), (STUTTER, "....1-----------")];
+    let make = |c: &Chain| hosted(&mut ordered(rig(rows).with(P::RO_TIME, 6.0), c), &x, 120.0, 256, 0.0, None);
+    let again = |y: &Sound| {
+        // The second repetition against the first one.
+        let (a, b) = (&y.l[24_300..35_000], &y.l[36_300..47_000]);
+        let e: f32 = a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum();
+        e / a.iter().map(|a| a * a).sum::<f32>()
+    };
+    let (usual, turned) = (again(&make(&USUAL)), again(&make(&led_by(&["Room"]))));
+    assert!(turned < 1e-6 && usual > 0.5, "{turned} {usual}");
+}
+
+/// Side by side the room hears nothing of the echo, one after the other it does.
+#[test]
+fn echo_and_room_side_by_side_or_in_a_row() {
+    let mut x = level(48_000.0, 3.0);
+    for (i, x) in x.l.iter_mut().chain(&mut x.r).enumerate() {
+        *x = if i % 144_000 < 3000 { 0.5 * (i as f32 * 0.06).sin() } else { 0.0 };
+    }
+    // The room is open only when the echo comes back.
+    let rows: &[(usize, &str)] = &[(ECHO, "9..............."), (ROOM, "..999999999999..")];
+    let make = |links: &[&str], through: bool, wet: f32| {
+        let c = Chain { through, ..led_by(links) };
+        let r = rig(rows).with(P::EC_FEED, 0.0).with(P::RO_MIX, wet);
+        hosted(&mut ordered(r, &c), &x, 120.0, 256, 0.0, None)
+    };
+    let room = |links: &[&str], through: bool| {
+        let (wet, dry) = (make(links, through, 1.0), make(links, through, 0.0));
+        wet.l.iter().zip(&dry.l).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max)
+    };
+    assert!(room(&[], false) < 1e-6 && room(&["Room", "Echo"], false) < 1e-6);
+    assert!(room(&[], true) > 0.02, "{}", room(&[], true));
+    // With something between them they always follow each other.
+    assert!(room(&["Echo"], false) > 0.02, "{}", room(&["Echo"], false));
+}
+
+#[test]
+fn another_order_does_not_click() {
+    let x = sine(48_000.0, 60.0, 0.4, 0.5);
+    let own = largest_step(&x.l);
+    let mut r = rig(&[(FILTER, "5---------------"), (ECHO, "9---------------"), (CRUSH, "0---------------")]).with(P::CR_BITS, 16.0);
+    let mut last = 0.0;
+    for c in chains() {
+        r = ordered(r, &c);
+        let y = hosted(&mut r, &x, 120.0, 256, 0.0, None).l;
+        let top = y.iter().fold(0f32, |a, x| a.max(x.abs()));
+        // The old order goes out within 6 ms, which are 288 samples, and up to four parts fade by it.
+        let most = largest_step(&y).max((y[0] - last).abs());
+        assert!(most < 2.0 * own + 4.0 * top / 288.0, "{c:?}: {most} against {own}, top {top}");
+        last = y[y.len() - 1];
+    }
+}
+
+#[test]
+fn all_orders_stay_in_bounds() {
+    let x = noise(48_000.0, 0.3, 1.5);
+    let rows: &[(usize, &str)] = &[
+        (STUTTER, "..5-....3---...."),
+        (SCRATCH, "....0---........"),
+        (GATE, "....6-6-........"),
+        (PITCH, "8-1-....9---0---"),
+        (CRUSH, "9---....5---...."),
+        (FILTER, "2.5.7---1-9-4---"),
+        (SWIRL, "2---....7---.5-."),
+        (ECHO, "9---9---9---9---"),
+        (ROOM, "9---9---9---9---"),
+    ];
+    for c in chains() {
+        for set in [0.2, 1.0] {
+            let r = rig(rows).with(P::EC_FEED, set).with(P::SW_FEED, set).with(P::FI_PEAK, set).with(P::CR_PUSH, set).with(P::RO_MIX, set);
+            let y = hosted(&mut ordered(r, &c), &x, 140.0, 113, 0.0, None);
+            assert!(y.is_finite() && y.peak() < 8.0, "{c:?} at {set}: {}", y.peak());
+        }
+    }
+}
+
+/// The hand on the mouse: a link is dragged to the front, sent back by its arrow, and the usual
+/// order comes back.
+#[test]
+fn links_are_dragged_in_the_window() {
+    use wright_core::face::{Pos2, Vec2, vec2};
+    use wright_core::harness::Loose;
+    use wright_core::offscreen::Offscreen;
+    use wright_core::ui::{HEAD, Window, fonts};
+    let r = rig(&[]);
+    let defs = r.run.defs.clone();
+    let mut link = Loose::new(&defs);
+    let mut window = Window::new(&SPEC, r.shared.clone(), defs);
+    let mut off = Offscreen::new(Window::size(&SPEC), 1.0);
+    off.ctx.set_fonts(fonts());
+    let mut frame = |events: Vec<egui::Event>| {
+        off.frame(0.05, events, |ui| window.show(ui, &mut link));
+    };
+    let spot = |x: f32| Pos2::new(x, HEAD + 107.0);
+    let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    let order = || Chain::read(&r.shared.array(CHAIN).unwrap_or_default());
+    let mut drag = |from: f32, by: &[f32]| {
+        frame(vec![egui::Event::PointerMoved(spot(from))]);
+        frame(vec![button(spot(from), true)]);
+        for d in by {
+            frame(vec![egui::Event::PointerMoved(spot(from) + vec2(*d, 3.0))]);
+        }
+        let end = spot(from) + by.last().map_or(Vec2::ZERO, |d| vec2(*d, 3.0));
+        frame(vec![button(end, false)]);
+        frame(Vec::new());
+    };
+    // The middle of the last one, far to the left.
+    drag(1144.0, &[-20.0, -300.0, -980.0]);
+    assert_eq!(order(), led_by(&["Room"]));
+    // The arrow to the right on what is first now.
+    drag(279.0, &[]);
+    assert_eq!(order(), led_by(&["Cuts", "Room"]));
+    drag(124.0, &[]);
+    assert_eq!(order(), USUAL);
+    // The sign between echo and room.
+    drag(1079.0, &[]);
+    assert_eq!(order(), Chain { through: true, ..USUAL });
 }

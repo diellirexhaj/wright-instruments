@@ -1,6 +1,7 @@
 //! Glitchwright: a grid that cuts the sound into steps, puts them back in another way and sends
 //! them through effects, always in time with the song.
 
+pub mod chain;
 mod face;
 pub mod grid;
 mod sounds;
@@ -8,8 +9,9 @@ pub mod tape;
 
 use crate::curve::{self, Curve};
 use crate::filter::cell::{self, Cell, Coef};
-use crate::phase::machine::{self, Blend, Machine};
+use crate::phase::machine::{self, Blend, Machine, Moves};
 use crate::time::{LENGTHS, QUARTERS, Soft, length};
+use chain::{CHAIN, CUTS, Chain, LINKS, USUAL};
 use grid::*;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -155,6 +157,7 @@ pub const SPEC: Spec = Spec {
 };
 
 const TICK: usize = 8;
+const TICKS: usize = MOST.div_ceil(TICK);
 const NONE: usize = usize::MAX;
 
 /// Where the pattern stands, and the blocks of all lanes there.
@@ -189,8 +192,48 @@ struct Plan {
     chance: [f32; LANES],
 }
 
+/// What the lanes do within a slice, found out before the sound goes through them. Like this they
+/// can work in any order.
+struct Wants {
+    /// Another way for the heads, with its start and its turn.
+    go: [Option<(Way, f64, i64)>; MOST],
+    bend: [Option<f64>; MOST],
+    open: [f32; MOST],
+    /// Goes down and up again when the order changes.
+    dip: [f32; MOST],
+    level: [[f32; MOST]; LANES],
+    value: [[f32; MOST]; LANES],
+    /// Where filter and swirl are going, and whether they start there.
+    coef: [Option<(Coef, bool)>; TICKS],
+    swirl: [Option<Swirling>; TICKS],
+}
+
+#[derive(Clone, Copy)]
+struct Swirling {
+    moves: [Moves; 2],
+    spin: (f32, f32),
+}
+
+/// What the player has set, read once for each slice.
+struct Setup {
+    fade: f32,
+    slow: f32,
+    push: f32,
+    blend: Blend,
+    echo: f32,
+    bright: f32,
+    thin: f32,
+}
+
 struct Glitch {
     rate: f32,
+    chain: Chain,
+    /// The chain that is wanted. The old one fades out first.
+    wanted: Chain,
+    dip: f32,
+    /// The sound as it came, for the mix.
+    dry: [[f32; 2]; 2 * AHEAD],
+    dry_at: usize,
     tape: Tape,
     heads: Heads,
     bend: Bend,
@@ -219,7 +262,7 @@ struct Glitch {
     coef: Coef,
     kind: usize,
     swirl: [Machine; 2],
-    moves: [[f32; 8]; 2],
+    moves: [Moves; 2],
     blend: Blend,
     swirl_kind: usize,
     turns: f64,
@@ -238,6 +281,11 @@ impl Glitch {
         let m = Machine::new(rate);
         Self {
             rate,
+            chain: USUAL,
+            wanted: USUAL,
+            dip: 1.0,
+            dry: [[0.0; 2]; 2 * AHEAD],
+            dry_at: 0,
             tape: Tape::new(20.0, rate),
             heads: Heads::default(),
             bend: Bend::new(rate),
@@ -301,6 +349,11 @@ impl Glitch {
                 self.curves[k].read(&self.room_for);
             }
         }
+        let mut order = [-1.0; chain::NUMBERS];
+        if !ctx.shared.copy(CHAIN, &mut order) {
+            return;
+        }
+        self.wanted = Chain::read(&order);
         self.seen = changed;
         self.track.known = false;
         self.early.known = false;
@@ -460,50 +513,39 @@ impl Engine for Glitch {
         self.learn(ctx);
         let rate = self.rate;
         let bps = ctx.beats_per_sample();
-        let mode = v.pick(P::NOTE);
+        if self.wanted != self.chain && (self.dip <= 0.0 || self.tape.written == 0) {
+            self.chain = self.wanted;
+            self.playing = (NONE, -1);
+        }
         if v[P::SCENE] != self.knob {
             // Whoever turned the knob last decides.
             self.knob = v[P::SCENE];
             self.chosen = None;
         }
+        let mode = v.pick(P::NOTE);
         if mode == 0 {
             self.chosen = None;
             self.waiting = None;
         }
         if mode < 3 && self.origin != 0.0 {
             self.origin = 0.0;
-            self.track.known = false;
         }
         if (ctx.beat - self.expected).abs() > 1e-4 + 0.5 * bps {
             // The song is somewhere else.
-            self.track.known = false;
-            self.early.known = false;
             self.playing = (NONE, -1);
         }
         let n = io.l.len();
         self.expected = ctx.beat + n as f64 * bps;
-        let plan = self.plan(v);
         // Swing, chance and other lengths are taken over at once. A block that already plays keeps its
         // number and just goes on.
         self.track.known = false;
         self.early.known = false;
         let quarter = 1.0 / bps;
-        let unit = plan.raster.unit * quarter;
-        let fade = 1.0 / (v[P::FADE] * rate).max(4.0);
-        self.gate.set((v[P::GA_SOFT] * rate) as usize);
-        let ahead = (self.gate.len() - 1) as f64 * bps;
-        let chops = v[P::GA_CHOPS] as f64;
-        let slow = glide(0.004, rate / TICK as f32);
 
-        let echo_to = (QUARTERS[v.pick(P::EC_TIME).clamp(1, 23)] * quarter).min(4.0 * rate as f64) as f32;
+        let echo = (QUARTERS[v.pick(P::EC_TIME).clamp(1, 23)] * quarter).min(4.0 * rate as f64) as f32;
         if self.echo == 0.0 || self.ringing <= 0.0 && self.level[ECHO] <= 0.0 {
-            self.echo = echo_to;
+            self.echo = echo;
         }
-        let echo_feed = v[P::EC_FEED] * 0.97;
-        let bright = corner(900.0 * 16.0f32.powf(v[P::EC_TONE]), rate);
-        let thin = corner(60.0 + 240.0 * v[P::EC_TONE], rate);
-        let ping = v.on(P::EC_PING);
-
         let kind = v.pick(P::FI_KIND).min(cell::KINDS.len() - 1);
         let swirl_kind = v.pick(P::SW_KIND).min(machine::KINDS.len() - 1);
         if kind != self.kind && self.level[FILTER] <= 0.0 {
@@ -513,24 +555,87 @@ impl Engine for Glitch {
         if swirl_kind != self.swirl_kind && self.level[SWIRL] <= 0.0 {
             self.swirl_kind = swirl_kind;
             self.swirl.iter_mut().for_each(Machine::clear);
+            self.moves = [[0.0; 8]; 2];
         }
-        let blend = Blend::new(self.swirl_kind, v[P::SW_FEED], 0.2, 0.2, 1.0, v[P::SW_MIX], false, rate);
-        let bend_to = |b: &Block| ((TONES[grid::index(b.value, 10)] + v[P::PI_FINE] / 100.0) as f64 / 12.0).exp2();
-        let bits = v[P::CR_BITS];
-        let crush_rate = v[P::CR_RATE];
-        let push = 1.0 + 9.0 * v[P::CR_PUSH] * v[P::CR_PUSH];
+        let s = Setup {
+            fade: 1.0 / (v[P::FADE] * rate).max(4.0),
+            slow: glide(0.004, rate / TICK as f32),
+            push: 1.0 + 9.0 * v[P::CR_PUSH] * v[P::CR_PUSH],
+            blend: Blend::new(self.swirl_kind, v[P::SW_FEED], 0.2, 0.2, 1.0, v[P::SW_MIX], false, rate),
+            echo,
+            bright: corner(900.0 * 16.0f32.powf(v[P::EC_TONE]), rate),
+            thin: corner(60.0 + 240.0 * v[P::EC_TONE], rate),
+        };
+        let plan = self.plan(v);
+        let w = self.listen(n, v, ctx, &plan, &s);
+
+        let mut x = [[0f32; MOST]; 2];
+        x[0][..n].copy_from_slice(io.l);
+        x[1][..n].copy_from_slice(io.r);
+        let chain = self.chain;
+        let joint = chain.joint().filter(|_| !chain.through);
+        // What the first of two neighbours heard, for the second.
+        let mut kept = x;
+        for (place, link) in chain.links.into_iter().enumerate() {
+            if joint.is_none_or(|first| place != first + 1) {
+                kept = x;
+            }
+            self.pass(link, n, &mut x, &kept, v, &w, &s);
+        }
 
         let loud = wright_dsp::db(v[P::LEVEL]);
+        for k in 0..n {
+            let dry = std::mem::replace(&mut self.dry[self.dry_at], [io.l[k], io.r[k]]);
+            self.dry_at = (self.dry_at + 1) % self.dry.len();
+            io.l[k] = mix(dry[0], x[0][k] * loud * w.dip[k], v[P::MIX]);
+            io.r[k] = mix(dry[1], x[1][k] * loud * w.dip[k], v[P::MIX]);
+        }
+        self.cells.iter_mut().for_each(Cell::settle);
+        self.swirl.iter_mut().for_each(Machine::settle);
+        self.tell(io, ctx, &plan, bps);
+    }
+}
 
-        let mut to_room = [[0f32; MOST]; 2];
-        let mut late = 0f32;
+impl Glitch {
+    /// Goes through the slice and notes what every lane has to do.
+    fn listen(&mut self, n: usize, v: &Values, ctx: &Ctx, plan: &Plan, s: &Setup) -> Wants {
+        let mut w = Wants {
+            go: [None; MOST],
+            bend: [None; MOST],
+            open: [1.0; MOST],
+            dip: [1.0; MOST],
+            level: [[0.0; MOST]; LANES],
+            value: [[0.0; MOST]; LANES],
+            coef: [None; TICKS],
+            swirl: [None; TICKS],
+        };
+        let rate = self.rate;
+        let bps = ctx.beats_per_sample();
+        let quarter = 1.0 / bps;
+        let unit = plan.raster.unit * quarter;
+        let mode = v.pick(P::NOTE);
+        let fade = s.fade;
+        self.gate.set((v[P::GA_SOFT] * rate) as usize);
+        let ahead = (self.gate.len() - 1) as f64 * bps;
+        let chops = v[P::GA_CHOPS] as f64;
+        let bend_to = |b: &Block| ((TONES[grid::index(b.value, 10)] + v[P::PI_FINE] / 100.0) as f64 / 12.0).exp2();
+        // The heads and the pitch are late by as much each. Blocks begin when the heads hear them, and
+        // the gate has its edges where the sound is by then.
+        let late = (AHEAD * (1 + self.chain.before(CUTS, &[chain::link(PITCH)]))) as f64;
+        let gate_late = (AHEAD * self.chain.before(chain::link(GATE), &[CUTS, chain::link(PITCH)])) as f64;
         let uses = |scene: usize, lane: usize, scenes: &[[f32; TABLE]]| {
             scene != NONE && plan.on[lane] && scenes[scene][lane * STEPS..(lane + 1) * STEPS].iter().any(|x| *x > 0.0)
         };
         let runs = [uses(self.track.scene, FILTER, &self.scenes), uses(self.track.scene, SWIRL, &self.scenes)];
+        let mut throws = false;
+        let to = (self.wanted == self.chain) as u8 as f32;
+        let step = 1.0 / (0.006 * rate);
+        for d in &mut w.dip[..n] {
+            self.dip += (to - self.dip).clamp(-step, step);
+            *d = self.dip;
+        }
 
-        let mut at = 0;
-        while at < n {
+        for (tick, at) in (0..n).step_by(TICK).enumerate() {
             let count = TICK.min(n - at);
             // Slow things: where filter and swirl are going within these samples.
             let phase = |b: &Block, t: &Track, beat: f64| {
@@ -538,49 +643,41 @@ impl Engine for Glitch {
                 let end = plan.raster.edge(t.count - (t.count.rem_euclid(plan.raster.steps as i64) - (b.first + b.steps) as i64));
                 ((beat - start) / (end - start)).clamp(0.0, 1.0) as f32
             };
-            let here = ctx.beat + (at as f64 - AHEAD as f64) * bps;
-            let mut coef_way = None;
+            let here = ctx.beat + (at as f64 - late) * bps;
             if runs[0] || self.level[FILTER] > 0.0 {
                 let b = &self.track.blocks[FILTER];
                 let moved = if b.on { self.value[FILTER] + 0.6 * v[P::FI_SWEEP] * phase(b, &self.track, here) } else { self.value[FILTER] };
                 let f = 40.0 * 400.0f32.powf(moved.clamp(0.0, 1.05));
-                let to = Coef::new(self.kind, f, v[P::FI_PEAK], rate);
-                if self.level[FILTER] <= 0.0 {
-                    self.coef = to;
-                }
-                coef_way = Some(self.coef.toward(&to, count as f32));
+                w.coef[tick] = Some((Coef::new(self.kind, f, v[P::FI_PEAK], rate), self.level[FILTER] <= 0.0));
             }
-            let mut move_way = None;
             if runs[1] || self.level[SWIRL] > 0.0 {
                 self.turns += count as f64 * v[P::SW_HZ] as f64 / rate as f64;
-                let mut ways = [[0f32; 8]; 2];
-                for side in 0..2 {
+                let moves = [0, 1].map(|side| {
                     let t = self.turns + 0.25 * side as f64;
-                    let to = machine::aim(
+                    machine::aim(
                         self.swirl_kind,
                         side,
                         self.value[SWIRL],
                         v[P::SW_DEPTH],
-                        &mut |s| wright_dsp::osc::sine((t + s).rem_euclid(1.0) as f32),
+                        &mut |s| {
+                            if self.swirl_kind != machine::CELLS {
+                                return wright_dsp::osc::sine((t + s).rem_euclid(1.0) as f32);
+                            }
+                            // A sine that comes through a slow cell is a later and smaller sine.
+                            let slow = std::f32::consts::TAU * v[P::SW_HZ] * 1.5 * machine::CELL_TIMES[s as usize & 3];
+                            let late = slow.atan() / std::f32::consts::TAU;
+                            wright_dsp::osc::sine((t - late as f64).rem_euclid(1.0) as f32) / (1.0 + slow * slow).sqrt()
+                        },
                         t,
                         rate,
-                    );
-                    let first = self.moves[side][6] == 0.0;
-                    for ((now, to), way) in self.moves[side].iter_mut().zip(to).zip(&mut ways[side]) {
-                        if first {
-                            *now = to;
-                        }
-                        *way = (to - *now) * slow / count as f32;
-                    }
-                }
-                move_way = Some((ways, self.blend.toward(&blend, count as f32)));
+                    )
+                });
+                let (sin, cos) = (self.turns.rem_euclid(1.0) as f32 * std::f32::consts::TAU).sin_cos();
+                w.swirl[tick] = Some(Swirling { moves, spin: (cos, sin) });
             }
-            let spin = (self.turns.rem_euclid(1.0) as f32 * std::f32::consts::TAU).sin_cos();
-            let spin = (spin.1, spin.0);
 
             for k in at..at + count {
-                self.tape.push([io.l[k], io.r[k]]);
-                let beat = ctx.beat + (k as f64 - AHEAD as f64) * bps;
+                let beat = ctx.beat + (k as f64 - late) * bps;
                 if let Some((when, scene, restart)) = self.waiting
                     && beat >= when - 1e-9
                 {
@@ -592,27 +689,28 @@ impl Engine for Glitch {
                     self.track.known = false;
                     self.early.known = false;
                 }
-                let plan = Plan { raster: Raster { origin: self.origin, ..plan.raster }, ..plan };
+                let plan = Plan { raster: Raster { origin: self.origin, ..plan.raster }, ..*plan };
                 let silent = mode >= 2 && self.chosen.is_none();
                 if !self.track.known || beat >= self.track.to || beat < self.track.from {
                     plan.look(&mut self.track, beat, &self.scenes, self.chosen, silent);
-                    let now = self.tape.now();
+                    // The present of the heads when this sample is on the tape.
+                    let now = (self.tape.written + k as u64) as f64 - AHEAD as f64;
                     let t = &self.track;
                     let first = t.blocks[..TIMES].iter().position(|b| b.on);
                     let next = first.map_or((NONE, 0), |lane| (lane, t.blocks[lane].id));
                     if next != self.playing {
                         self.playing = next;
-                        match first {
+                        w.go[k] = Some(match first {
                             Some(lane) => {
                                 let b = &t.blocks[lane];
                                 let begin = t.count - (t.count.rem_euclid(plan.raster.steps as i64) - b.first as i64);
                                 let (from, to) = (plan.raster.edge(begin), plan.raster.edge(begin + b.steps as i64));
                                 let start = now - (beat - from) / bps;
                                 let way = way(lane, b, v, unit, (to - from) / bps, quarter);
-                                self.heads.go(way, start, way.turn(now - start));
+                                (way, start, way.turn(now - start))
                             }
-                            None => self.heads.go(Way::Live, 0.0, 0),
-                        }
+                            None => (Way::Live, 0.0, 0),
+                        });
                     }
                     for lane in GATE..LANES {
                         if t.blocks[lane].on && self.level[lane] <= 0.0 {
@@ -620,20 +718,18 @@ impl Engine for Glitch {
                         }
                     }
                     let b = &t.blocks[PITCH];
-                    self.bend.set(if b.on { bend_to(b) } else { 1.0 });
+                    w.bend[k] = Some(if b.on { bend_to(b) } else { 1.0 });
                 }
                 // The gate is asked early, because rounding its edges takes time.
-                let soon = beat + ahead;
+                let soon = ctx.beat + (k as f64 - gate_late) * bps + ahead;
                 if !self.early.known || soon >= self.early.to || soon < self.early.from {
                     plan.look(&mut self.early, soon, &self.scenes, self.chosen, silent);
                 }
                 let g = &self.early.blocks[GATE];
-                let open = if g.on {
+                if g.on {
                     let part = ((soon - self.early.from) / (self.early.to - self.early.from) * chops).fract();
-                    part < 0.05 + 0.9 * g.value as f64
-                } else {
-                    true
-                };
+                    w.open[k] = (part < 0.05 + 0.9 * g.value as f64) as u8 as f32;
+                }
                 for lane in GATE..LANES {
                     let b = &self.track.blocks[lane];
                     let to = b.on as u8 as f32;
@@ -641,101 +737,177 @@ impl Engine for Glitch {
                     if b.on {
                         self.value[lane] += (b.value - self.value[lane]).clamp(-fade, fade);
                     }
+                    w.level[lane][k] = self.level[lane];
+                    w.value[lane][k] = self.value[lane];
                 }
+                throws |= self.level[ECHO] * self.value[ECHO] > 0.0 || self.level[ROOM] * self.value[ROOM] > 0.0;
+            }
+        }
+        // The room rings on after its blocks.
+        if throws {
+            self.ringing = v[P::RO_TIME] * 1.5 + 5.0;
+        }
+        w
+    }
 
-                let x = self.heads.tick(&self.tape, fade, &mut self.curves);
-                let [gain] = self.gate.tick([open as u8 as f32]);
-                let (still, bent) = self.bend.tick(x.map(|x| x * gain));
+    /// Sends a slice through one link of the chain. Echo and room take `from` and add to `x`.
+    /// Whatever remembers the sound gets less of it while the order changes, or it would play the
+    /// break again later.
+    fn pass(&mut self, link: usize, n: usize, x: &mut [[f32; MOST]; 2], from: &[[f32; MOST]; 2], v: &Values, w: &Wants, s: &Setup) {
+        let [l, r] = x;
+        if link == CUTS {
+            for k in 0..n {
+                self.tape.push([l[k] * w.dip[k], r[k] * w.dip[k]]);
+                if let Some((way, start, turn)) = w.go[k] {
+                    self.heads.go(way, start, turn);
+                }
+                [l[k], r[k]] = self.heads.tick(&self.tape, s.fade, &mut self.curves);
+            }
+            return;
+        }
+        let lane = chain::lane(link);
+        let (level, value) = (&w.level[lane], &w.value[lane]);
+        match lane {
+            GATE => {
+                for k in 0..n {
+                    let [gain] = self.gate.tick([w.open[k]]);
+                    l[k] *= gain;
+                    r[k] *= gain;
+                }
+            }
+            PITCH => {
                 let m = v[P::PI_MIX];
-                let mut y = [mix(still[0], bent[0], m), mix(still[1], bent[1], m)];
-
-                let c = self.level[CRUSH];
-                if c > 0.0 {
-                    let a = self.value[CRUSH];
+                for k in 0..n {
+                    if let Some(ratio) = w.bend[k] {
+                        self.bend.set(ratio);
+                    }
+                    let (still, bent) = self.bend.tick([l[k] * w.dip[k], r[k] * w.dip[k]]);
+                    l[k] = mix(still[0], bent[0], m);
+                    r[k] = mix(still[1], bent[1], m);
+                }
+            }
+            CRUSH => {
+                let (bits, crush_rate) = (v[P::CR_BITS], v[P::CR_RATE]);
+                for k in 0..n {
+                    let c = level[k];
+                    if c <= 0.0 {
+                        continue;
+                    }
+                    let a = value[k];
                     self.count += 1.0;
                     if self.count >= 1.0 + (crush_rate - 1.0) * a * a {
                         self.count = 0.0;
                         let q = (1.0 - (16.0 - (16.0 - bits) * a)).exp2();
-                        for (h, y) in self.hold.iter_mut().zip(y) {
-                            let y = if push > 1.0 { soft(y * push) * 0.3 / soft(0.3 * push) } else { y };
+                        for (h, y) in self.hold.iter_mut().zip([l[k], r[k]]) {
+                            let y = if s.push > 1.0 { soft(y * s.push) * 0.3 / soft(0.3 * s.push) } else { y };
                             *h = (y / q).round() * q;
                         }
                     }
-                    for (y, h) in y.iter_mut().zip(self.hold) {
-                        *y = mix(*y, h, c * v[P::CR_MIX]);
-                    }
+                    l[k] = mix(l[k], self.hold[0], c * v[P::CR_MIX]);
+                    r[k] = mix(r[k], self.hold[1], c * v[P::CR_MIX]);
                 }
-                if let Some(way) = &coef_way {
-                    self.coef.step(way);
-                    let g = self.level[FILTER] * v[P::FI_MIX];
-                    for (y, cell) in y.iter_mut().zip(&mut self.cells) {
-                        let z = cell.tick(self.kind, *y, &self.coef);
-                        *y = mix(*y, z, g);
+            }
+            FILTER => {
+                for (tick, at) in (0..n).step_by(TICK).enumerate() {
+                    let Some((to, fresh)) = w.coef[tick] else { continue };
+                    let count = TICK.min(n - at);
+                    if fresh {
+                        self.coef = to;
                     }
-                }
-                if let Some((ways, blend)) = &move_way {
-                    self.blend.step(blend);
-                    let g = self.level[SWIRL];
-                    for (side, y) in y.iter_mut().enumerate() {
-                        for (now, way) in self.moves[side].iter_mut().zip(&ways[side]) {
-                            *now += way;
+                    let way = self.coef.toward(&to, count as f32);
+                    for k in at..at + count {
+                        self.coef.step(&way);
+                        let g = level[k] * v[P::FI_MIX];
+                        for (y, cell) in [&mut l[k], &mut r[k]].into_iter().zip(&mut self.cells) {
+                            let z = cell.tick(self.kind, *y, &self.coef);
+                            *y = mix(*y, z, g);
                         }
-                        let z = self.swirl[side].tick(self.swirl_kind, side, 6, *y, &self.moves[side], &self.blend, spin);
-                        *y = mix(*y, z, g);
                     }
                 }
-
-                let send = self.level[ECHO] * self.value[ECHO];
-                late = late.max(send.max(self.level[ROOM] * self.value[ROOM]));
-                self.echo += (echo_to - self.echo) * 0.0003;
-                let back = [self.lines[0].read(self.echo - 1.0), self.lines[1].read(self.echo - 1.0)];
-                let round = [
-                    self.thin[0].high(self.tone[0].low(back[0], bright), thin),
-                    self.thin[1].high(self.tone[1].low(back[1], bright), thin),
-                ];
-                let mono = 0.5 * (y[0] + y[1]);
-                let into = if ping {
-                    [mono * send * 1.3 + round[1] * echo_feed, round[0] * echo_feed]
-                } else {
-                    [y[0] * send + round[0] * echo_feed, y[1] * send + round[1] * echo_feed]
-                };
-                for (side, line) in self.lines.iter_mut().enumerate() {
-                    line.push(soft(into[side] * 0.5) * 2.0);
-                    // The other side is first heard after one more time.
-                    to_room[side][k] = y[side] * self.level[ROOM] * self.value[ROOM];
-                    y[side] += round[side] * v[P::EC_MIX];
+            }
+            SWIRL => {
+                for (tick, at) in (0..n).step_by(TICK).enumerate() {
+                    let Some(to) = w.swirl[tick] else { continue };
+                    let count = TICK.min(n - at);
+                    let mut ways = [[0f32; 8]; 2];
+                    for side in 0..2 {
+                        let first = self.moves[side][6] == 0.0;
+                        if machine::wraps(self.swirl_kind) {
+                            let now = &mut self.moves[side][0];
+                            *now += (to.moves[side][0] - *now).round();
+                        }
+                        for ((now, to), way) in self.moves[side].iter_mut().zip(to.moves[side]).zip(&mut ways[side]) {
+                            if first {
+                                *now = to;
+                            }
+                            *way = (to - *now) * s.slow / count as f32;
+                        }
+                    }
+                    let blend = self.blend.toward(&s.blend, count as f32);
+                    for k in at..at + count {
+                        self.blend.step(&blend);
+                        for (side, y) in [&mut l[k], &mut r[k]].into_iter().enumerate() {
+                            for (now, way) in self.moves[side].iter_mut().zip(&ways[side]) {
+                                *now += way;
+                            }
+                            let z = self.swirl[side].tick(self.swirl_kind, side, 6, *y * w.dip[k], &self.moves[side], &self.blend, to.spin);
+                            *y = mix(*y, z, level[k]);
+                        }
+                    }
                 }
-                let dry = self.tape.read(self.tape.now() - AHEAD as f64);
-                io.l[k] = mix(dry[0], y[0] * loud, v[P::MIX]);
-                io.r[k] = mix(dry[1], y[1] * loud, v[P::MIX]);
             }
-            at += count;
-        }
-
-        // The room rings on after its blocks.
-        if late > 0.0 {
-            self.ringing = v[P::RO_TIME] * 1.5 + 5.0;
-        }
-        if self.ringing > 0.0 {
-            self.ringing -= n as f32 / rate;
-            let room = Room {
-                size: 0.2 + 1.6 * v[P::RO_SIZE],
-                decay: v[P::RO_TIME],
-                damp: 1500.0 * 10.0f32.powf(v[P::RO_TONE]),
-                low: 160.0,
-                ..Room::default()
-            };
-            let [l, r] = &mut to_room;
-            self.space.process(&mut l[..n], &mut r[..n], &room);
-            let g = v[P::RO_MIX] * v[P::MIX] * loud * 1.4;
-            for k in 0..n {
-                io.l[k] += l[k] * g;
-                io.r[k] += r[k] * g;
+            ECHO => {
+                let feed = v[P::EC_FEED] * 0.97;
+                let ping = v.on(P::EC_PING);
+                for k in 0..n {
+                    let y = [from[0][k], from[1][k]];
+                    let send = level[k] * value[k] * w.dip[k];
+                    self.echo += (s.echo - self.echo) * 0.0003;
+                    let back = [self.lines[0].read(self.echo - 1.0), self.lines[1].read(self.echo - 1.0)];
+                    let round = [
+                        self.thin[0].high(self.tone[0].low(back[0], s.bright), s.thin),
+                        self.thin[1].high(self.tone[1].low(back[1], s.bright), s.thin),
+                    ];
+                    let mono = 0.5 * (y[0] + y[1]);
+                    let into = if ping {
+                        // The other side is first heard after one more time.
+                        [mono * send * 1.3 + round[1] * feed, round[0] * feed]
+                    } else {
+                        [y[0] * send + round[0] * feed, y[1] * send + round[1] * feed]
+                    };
+                    for (line, x) in self.lines.iter_mut().zip(into) {
+                        line.push(soft(x * 0.5) * 2.0);
+                    }
+                    l[k] += round[0] * v[P::EC_MIX];
+                    r[k] += round[1] * v[P::EC_MIX];
+                }
+            }
+            _ => {
+                if self.ringing <= 0.0 {
+                    return;
+                }
+                self.ringing -= n as f32 / self.rate;
+                let room = Room {
+                    size: 0.2 + 1.6 * v[P::RO_SIZE],
+                    decay: v[P::RO_TIME],
+                    damp: 1500.0 * 10.0f32.powf(v[P::RO_TONE]),
+                    low: 160.0,
+                    ..Room::default()
+                };
+                let (mut a, mut b) = ([0f32; MOST], [0f32; MOST]);
+                for k in 0..n {
+                    let send = level[k] * value[k] * w.dip[k];
+                    a[k] = from[0][k] * send;
+                    b[k] = from[1][k] * send;
+                }
+                self.space.process(&mut a[..n], &mut b[..n], &room);
+                let g = v[P::RO_MIX] * 1.4;
+                for k in 0..n {
+                    l[k] += a[k] * g;
+                    r[k] += b[k] * g;
+                }
             }
         }
-        self.cells.iter_mut().for_each(Cell::settle);
-        self.swirl.iter_mut().for_each(Machine::settle);
-        self.tell(io, ctx, &plan, bps);
     }
 }
 

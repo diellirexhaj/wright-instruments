@@ -93,6 +93,13 @@ fn gate(pn: &mut Panel, x: f32, y: f32, w: f32) {
             pn.set(MODE, k as f32);
         }
     }
+    let live = is_live(&pn.shared.array(LIVE).unwrap_or_default());
+    small(pn, x + 412.0, y + 22.0, Al::Left, "Delay");
+    for (k, (name, wx, ww)) in [("10 ms", 448.0, 50.0), ("None", 500.0, 44.0)].into_iter().enumerate() {
+        if word(pn, name, x + wx, y + 22.0, ww, (k == 1) == live) {
+            pn.shared.set_array(LIVE, vec![k as f32]);
+        }
+    }
     // The threshold as a number that can be read from the other side of the room.
     let thr = pn.v(THR);
     pn.title(x + w, y + 26.0, 30.0, Al::Right, RED, &format!("{thr:.1}"));
@@ -180,7 +187,16 @@ fn gate(pn: &mut Panel, x: f32, y: f32, w: f32) {
     let under = g != 0.0 && (g > 0.0 || much > ph - 16.0);
     pn.text(mx + mw / 2.0, py + ph - 9.0, 10.5, Al::Mid, if under { Color32::WHITE } else { GREY }, "gain");
 
-    knobs(pn, &[THR, HYST, RATIO, RANGE, KNEE, ATTACK, HOLD, RELEASE, AHEAD], x + 36.0, y + 277.0, 19.0, 85.5, on);
+    knobs(pn, &[THR, HYST, RATIO, RANGE, KNEE, ATTACK, HOLD, RELEASE], x + 36.0, y + 277.0, 19.0, 85.5, on);
+    let lx = x + 36.0 + 85.5 * 8.0;
+    if live {
+        // Nothing can be looked at before it is there.
+        pn.ring(lx, y + 277.0, 18.0, 2.0, MID);
+        pn.text(lx, y + 277.0, 15.0, Al::Mid, GREY, "0");
+        pn.text(lx, y + 308.0, 11.0, Al::Mid, MID, "Look ahead");
+    } else {
+        knobs(pn, &[AHEAD], lx, y + 277.0, 19.0, 85.5, on);
+    }
     pn.pick(BY, x, y + 340.0, 114.0);
     pn.pick(KEY_FROM, x + 124.0, y + 340.0, 96.0);
     pn.pick(PART, x + 230.0, y + 340.0, 80.0);
@@ -192,7 +208,10 @@ fn gate(pn: &mut Panel, x: f32, y: f32, w: f32) {
 /// Every stroke is a dot: dark ones on the left, bright ones on the right, loud ones on top.
 fn drums(pn: &mut Panel, x: f32, y: f32, w: f32) {
     let on = head(pn, D_ON, "Drums", x, y, w);
-    small(pn, x + w, y + 25.0, Al::Right, "only strokes in the frame open the gate");
+    // Six milliseconds have to be heard before a stroke is known.
+    let live = on && is_live(&pn.shared.array(LIVE).unwrap_or_default());
+    let hint = if live { "without delay it opens 6 ms after the stroke" } else { "only strokes in the frame open the gate" };
+    small(pn, x + w, y + 25.0, Al::Right, hint);
     let (py, ph) = (y + 48.0, 196.0);
     pn.fill(x, py, w, ph, 0.0, PALE);
     for k in 1..3 {

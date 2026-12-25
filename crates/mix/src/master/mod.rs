@@ -720,7 +720,7 @@ impl Engine for Master {
         let same = v.on(P::MATCH);
         let own = -0.691 + 10.0 * self.loud[1].max(1e-9).log10() as f32;
         let goal = match (listen, same) {
-            (1, true) => ((self.loud[1] / self.loud[0].max(1e-12)).sqrt() as f32).clamp(0.05, 1.0 / self.before_top.max(0.02)).min(16.0),
+            (1, true) => ((self.loud[1] / self.loud[0].max(1e-12)).sqrt() as f32).min(1.0 / self.before_top.max(0.02)).clamp(0.05, 16.0),
             (2, true) => self.track.as_ref().map_or(1.0, |t| db((own - t.loudness).clamp(-24.0, 6.0))),
             _ => 1.0,
         };

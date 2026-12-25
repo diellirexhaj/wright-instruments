@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Wright Instruments and Ampwright</title>
+  <welcome file="welcome.html" mime-type="text/html"/>
+  <conclusion file="done.html" mime-type="text/html"/>
+  <options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+  <domains enable_localSystem="true"/>
+  <volume-check><allowed-os-versions><os-version min="11.0"/></allowed-os-versions></volume-check>
+  <choices-outline>
+    <line choice="plugins"/>
+    <line choice="apps"/>
+  </choices-outline>
+  <choice id="plugins" title="Plugins (VST3)" description="51 instruments and effects and the guitar amp, for FL Studio and other music programs.">
+    <pkg-ref id="io.github.diellirexhaj.wright.pkg.plugins"/>
+  </choice>
+  <choice id="apps" title="Apps" description="Play the same instruments and the guitar amp without a music program.">
+    <pkg-ref id="io.github.diellirexhaj.wright.pkg.apps"/>
+  </choice>
+  <pkg-ref id="io.github.diellirexhaj.wright.pkg.plugins">plugins.pkg</pkg-ref>
+  <pkg-ref id="io.github.diellirexhaj.wright.pkg.apps">apps.pkg</pkg-ref>
+</installer-gui-script>

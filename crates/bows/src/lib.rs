@@ -4,6 +4,7 @@ use wright_core::Spec;
 
 pub mod brass;
 pub mod choir;
+mod lanes;
 mod line;
 mod notes;
 mod player;

@@ -10,6 +10,7 @@ use crate::tuning::Tuning;
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 use wright_dsp::osc::slow;
 use wright_dsp::{Rng, db, glide, span};
@@ -39,7 +40,7 @@ impl Helper {
                 *self.done.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
                 seen = now;
             }
-            std::thread::sleep(Duration::from_millis(12));
+            std::thread::park_timeout(Duration::from_millis(12));
         }
     }
 }
@@ -73,6 +74,7 @@ pub struct Runner {
     told: usize,
     bypass: f32,
     helper: Option<Arc<Helper>>,
+    thread: Option<JoinHandle<()>>,
     /// Runs heavy work in place, so that tests give the same sound every time.
     now: Option<Heavy>,
     ordered: ([f32; ORDER], u32),
@@ -97,9 +99,10 @@ impl Runner {
             drop(helper.order.lock()); // As in `ready`.
             let (h, s) = (helper.clone(), shared.clone());
             // If there is no thread, the sound stays as it was at the start.
-            let _ = std::thread::Builder::new().name("wright-helper".into()).spawn(move || h.run(heavy, s, rate));
-            helper
+            let thread = std::thread::Builder::new().name("wright-helper".into()).spawn(move || h.run(heavy, s, rate));
+            (helper, thread.ok())
         });
+        let (helper, thread) = helper.map_or((None, None), |(h, t)| (Some(h), t));
         let n = defs.len();
         let start: Vec<f32> = defs.iter().map(|d| d.norm(d.default(), n)).collect();
         Self {
@@ -127,6 +130,7 @@ impl Runner {
             told: latency,
             bypass: 0.0,
             helper,
+            thread,
             now: spec.heavy.filter(|_| offline),
             ordered: ([f32::NAN; ORDER], 0),
             guard: 1.0,
@@ -527,6 +531,12 @@ impl Drop for Runner {
     fn drop(&mut self) {
         if let Some(h) = &self.helper {
             h.stop.store(true, Relaxed);
+        }
+        // The host may unload the plugin right after this. A thread that is still calculating
+        // then would run on in memory that is gone, so its work has to end first.
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            let _ = thread.join();
         }
     }
 }

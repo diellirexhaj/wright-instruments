@@ -1,14 +1,16 @@
-//! Phasewright: everything that swirls. Two units, each of them any of sixteen phasers, flangers
-//! and choruses, and two drawn sweeps that move them.
+//! Phasewright: everything that swirls. Two units, each of them one of 32 phasers, flangers and
+//! choruses, and two drawn sweeps that move them.
 
+mod bells;
 mod face;
 pub mod machine;
 mod sounds;
+pub mod styles;
 
 use crate::curve::{self, Curve, TABLE};
 use crate::over::Over;
 use crate::time::{Ear, LENGTHS, QUARTERS, length};
-use machine::{Blend, KINDS, LAMP, Machine, Moves, is_endless};
+use machine::{Blend, CELL_TIMES, CELLS, KINDS, LAMP, Machine, Moves, is_endless};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use wright_core::face::*;
@@ -135,8 +137,8 @@ const ROUND: f32 = 0.001;
 struct One {
     machines: [Machine; 2],
     now: [Moves; 2],
-    /// Light of the lamp, which is slower down than up.
-    lamp: [f32; 2],
+    /// Light of the lamp and of the light cells, which are slower down than up.
+    lamp: [[f32; 4]; 2],
     blend: Blend,
     kind: usize,
     stages: usize,
@@ -185,7 +187,7 @@ impl Swirl {
             One {
                 machines: [m.clone(), m],
                 now: [[0.0; 8]; 2],
-                lamp: [0.0; 2],
+                lamp: [[0.0; 4]; 2],
                 blend: Blend::default(),
                 kind: 0,
                 stages: 4,
@@ -388,16 +390,32 @@ impl Engine for Swirl {
                     };
                     let own = turns[(from == 1) as usize];
                     unit.turns[side] = own + apart;
+                    // Turned round, the endless machines fall instead of climbing.
+                    let own = if machine::wraps(unit.kind) && v.on(base + 10) { -own } else { own };
                     let to = if unit.kind == LAMP {
                         // A small lamp lights up faster than it goes out, and light cells follow.
                         let light = sweep(0.0);
-                        let time = if light > unit.lamp[side] { 0.018 } else { 0.05 };
-                        unit.lamp[side] += (light - unit.lamp[side]) * if jump { 1.0 } else { glide(time, rate / n as f32) };
-                        let w = unit.lamp[side];
+                        let lamp = &mut unit.lamp[side][0];
+                        let time = if light > *lamp { 0.018 } else { 0.05 };
+                        *lamp += (light - *lamp) * if jump { 1.0 } else { glide(time, rate / n as f32) };
+                        let w = *lamp;
                         machine::aim(unit.kind, side, place, g(4), &mut |_| w, own, fast)
+                    } else if unit.kind == CELLS {
+                        let light = sweep(0.0);
+                        for (cell, time) in unit.lamp[side].iter_mut().zip(CELL_TIMES) {
+                            let time = if light > *cell { time } else { 2.0 * time };
+                            *cell += (light - *cell) * if jump { 1.0 } else { glide(time, rate / n as f32) };
+                        }
+                        let cells = unit.lamp[side];
+                        machine::aim(unit.kind, side, place, g(4), &mut |k| cells[k as usize & 3], own, fast)
                     } else {
                         machine::aim(unit.kind, side, place, g(4), &mut sweep, own, fast)
                     };
+                    if machine::wraps(unit.kind) {
+                        // The short way round.
+                        let now = &mut unit.now[side][0];
+                        *now += (to[0] - *now).round();
+                    }
                     for ((now, to), way) in unit.now[side].iter_mut().zip(to).zip(&mut ways[j][side]) {
                         if jump {
                             *now = to;
@@ -405,7 +423,6 @@ impl Engine for Swirl {
                         *way = (to - *now) * soften / steps;
                     }
                     let t = unit.turns[side].rem_euclid(1.0) as f32 * std::f32::consts::TAU;
-                    // Turned round, the endless machines fall instead of climbing.
                     let t = if v.on(base + 10) { -t } else { t };
                     spins[j][side] = (t.cos(), t.sin());
                 }

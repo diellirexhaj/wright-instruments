@@ -1,18 +1,19 @@
 //! Hammerwright: a piano that is calculated. Every key has its own strings, hammer and damper,
 //! all strings hear each other through the bridge, and the sound board is a plate of wood.
 
+mod bank;
 mod board;
 mod face;
 mod sounds;
 pub mod string;
 
+use bank::{Bank, HALF, Sum, WIDE};
 use board::{Board, VIEWS, Wood};
 use std::any::Any;
 use std::sync::atomic::Ordering::Relaxed;
-use string::{MODELS, Model, NAMES, PARTIALS, Partial, Setting, Start, Waves};
+use string::{FAST, MODELS, Model, NAMES, PARTIALS, Partial, SLOW, Setting, Start, Waves};
 use wright_core::face::*;
 use wright_core::{Ctx, Curve, Def, Engine, Event, Io, SLICE, Spec, Unit, Values, params};
-use wright_dsp::modal::{Modal, Mode};
 use wright_dsp::space::{Room, Space};
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{Pole, Rng, corner, db, mix, pan, span};
@@ -118,7 +119,7 @@ fn woods(o: &[f32; 12], rate: f32) -> Woods {
     let first = MODELS[(o[8] as usize).min(MODELS.len() - 1)];
     let second = (o[9] >= 0.0).then(|| MODELS[(o[9] as usize).min(MODELS.len() - 1)]);
     let first = if o[10] >= 0.0 { first.blend(&MODELS[(o[11] as usize).min(MODELS.len() - 1)], o[10]) } else { first };
-    let make = |m: &Model, seed: f32| {
+    let make = |m: &Model, seed: f32, turn: f32| {
         board::build(
             &Board {
                 size: m.board.0 * o[0],
@@ -132,22 +133,33 @@ fn woods(o: &[f32; 12], rate: f32) -> Woods {
                 seed: seed as u32,
             },
             rate,
+            turn,
         )
     };
-    (make(&first, o[8]), second.map(|m| make(&m, o[9])))
+    (make(&first, o[8], 0.0), second.map(|m| make(&m, o[9], 0.25)))
 }
 
 /// Two instruments on one keyboard.
 struct Pair {
     first: Piano,
     second: Piano,
+    /// A room for each. While both began at the same moment, the first room serves both, because
+    /// the slow movement of the walls stands at the same place.
+    rooms: [Space; 2],
+    together: bool,
     /// The controls as the second one sees them.
     own: Values,
 }
 
 impl Pair {
     fn new(rate: f32) -> Self {
-        Self { first: Piano::new(rate, 0), second: Piano::new(rate, 128), own: Values(vec![0.0; 512]) }
+        Self {
+            first: Piano::new(rate, 0),
+            second: Piano::new(rate, 128),
+            rooms: [Space::new(rate), Space::new(rate)],
+            together: true,
+            own: Values(vec![0.0; 512]),
+        }
     }
 
     fn follow(&mut self, v: &Values) {
@@ -184,6 +196,9 @@ impl Engine for Pair {
                 self.second.event(Event::Off { key: up(key), ch, vel }, &self.own, ctx);
             }
             _ => {
+                if e == Event::Panic {
+                    self.rooms.iter_mut().for_each(Space::clear);
+                }
                 self.first.event(e, v, ctx);
                 self.second.event(e, &self.own, ctx);
             }
@@ -209,25 +224,74 @@ impl Engine for Pair {
             if blend { v[P::MODEL2] } else { 0.0 },
         ]);
         self.follow(v);
-        self.first.render(io, v, ctx);
-        let level = db(v[P::LEVEL]);
-        let (mut a, mut b) = (level, 0.0);
-        if second {
-            // In the middle both are as loud as they are alone.
-            a = level * (2.0 - 2.0 * v[P::BALANCE]).min(1.0);
-            b = level * (2.0 * v[P::BALANCE]).min(1.0);
-        }
-        for x in io.l.iter_mut().chain(io.r.iter_mut()) {
-            *x *= a;
-        }
-        if self.second.rests() {
+        let alone = self.second.rests();
+        let away = self.first.rests();
+        if away && alone {
+            self.together = true;
+            self.first.render(io, v, ctx);
             return;
         }
+        if away && self.together {
+            // The first has died away; what the shared room still rings with belongs to the second.
+            self.rooms.swap(0, 1);
+        }
+        self.together &= !away && (!alone || !second);
         let (mut l, mut r) = ([0f32; SLICE], [0f32; SLICE]);
-        self.second.render(&mut Io { l: &mut l[..n], r: &mut r[..n], side: None }, &self.own, ctx);
+        self.first.render(&mut Io { l: &mut l[..n], r: &mut r[..n], side: None }, v, ctx);
+        if second {
+            // In the middle both are as loud as they are alone.
+            let g = (2.0 - 2.0 * v[P::BALANCE]).min(1.0);
+            l.iter_mut().chain(&mut r).for_each(|x| *x *= g);
+        }
+        let (mut x, mut y) = ([0f32; SLICE], [0f32; SLICE]);
+        if !alone {
+            let g = if second { (2.0 * v[P::BALANCE]).min(1.0) } else { 0.0 };
+            self.second.render(&mut Io { l: &mut x[..n], r: &mut y[..n], side: None }, &self.own, ctx);
+            x.iter_mut().chain(&mut y).for_each(|x| *x *= g);
+        }
+        let room = v[P::ROOM];
+        let (mut a, mut b) = ([0f32; SLICE], [0f32; SLICE]);
+        if room > 0.0 {
+            let s = v[P::ROOM_SIZE];
+            let set = Room {
+                size: 0.18 + 1.1 * s,
+                decay: 0.35 + 2.6 * s * s,
+                predelay: 0.004 + 0.02 * s,
+                damp: 5200.0,
+                low: 120.0,
+                diffusion: 0.8,
+                motion: 0.08,
+                early: 0.75,
+                width: 1.0,
+                freeze: false,
+            };
+            (a, b) = (l, r);
+            if self.together {
+                for i in 0..n {
+                    a[i] += x[i];
+                    b[i] += y[i];
+                }
+            }
+            if !away {
+                self.rooms[0].process(&mut a[..n], &mut b[..n], &set);
+            }
+            if !alone && !self.together {
+                let (mut c, mut d) = (x, y);
+                self.rooms[1].process(&mut c[..n], &mut d[..n], &set);
+                for i in 0..n {
+                    a[i] += c[i];
+                    b[i] += d[i];
+                }
+            }
+        }
         for i in 0..n {
-            io.l[i] += l[i] * b;
-            io.r[i] += r[i] * b;
+            l[i] += x[i] + a[i] * room * 1.1;
+            r[i] += y[i] + b[i] * room * 1.1;
+        }
+        let level = db(v[P::LEVEL]);
+        for i in 0..n {
+            io.l[i] = l[i] * level;
+            io.r[i] = r[i] * level;
         }
     }
 
@@ -241,9 +305,18 @@ impl Engine for Pair {
     }
 }
 
+/// The partials of a key by their place: in the middle, to the right and to the left of it. Every
+/// kind has blocks of its own in the bank, so that a place has to be worked out only once.
+const KINDS: [std::ops::Range<usize>; 3] = [0..FAST / WIDE, FAST / WIDE..(FAST + SLOW) / WIDE, (FAST + SLOW) / WIDE..PARTIALS / WIDE];
+
 struct Key {
-    bank: Modal,
+    bank: Bank,
     partials: Vec<Partial>,
+    /// Where in the bank each partial is, and how many octaves it lies above the first.
+    modes: [(u8, f32); PARTIALS],
+    /// Blocks in use and the way to both ears, for each kind.
+    used: [usize; 3],
+    sides: [(f32, f32); 3],
     force: Vec<f32>,
     at: usize,
     down: bool,
@@ -271,12 +344,14 @@ struct Piano {
     tables: [[f32; 88]; PER_KEY.len()],
     seen: u32,
     wood: Wood,
-    /// The strings that nobody struck.
-    others: Modal,
+    /// The strings that nobody struck, eight keys and two partials in a block, and the way of
+    /// each key to both ears.
+    others: Bank,
+    others_side: [[[f32; HALF]; 2]; 88 / HALF],
+    others_gain: f32,
     others_for: [f32; 6],
     others_open: bool,
     bus: [[f32; SLICE]; 2],
-    space: Space,
     pedal: f32,
     pedal_was: f32,
     corda: f32,
@@ -296,8 +371,11 @@ const OTHERS: usize = 6;
 impl Piano {
     fn new(rate: f32, probes: usize) -> Self {
         let key = || Key {
-            bank: Modal::new(PARTIALS, rate),
+            bank: Bank::new(PARTIALS, rate),
             partials: Vec::with_capacity(PARTIALS),
+            modes: [(0, 0.0); PARTIALS],
+            used: [0; 3],
+            sides: [(0.7, 0.7); 3],
             force: Vec::with_capacity((rate * 0.016) as usize + 8),
             at: usize::MAX,
             down: false,
@@ -325,12 +403,14 @@ impl Piano {
             wood: board::build(
                 &Board { size: 1.0, bright: 0.0, decay: 1.0, body: 1.0, lid: 0.8, view: 0, distance: 0.4, width: 0.8, seed: 0 },
                 rate,
+                probes as f32 / 512.0,
             ),
-            others: Modal::new(88 * OTHERS, rate),
+            others: Bank::new(88 * OTHERS, rate),
+            others_side: [[[0.0; HALF]; 2]; 88 / HALF],
+            others_gain: 0.0,
             others_for: [f32::NAN; 6],
             others_open: false,
             bus: [[0.0; SLICE]; 2],
-            space: Space::new(rate),
             pedal: 0.0,
             pedal_was: 0.0,
             corda: 0.0,
@@ -423,14 +503,22 @@ impl Piano {
         k.place = pan(at);
         let pluck = m.start == Start::Pluck;
         let rate = self.rate;
+        let base = k.partials.first().map_or(200.0, |p| p.freq);
+        let mut count = [0; 3];
         for (i, p) in k.partials.iter().enumerate() {
-            let side = pan((at + p.side * 0.5 * v[P::SPREAD]).clamp(-1.0, 1.0));
-            // A pluck lets go of a bent string, which has less of the high partials than a blow.
-            k.bank.set(i, Mode { freq: p.freq, t60: p.t60, drive: p.drive, left: side.0, right: side.1 });
+            let kind = if p.side == 0.0 { 0 } else { 1 + (p.side < 0.0) as usize };
+            if count[kind] == 0 {
+                k.sides[kind] = pan((at + p.side * 0.5 * v[P::SPREAD]).clamp(-1.0, 1.0));
+            }
+            let slot = KINDS[kind].start * WIDE + count[kind];
+            count[kind] += 1;
+            k.modes[i] = (slot as u8, ((p.freq / base).log2() / 6.0).clamp(0.0, 1.0));
+            k.bank.set(slot, p.freq, p.t60, p.drive);
         }
-        for i in k.partials.len()..PARTIALS {
-            k.bank.set(i, Mode::default());
+        for (kind, count) in KINDS.iter().zip(count) {
+            k.bank.mute_rest(kind.start * WIDE + count);
         }
+        k.used = count.map(|n| n.div_ceil(WIDE));
         k.bend = 0.0;
         if pluck {
             let soft = 1800.0 * 9f32.powf(m.hard.min(4.0).log2() * 0.25 + 0.5 * hard + 0.55 * vel);
@@ -439,7 +527,7 @@ impl Piano {
             let sum: f32 = k.partials.iter().map(|p| kick(p).powi(2) * string::ear(p.freq)).sum();
             let level = 0.9 * volume / sum.sqrt().max(1e-9);
             for i in 0..k.partials.len() {
-                k.bank.kick(i, kick(&k.partials[i]) * level);
+                k.bank.kick(k.modes[i].0 as usize, kick(&k.partials[i]) * level);
             }
             k.at = usize::MAX;
         } else {
@@ -506,17 +594,19 @@ impl Piano {
                 let base = self.keys[key as usize].partials.first().map_or(200.0, |p| p.freq);
                 let t = [0.0, 0.25, 0.5, 1.0].map(|x: f32| self.felt(key, base * 2f32.powf(x * 6.0), v));
                 let k = &mut self.keys[key as usize];
-                let partials = &k.partials;
-                k.bank.damp(|i| {
-                    let o = partials.get(i).map_or(0.0, |p| ((p.freq / base).log2() / 6.0).clamp(0.0, 1.0));
-                    if o < 0.25 {
+                let mut felt = [t[0]; PARTIALS];
+                for (slot, o) in &k.modes[..k.partials.len()] {
+                    felt[*slot as usize] = if *o < 0.25 {
                         mix(t[0], t[1], o * 4.0)
-                    } else if o < 0.5 {
+                    } else if *o < 0.5 {
                         mix(t[1], t[2], o * 4.0 - 1.0)
                     } else {
                         mix(t[2], t[3], o * 2.0 - 1.0)
-                    }
-                });
+                    };
+                }
+                for (kind, used) in KINDS.iter().zip(k.used) {
+                    k.bank.damp(kind.start..kind.start + used, |i| felt[i]);
+                }
                 k.damped = true;
             }
         }
@@ -534,7 +624,10 @@ impl Piano {
         }
         self.others_open = open;
         let half = span(self.pedal, 0.25, 0.72, 0.0, 1.0);
-        self.others.damp(|i| if free[(i / OTHERS).min(87)] { 1e4 } else { 0.05 * (100f32).powf(half) });
+        let held = 0.05 * (100f32).powf(half);
+        if !self.others_for[0].is_nan() {
+            self.others.damp(0..88 * OTHERS / WIDE, |i| if free[other(i).0] { 1e4 } else { held });
+        }
     }
 
     fn tune_others(&mut self, v: &Values, ctx: &Ctx) {
@@ -551,11 +644,20 @@ impl Piano {
         }
         self.others_for = now;
         let m = self.m;
+        // How loud they are lies in the drive, so what already rings has to follow.
+        let gain = 0.10 * v[P::SYMPATHY];
+        let louder = if self.others_gain > 0.0 { gain / self.others_gain } else { 0.0 };
+        self.others_gain = gain;
+        for i in 0..88 * OTHERS {
+            self.others.scale(i, louder);
+        }
         for k in 0..88 {
             let key = k as u8 + 21;
             let f0 = self.freq(key, ctx);
             let b = string::stiffness(key as f32, &m, v[P::SIZE], v[P::STIFF]);
             let side = pan(span(key as f32, 21.0, 108.0, -0.8, 0.8) * v[P::SPREAD]);
+            self.others_side[k / HALF][0][k % HALF] = side.0;
+            self.others_side[k / HALF][1][k % HALF] = side.1;
             for n in 1..=OTHERS {
                 let nf = n as f32;
                 let freq = if let Start::Bar(r) = m.start {
@@ -564,12 +666,22 @@ impl Piano {
                     f0 * nf * (1.0 + b * nf * nf).sqrt()
                 };
                 let t60 = (6.9 / (0.6 * 2f32.powf((key as f32 - 60.0) * 0.087) * m.loss) / nf.sqrt()).min(12.0);
-                let g = 0.10 * v[P::SYMPATHY] / nf.powf(0.35);
-                self.others
-                    .set(k * OTHERS + n - 1, Mode { freq, t60, drive: 6.9 / (self.rate * t60) * 3.2, left: g * side.0, right: g * side.1 });
+                let drive = 6.9 / (self.rate * t60) * 3.2 * gain / nf.powf(0.35);
+                self.others.set(place_of_other(k, n - 1), freq, t60, drive);
             }
         }
     }
+}
+
+/// Key and partial of a lane among the strings that nobody struck, both counted from 0.
+fn other(i: usize) -> (usize, usize) {
+    let (row, i) = (i / (HALF * OTHERS), i % (HALF * OTHERS));
+    (row * HALF + i % HALF, i / HALF)
+}
+
+/// The other way round.
+fn place_of_other(key: usize, partial: usize) -> usize {
+    (key / HALF * OTHERS + partial) * HALF + key % HALF
 }
 
 /// Level of the strongest blow. High notes need less of it.
@@ -626,7 +738,6 @@ impl Engine for Piano {
                     k.at = usize::MAX;
                 }
                 self.others.silence();
-                self.space.clear();
                 self.pedal = 0.0;
                 self.sostenuto = false;
             }
@@ -658,9 +769,10 @@ impl Engine for Piano {
             if k.bend != self.bend {
                 k.bend = self.bend;
                 let ratio = (self.bend / 12.0).exp2();
-                for (i, p) in k.partials.iter().enumerate() {
-                    k.bank.set(i, Mode { freq: p.freq * ratio, t60: p.t60, drive: p.drive, left: k.place.0, right: k.place.1 });
+                for (p, (slot, _)) in k.partials.iter().zip(&k.modes) {
+                    k.bank.tune(*slot as usize, p.freq * ratio);
                 }
+                k.sides = [k.place; 3];
             }
             let (mut a, mut b) = ([0f32; SLICE], [0f32; SLICE]);
             let mut force = [0f32; SLICE];
@@ -671,7 +783,16 @@ impl Engine for Piano {
                 k.at += n;
                 input = Some(&force[..n]);
             }
-            k.bank.process(input, &mut a[..n], &mut b[..n]);
+            for ((kind, used), side) in KINDS.iter().zip(k.used).zip(k.sides) {
+                let mut sum = Sum::NOTHING;
+                if k.bank.process(kind.start..kind.start + used, input, side.0 + side.1 + 0.01, &mut sum, n) {
+                    let sum = sum.total(n);
+                    for i in 0..n {
+                        a[i] += sum[i] * side.0;
+                        b[i] += sum[i] * side.1;
+                    }
+                }
+            }
             let mut level = 0f32;
             if k.clang_level > 0.0 {
                 for i in 0..n {
@@ -713,7 +834,15 @@ impl Engine for Piano {
             for i in 0..n {
                 drive[i] = l[i] + r[i];
             }
-            self.others.process(Some(&drive[..n]), &mut l[..n], &mut r[..n]);
+            const ROW: usize = OTHERS * HALF / WIDE;
+            for (k, side) in self.others_side.iter().enumerate() {
+                let mut sum = Sum::NOTHING;
+                self.others.process(k * ROW..(k + 1) * ROW, Some(&drive[..n]), 10.0, &mut sum, n);
+                for (i, x) in sum.0[..n].iter().enumerate() {
+                    l[i] += x.iter().zip(&side[0]).map(|(x, g)| x * g).sum::<f32>();
+                    r[i] += x.iter().zip(&side[1]).map(|(x, g)| x * g).sum::<f32>();
+                }
+            }
         }
         if v[P::DUPLEX] > 0.0 {
             // The short ends beyond the bridge add a shimmer above the treble.
@@ -734,36 +863,13 @@ impl Engine for Piano {
             a[i] = l[i] as f64;
             b[i] = r[i] as f64;
         }
-        self.wood.0[0].process(&mut a[..n]);
-        self.wood.0[1].process(&mut b[..n]);
+        self.wood.process(&mut a[..n], &mut b[..n]);
         let spread = if v.pick(P::VIEW) == 4 { 0.0 } else { 1.0 };
         for i in 0..n {
             let (x, y) = (a[i] as f32, b[i] as f32);
             let mid = 0.5 * (x + y);
             l[i] = mix(mid, x, spread);
             r[i] = mix(mid, y, spread);
-        }
-        let room = v[P::ROOM];
-        if room > 0.0 {
-            let s = v[P::ROOM_SIZE];
-            let set = Room {
-                size: 0.18 + 1.1 * s,
-                decay: 0.35 + 2.6 * s * s,
-                predelay: 0.004 + 0.02 * s,
-                damp: 5200.0,
-                low: 120.0,
-                diffusion: 0.8,
-                motion: 0.08,
-                early: 0.75,
-                width: 1.0,
-                freeze: false,
-            };
-            let (mut a, mut b) = (l, r);
-            self.space.process(&mut a[..n], &mut b[..n], &set);
-            for i in 0..n {
-                l[i] += a[i] * room * 1.1;
-                r[i] += b[i] * room * 1.1;
-            }
         }
         self.silence = if busy { 0 } else { self.silence.saturating_add(n as u32) };
         io.l.copy_from_slice(&l[..n]);

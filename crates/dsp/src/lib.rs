@@ -156,8 +156,94 @@ impl Pole {
     }
 }
 
+/// The same as [`Pole::low`] and [`Pole::high`] for many samples: about four times quicker.
+impl Pole {
+    /// Leaves the state after each sample in `s`. It goes from every sample to the one four later,
+    /// so that four of them are calculated at once.
+    #[inline(always)]
+    fn states(&mut self, x: &[f32], s: &mut [f32], k: f32) {
+        let a = 1.0 - k as f64;
+        let w = [k, (k as f64 * a) as f32, (k as f64 * a * a) as f32, (k as f64 * a * a * a) as f32];
+        let k4 = (1.0 - a * a * a * a) as f32;
+        let n = x.len();
+        let s = &mut s[..n];
+        for i in 0..n.min(4) {
+            self.0 += (x[i] - self.0) * k;
+            s[i] = self.0;
+        }
+        if n > 4 {
+            let m = n - 4;
+            let (x0, x1, x2, x3) = (&x[4..][..m], &x[3..][..m], &x[2..][..m], &x[1..][..m]);
+            let mut last = [s[0], s[1], s[2], s[3]];
+            let later = &mut s[4..][..m];
+            for i in 0..m {
+                later[i] = x0[i] * w[0] + x1[i] * w[1] + x2[i] * w[2] + x3[i] * w[3];
+            }
+            let (fours, rest) = later.as_chunks_mut::<4>();
+            for four in fours {
+                for (s, last) in four.iter_mut().zip(&mut last) {
+                    *last += *s - *last * k4;
+                    *s = *last;
+                }
+            }
+            for (s, last) in rest.iter_mut().zip(last) {
+                *s += last - last * k4;
+            }
+            self.0 = s[n - 1];
+        }
+        if self.0.abs() < 1e-18 {
+            self.0 = 0.0;
+        }
+    }
+
+    /// Replaces `y` by what [`Pole::low`] gives for each sample.
+    #[inline]
+    pub fn lows(&mut self, y: &mut [f32], k: f32) {
+        let mut s = [0f32; 64];
+        for y in y.chunks_mut(64) {
+            self.states(y, &mut s, k);
+            y.copy_from_slice(&s[..y.len()]);
+        }
+    }
+
+    /// Replaces `y` by what [`Pole::high`] gives for each sample.
+    #[inline]
+    pub fn highs(&mut self, y: &mut [f32], k: f32) {
+        let mut s = [0f32; 64];
+        for y in y.chunks_mut(64) {
+            self.states(y, &mut s, k);
+            y.iter_mut().zip(&s).for_each(|(y, s)| *y -= s);
+        }
+    }
+}
+
 /// Coefficient of [`Pole`] for a corner frequency.
 #[inline]
 pub fn corner(freq: f32, rate: f32) -> f32 {
     1.0 - (-std::f32::consts::TAU * (freq / rate).min(0.49)).exp()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_samples_at_once_are_the_same_as_one_by_one() {
+        let mut rng = Rng::new(2);
+        for k in [2e-5, 0.001, 0.04, 0.6, 1.0] {
+            let (mut a, mut b, mut c, mut d) = (Pole(0.3), Pole(0.3), Pole(0.3), Pole(0.3));
+            let mut worst = 0f32;
+            for round in 0..500 {
+                let n = 1 + rng.bits() as usize % 100;
+                let x: Vec<f32> = (0..n).map(|_| rng.both() + if round % 100 < 50 { 0.5 } else { 0.0 }).collect();
+                let (mut low, mut high) = (x.clone(), x.clone());
+                b.lows(&mut low, k);
+                d.highs(&mut high, k);
+                for i in 0..n {
+                    worst = worst.max((a.low(x[i], k) - low[i]).abs()).max((c.high(x[i], k) - high[i]).abs());
+                }
+            }
+            assert!(worst < 3e-6, "{k}: {worst}");
+        }
+    }
 }

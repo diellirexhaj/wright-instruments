@@ -2,6 +2,7 @@
 //! empty, a digit starts a block and tells its value, dashes make it longer.
 
 use super::P::{self, *};
+use super::chain::{CHAIN, Chain, led_by};
 use super::grid::*;
 use super::{COUNTS, CURVES};
 use crate::curve;
@@ -38,6 +39,16 @@ fn p(bank: &str, name: &str, scenes: &[Scene], set: &[(P, f32)]) -> Preset {
 
 fn drawn(p: Preset, slot: usize, name: &str) -> Preset {
     p.array(CURVES[slot], curve::table(name))
+}
+
+/// In another order: these first, then the others as usual.
+fn led(p: Preset, first: &[&str]) -> Preset {
+    p.array(CHAIN, led_by(first).write())
+}
+
+/// The same, and the room also hears the echo.
+fn led_through(p: Preset, first: &[&str]) -> Preset {
+    p.array(CHAIN, Chain { through: true, ..led_by(first) }.write())
 }
 
 pub fn all() -> Vec<Preset> {
@@ -111,6 +122,18 @@ pub fn all() -> Vec<Preset> {
             &[&[(GATE, "6--6--6--6--6--6--6--6--"), (STUTTER, "..................3--5--")]],
             &[(STEPS_, steps("24")), (GA_CHOPS, 1.0)],
         ),
+        led(
+            p(
+                chop,
+                "A room in pieces",
+                &[
+                    &[(ROOM, "7---------------"), (GATE, "5---------------"), (STUTTER, "............3---")],
+                    &[(ROOM, "7---------------"), (GATE, "3-6-3-6-3-6-8---"), (SLICE, "......3.....5...")],
+                ],
+                &[(RO_TIME, 3.5), (RO_SIZE, 0.7), (RO_MIX, 0.6), (GA_SOFT, 0.004), (ORDER, 1.0), (LAST, 2.0), (LEVEL, 1.0)],
+            ),
+            &["Room"],
+        ),
         p(
             fill,
             "Snare roll at the end",
@@ -148,6 +171,30 @@ pub fn all() -> Vec<Preset> {
             "Backwards into the one",
             &[&[(REVERSE, "............0---"), (ROOM, "............6---")], &[(REVERSE, "............1---"), (FILTER, "............5---")]],
             &[(ORDER, 1.0), (LAST, 2.0)],
+        ),
+        led(
+            p(
+                fill,
+                "The echo gets stuck",
+                &[
+                    &[(ECHO, "....8.......8..."), (STUTTER, "..............5-")],
+                    &[(ECHO, "....8......8...."), (STUTTER, "............1-3-")],
+                ],
+                &[(EC_TIME, l("1/8 dot")), (EC_FEED, 0.55), (EC_MIX, 0.7), (ORDER, 1.0), (LAST, 2.0)],
+            ),
+            &["Echo"],
+        ),
+        led(
+            p(
+                fill,
+                "Room before its word",
+                &[
+                    &[(ROOM, "........9---...."), (REVERSE, "............0---")],
+                    &[(ROOM, "....9---9---...."), (REVERSE, "........0-..0---")],
+                ],
+                &[(RO_TIME, 4.0), (RO_SIZE, 0.8), (RO_MIX, 0.8), (ORDER, 1.0), (LAST, 2.0)],
+            ),
+            &["Room"],
         ),
         p(fill, "Brake before the drop", &[&[(TAPE, "........................9-------")]], &[(STEPS_, steps("32"))]),
         p(
@@ -199,6 +246,15 @@ pub fn all() -> Vec<Preset> {
             1,
             "Fall",
         ),
+        led(
+            p(
+                deck,
+                "The hall on the plate",
+                &[&[(ROOM, "8---------------"), (SCRATCH, "....0---....1---")], &[(ROOM, "8---------------"), (TAPE, "............9---")]],
+                &[(SC_REACH, l("1/2")), (RO_TIME, 2.6), (RO_MIX, 0.55), (ORDER, 1.0), (LAST, 2.0)],
+            ),
+            &["Room"],
+        ),
         p(deck, "Power off", &[&[(TAPE, "........9-------")], &[(TAPE, "....7---....9---")]], &[]),
         p(deck, "Power on", &[&[(TAPE, "4---....4---....")]], &[(TA_KIND, 1.0)]),
         p(deck, "Spin it back", &[&[(TAPE, "............8---"), (ECHO, "............6---")]], &[(TA_KIND, 2.0), (EC_FEED, 0.35)]),
@@ -234,6 +290,24 @@ pub fn all() -> Vec<Preset> {
             &[&[(STUTTER, "7.5...9.7...5.9."), (CRUSH, "..7...4...9...6."), (PITCH, "...0...9...1...8"), (SWIRL, "6-------3-------")]],
             &[(CH0, 0.7), (CH8, 0.7), (CH7, 0.7), (STRAY, 0.25), (SW_KIND, swirl("Clean flanger")), (SW_FEED, 0.8)],
         ),
+        led(
+            p(
+                bot,
+                "Dirt that sinks",
+                &[&[(CRUSH, "6-----..8---...."), (PITCH, "....1-..1-0-..1-"), (STUTTER, "......5-......7-")]],
+                &[(CR_BITS, 5.0), (CR_RATE, 10.0), (CR_PUSH, 0.4)],
+            ),
+            &["Crush", "Cuts"],
+        ),
+        led(
+            p(
+                bot,
+                "Filter into broken bits",
+                &[&[(FILTER, "2---6---4---8---"), (CRUSH, "7---------------"), (GATE, "......5-......5-")]],
+                &[(FI_KIND, circuit("Ladder 24")), (FI_PEAK, 0.6), (FI_SWEEP, 0.4), (CR_BITS, 5.0), (CR_RATE, 7.0), (LEVEL, 3.0)],
+            ),
+            &["Cuts", "Gate", "Pitch", "Filter"],
+        ),
         p(bot, "Octave ladder", &[&[(PITCH, "1-..8-..1-..9-..")]], &[(PI_MIX, 0.7)]),
         p(air, "Every fourth word", &[&[(ECHO, "......7-......9-")]], &[(EC_FEED, 0.62), (EC_TIME, l("1/8 dot"))]),
         p(
@@ -251,6 +325,24 @@ pub fn all() -> Vec<Preset> {
             "Swirl on two and four",
             &[&[(SWIRL, "....6---....3---")]],
             &[(SW_KIND, swirl("Tape flanger")), (SW_HZ, 0.5), (SW_DEPTH, 0.9)],
+        ),
+        led_through(
+            p(
+                air,
+                "Mist through a fence",
+                &[&[(ECHO, "9---9---9---9---"), (ROOM, "8---------------"), (GATE, "3-3-3-3-3-3-5---")]],
+                &[(EC_FEED, 0.6), (EC_TIME, l("1/8 dot")), (RO_TIME, 6.0), (RO_SIZE, 0.9), (RO_MIX, 0.5), (GA_SOFT, 0.008)],
+            ),
+            &["Echo", "Room"],
+        ),
+        led(
+            p(
+                air,
+                "The tail turns",
+                &[&[(ROOM, "....8-......8-.."), (SWIRL, "5---------------")]],
+                &[(SW_KIND, swirl("Endless phaser")), (SW_HZ, 0.35), (SW_FEED, 0.7), (RO_TIME, 5.0), (RO_SIZE, 0.75), (RO_MIX, 0.8)],
+            ),
+            &["Cuts", "Gate", "Pitch", "Crush", "Filter", "Room"],
         ),
         p(
             air,

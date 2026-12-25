@@ -212,7 +212,7 @@ impl Osc {
         let mut master = [0f32; MOST];
         let mut y = [0f32; MOST];
         let step = 1.0 / n as f32;
-        let (mut spot, mut part, mut near) = ([0u32; MOST], [0f32; MOST], [[0f32; MOST]; 4]);
+        let (mut spot, mut part) = ([0u32; MOST], [0f32; MOST]);
         for k in 0..voices {
             let dt = (s.hz * self.ratio[k] / rate).min(0.45);
             let from = self.phase[k];
@@ -246,7 +246,7 @@ impl Osc {
             let (t0, t1) = ((p0 - frame as f32).clamp(0.0, 1.0), (p1 - frame as f32).clamp(0.0, 1.0));
             let dt_t = (t1 - t0) * step;
             // Places first, then the table, then the arithmetic: only the middle part has to go
-            // sample by sample.
+            // value by value.
             for ((j, f), p) in spot[..n].iter_mut().zip(&mut part[..n]).zip(&ph[..n]) {
                 // The whole part stands in the lowest bits of the sum. On a whole number it may be
                 // one less with a rest of 1, which is the same place in the table.
@@ -255,17 +255,19 @@ impl Osc {
                 *j = whole.to_bits();
                 *f = x - (whole - ROUND);
             }
-            for i in 0..n {
-                let j = spot[i] as usize & (SIZE - 1);
-                near[0][i] = a[j];
-                near[1][i] = a[j + 1];
-                near[2][i] = b[j];
-                near[3][i] = b[j + 1];
-            }
-            for i in 0..n {
-                let f = part[i];
-                let (ya, yb) = (near[0][i] + (near[1][i] - near[0][i]) * f, near[2][i] + (near[3][i] - near[2][i]) * f);
-                y[i] = ya + (yb - ya) * (t0 + dt_t * i as f32);
+            for (i, y) in y[..n].chunks_mut(4).enumerate() {
+                let i = 4 * i;
+                let pair = |wave: &[f32; SIZE + 1], k: usize| {
+                    let j = spot[i + k] as usize & (SIZE - 1);
+                    [wave[j], wave[j + 1]]
+                };
+                let (pa, pb): ([[f32; 2]; 4], [[f32; 2]; 4]) = (std::array::from_fn(|k| pair(a, k)), std::array::from_fn(|k| pair(b, k)));
+                let four: [f32; 4] = std::array::from_fn(|k| {
+                    let f = part[i + k];
+                    let (ya, yb) = (pa[k][0] + (pa[k][1] - pa[k][0]) * f, pb[k][0] + (pb[k][1] - pb[k][0]) * f);
+                    ya + (yb - ya) * (t0 + dt_t * (i + k) as f32)
+                });
+                y.copy_from_slice(&four[..y.len()]);
             }
             if duller > 0.0 && level < LEVELS - 1 {
                 let c = s.table.wave(frame, level + 1);

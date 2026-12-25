@@ -248,6 +248,8 @@ struct Instance {
     offline: Cell<bool>,
     /// Makes sound out of notes.
     instrument: bool,
+    /// Sample rate and place in the song, when the transport runs.
+    playing: Cell<Option<(f64, usize)>>,
 }
 
 impl Instance {
@@ -272,7 +274,17 @@ impl Instance {
             params.push(Param { id: info.id, title: wide_text(&{ info.title }), flags: info.flags });
         }
         let instrument = unsafe { component.getBusCount(MediaTypes_::kAudio as i32, BusDirections_::kInput as i32) } == 0;
-        Ok(Self { component, processor, controller, handler, params, active: Cell::new(false), offline: Cell::new(false), instrument })
+        Ok(Self {
+            component,
+            processor,
+            controller,
+            handler,
+            params,
+            active: Cell::new(false),
+            offline: Cell::new(false),
+            instrument,
+            playing: Cell::new(None),
+        })
     }
 
     fn param(&self, title: &str) -> Result<ParamID> {
@@ -331,6 +343,20 @@ impl Instance {
         let mut out = [Vec::new(), Vec::new()];
         let buses = self.buses(BusDirections_::kInput);
         let mode = if self.offline.get() { ProcessModes_::kOffline } else { ProcessModes_::kRealtime };
+        let context = self.playing.get().map(|(rate, at)| {
+            // SAFETY: the struct consists of numbers only.
+            let mut c: ProcessContext = unsafe { std::mem::zeroed() };
+            use ProcessContext_::StatesAndFlags_ as F;
+            c.state = (F::kPlaying | F::kTempoValid | F::kTimeSigValid | F::kProjectTimeMusicValid | F::kBarPositionValid) as u32;
+            c.sampleRate = rate;
+            c.projectTimeSamples = at as i64;
+            c.tempo = 120.0;
+            c.projectTimeMusic = at as f64 / rate * 2.0;
+            c.barPositionMusic = (c.projectTimeMusic / 4.0).floor() * 4.0;
+            c.timeSigNumerator = 4;
+            c.timeSigDenominator = 4;
+            c
+        });
         let mut rest = input;
         let mut seed = 1u32;
         while !rest.is_empty() {
@@ -367,7 +393,7 @@ impl Instance {
                 outputParameterChanges: null_mut(),
                 inputEvents: events.as_ptr(),
                 outputEvents: null_mut(),
-                processContext: null_mut(),
+                processContext: context.as_ref().map_or(null_mut(), |c| std::ptr::from_ref(c).cast_mut()),
             };
             ok("process", unsafe { self.processor.process(&mut data) })?;
             for (all, new) in out.iter_mut().zip(&out_data) {
@@ -431,6 +457,114 @@ pub fn check(file: &Path, part: usize, parts: usize) -> Result<bool> {
     })
 }
 
+/// Runs one plugin on a thread with a small stack, as some music programs do. Too large a
+/// plugin ends the whole process here, which is why each has its own.
+pub fn check_small(file: &Path, part: usize, stack: usize) -> Result<bool> {
+    let file = file.to_owned();
+    let work = move || -> std::result::Result<bool, String> { check(&file, part, usize::MAX).map_err(|e| e.to_string()) };
+    let thread = std::thread::Builder::new().stack_size(stack).spawn(work)?;
+    match thread.join() {
+        Ok(result) => Ok(result?),
+        Err(_) => Err("the thread ended".into()),
+    }
+}
+
+/// Plays one plugin while ten random parameters jump every 32 samples, saves and restores in
+/// between, as test programs do. Tells the seed, so that a crash can be repeated.
+pub fn check_random(file: &Path, part: usize, seed: u64, rounds: usize) -> Result<bool> {
+    load(file, |factory| {
+        let (class, name, _) = classes(factory)?.into_iter().nth(part).ok_or("there is no such plugin")?;
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let plugin = Instance::new(factory, &class)?;
+        let usable = ParameterInfo_::ParameterFlags_::kCanAutomate as i32;
+        let ids: Vec<ParamID> = plugin.params.iter().filter(|p| p.flags & usable != 0).map(|p| p.id).collect();
+        for round in 0..rounds {
+            let rate = [44_100.0, 48_000.0, 96_000.0][round % 3];
+            plugin.start(rate, [64, 128, 256, 512, 1024][round % 5], false)?;
+            let mut at = 0;
+            for step in 0..200 {
+                let mut changes: Vec<(ParamID, ParamValue)> = Vec::new();
+                for _ in 0..10 {
+                    let id = ids[(next() * ids.len() as f64) as usize];
+                    changes.retain(|c| c.0 != id);
+                    // The ends of a range are where most faults are.
+                    let value = match next() {
+                        x if x < 0.2 => 0.0,
+                        x if x < 0.4 => 1.0,
+                        _ => next(),
+                    };
+                    changes.push((id, value));
+                }
+                let pitch = (next() * 127.99) as i16;
+                let notes: &[Note] = if step % 8 == 0 { &[Note(0, pitch, 0.8)] } else { &[] };
+                let input: Vec<f32> = (0..32).map(|_| (next() * 2.0 - 1.0) as f32 * 0.5).collect();
+                plugin.playing.set(Some((rate, at)));
+                plugin.play(&input, notes, 32, &changes).map_err(|e| format!("{name}, seed {seed}, round {round}, step {step}: {e}"))?;
+                at += 32;
+            }
+            let saved = plugin.state()?;
+            ok("setState", plugin.restore(&saved))?;
+            plugin.stop()?;
+        }
+        println!("{name:<18} seed {seed} good");
+        Ok(true)
+    })
+}
+
+/// Plays one plugin for a moment, closes it, unloads the file and waits. Whatever the plugin
+/// has left running then runs in memory that is gone, and ends this process.
+pub fn check_unload(file: &Path, part: usize) -> Result<bool> {
+    for round in 0..3 {
+        load(file, |factory| {
+            let (class, ..) = classes(factory)?.into_iter().nth(part).ok_or("there is no such plugin")?;
+            let plugin = Instance::new(factory, &class)?;
+            plugin.start(48_000.0, 512, false)?;
+            plugin.play(&[0.1; 4800], &[Note(0, 60, 0.8)], 512, &[])?;
+            // Every choice moves just before the end, so that long calculations are under way.
+            let usable = ParameterInfo_::ParameterFlags_::kCanAutomate as i32;
+            let ids: Vec<ParamID> = plugin.params.iter().filter(|p| p.flags & usable != 0).map(|p| p.id).collect();
+            for turn in 0..3 {
+                let value = |k: usize| ((k * 37 + turn * 53 + round * 29) % 101) as f64 / 100.0;
+                let all: Vec<_> = ids.iter().enumerate().map(|(k, id)| (*id, value(k))).collect();
+                plugin.play(&[0.1; 1024], &[], 512, &all)?;
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            plugin.stop()
+        })?;
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        #[cfg(windows)]
+        if libloading::os::windows::Library::open_already_loaded(file).is_ok() {
+            println!("the file is still loaded");
+        }
+    }
+    Ok(true)
+}
+
+/// How many plugins the file has.
+/// Lists what saved projects depend on, one control a line: compare the lists of two versions.
+pub fn list(file: &Path) -> Result<bool> {
+    load(file, |factory| {
+        for (class, name, _) in classes(factory)? {
+            let plugin = Instance::new(factory, &class)?;
+            for (i, p) in plugin.params.iter().enumerate() {
+                let last = unsafe { plugin.controller.normalizedParamToPlain(p.id, 1.0) };
+                println!("{name}\t{class:?}\t{i}\t{}\t{}\t{last}", p.id, p.title);
+            }
+        }
+        Ok(true)
+    })
+}
+
+pub fn count(file: &Path) -> Result<usize> {
+    load(file, |factory| Ok(classes(factory)?.len()))
+}
+
 /// Opens the windows of the plugins and puts pictures of them into a folder.
 #[cfg(windows)]
 pub fn check_window(file: &Path, folder: &Path, only: Option<&str>) -> Result<bool> {
@@ -474,7 +608,7 @@ fn classes(factory: &ComPtr<IPluginFactory>) -> Result<Vec<(TUID, String, String
     Ok(all)
 }
 
-fn load(file: &Path, run: impl FnOnce(&ComPtr<IPluginFactory>) -> Result<bool>) -> Result<bool> {
+fn load<T>(file: &Path, run: impl FnOnce(&ComPtr<IPluginFactory>) -> Result<T>) -> Result<T> {
     // The plugins must not read or change the files of a player on this computer.
     let home = tempfile::tempdir()?;
     // SAFETY: no other thread is running yet.
@@ -497,8 +631,8 @@ fn load(file: &Path, run: impl FnOnce(&ComPtr<IPluginFactory>) -> Result<bool>) 
             exit();
         }
     }
-    // Threads of the plugins may still be on their way out.
-    std::mem::forget(library);
+    // Unloaded at once, as music programs do. A plugin that leaves a thread behind crashes here.
+    drop(library);
     result
 }
 

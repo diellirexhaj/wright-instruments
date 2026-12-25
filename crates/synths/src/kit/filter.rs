@@ -1,7 +1,8 @@
 //! One filter with many characters, in stereo, for each voice. The corner may be moved as fast
 //! as one likes: everything glides within a slice.
 
-use super::{frac, sine};
+use super::circuit::alike;
+use super::{Last, frac, sine};
 use std::f32::consts::{PI, TAU};
 use wright_dsp::delay::Line;
 use wright_dsp::{Pole, corner, db, soft};
@@ -132,6 +133,15 @@ pub struct Filter {
     lines: [Line; 2],
     turn: f32,
     dc: [Pole; 2],
+    pushed: Last<1, 2>,
+}
+
+/// How the four controls go through a slice, and the gain before and behind.
+struct Glide {
+    from: [f32; 4],
+    step: [f32; 4],
+    push: f32,
+    pull: f32,
 }
 
 /// The trapezoidal state variable filter: low, band (gain 1 at the corner) and high.
@@ -144,6 +154,196 @@ fn svf(s: &mut [f32], x: f32, g: f32, k: f32) -> [f32; 3] {
     s[0] = 2.0 * v1 - s[0];
     s[1] = 2.0 * v2 - s[1];
     [v2, v1 * k, x - k * v1 - v2]
+}
+
+/// Four steps in a loop. `mix` says how much one hears of what goes in and of each step.
+#[inline(always)]
+fn ladder([x, g, q, m]: [f32; 4], s: &mut [f32; 4], mix: &[f32; 5]) -> f32 {
+    let k = 4.3 * q;
+    let i = 1.0 / (1.0 + g);
+    let h = g * i;
+    let sum = i * (h * (h * (h * s[0] + s[1]) + s[2]) + s[3]);
+    let u = 1.6 * soft((x * (1.0 + 0.8 * m * k) - k * sum) / (1.0 + k * h * h * h * h) / 1.6);
+    let mut v = u;
+    let mut out = u * mix[0];
+    for (s, mix) in s.iter_mut().zip(&mix[1..]) {
+        let d = (v - *s) * h;
+        v = d + *s;
+        *s = v + d;
+        out += v * mix;
+    }
+    out
+}
+
+const LADDERS: [[f32; 5]; 8] = [
+    [0.0, 0.0, 0.0, 0.0, 1.0],
+    [0.0, 0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0, 0.0],
+    [0.0, 2.0, -2.0, 0.0, 0.0],
+    [0.0, 0.0, 4.0, -8.0, 4.0],
+    [1.0, -4.0, 6.0, -4.0, 1.0],
+    [1.0, -2.0, 1.0, 0.0, 0.0],
+];
+
+/// Two steps: low, high, band or a way from one to the other.
+#[inline(always)]
+fn two_steps(kind: usize, [x, g, q, m]: [f32; 4], s: &mut [f32; 2]) -> f32 {
+    let o = svf(s, 2.0 * soft(0.5 * x), g, 2.0 - 1.96 * q);
+    let y = match kind {
+        8 => o[0],
+        11 => o[2],
+        13 => o[1],
+        _ => {
+            if m < 0.5 {
+                o[0] * (1.0 - 2.0 * m) + o[1] * 2.0 * m
+            } else {
+                o[1] * (2.0 - 2.0 * m) + o[2] * (2.0 * m - 1.0)
+            }
+        }
+    };
+    3.0 * soft(y / 3.0)
+}
+
+/// Two halves with different bends make a steep corner without a bump.
+#[inline(always)]
+fn four_steps(kind: usize, [x, g, q, _]: [f32; 4], s: &mut [f32; 4]) -> f32 {
+    let (k1, k2) = (1.848 - 1.80 * q, 0.765 - 0.60 * q);
+    let x = 2.0 * soft(0.5 * x);
+    let (at, k1, k2) = match kind {
+        9 => (0, k1, k2),
+        12 => (2, k1, k2),
+        _ => (1, 1.4 - 1.34 * q, 1.4 - 1.34 * q),
+    };
+    let a = svf(&mut s[..2], x, g, k1.max(0.05))[at];
+    3.0 * soft(svf(&mut s[2..], a, g, k2)[at] / 3.0)
+}
+
+#[inline(always)]
+fn eight_steps([x, g, q, _]: [f32; 4], s: &mut [f32; 8]) -> f32 {
+    let mut y = 2.0 * soft(0.5 * x);
+    for (j, k) in [1.962, 1.663, 1.111, 0.390].into_iter().enumerate() {
+        let k = if j == 3 { k - 0.34 * q } else { k };
+        y = svf(&mut s[2 * j..2 * j + 2], y, g, k)[0];
+    }
+    3.0 * soft(y / 3.0)
+}
+
+#[inline(always)]
+fn two_peaks([x, g, q, m]: [f32; 4], s: &mut [f32; 4]) -> f32 {
+    let far = 1.0 + 7.0 * m * m;
+    let k = 1.2 - 1.12 * q;
+    let a = svf(&mut s[..2], x, g, k);
+    let b = svf(&mut s[2..], x, g * far, k);
+    2.0 * soft(0.5 * (a[1] + b[1] + 0.25 * a[0]))
+}
+
+/// The filter of one voice with its sound, which changes in place.
+pub struct Job<'a> {
+    pub filter: &'a mut Filter,
+    pub l: &'a mut [f32],
+    pub r: &'a mut [f32],
+    pub set: Set,
+}
+
+/// Runs the filters of all voices. Four voices of the same kind go side by side, which takes
+/// hardly longer than one.
+pub fn run_all<'a>(jobs: impl Iterator<Item = Job<'a>>, rate: f32) {
+    const JOBS: usize = 24;
+    let mut jobs = jobs.fuse();
+    loop {
+        let mut all: [Option<Job>; JOBS] = std::array::from_fn(|_| jobs.next());
+        let mut order: [u8; JOBS] = std::array::from_fn(|k| k as u8);
+        let n = all.iter().flatten().count();
+        if n == 0 {
+            return;
+        }
+        let kinds: [usize; JOBS] = std::array::from_fn(|k| all[k].as_ref().map_or(0, |j| j.set.kind));
+        alike(
+            &mut order[..n],
+            |k| kinds[k as usize],
+            |kind, group| {
+                for four in group.chunks(4) {
+                    let list: [Option<Job>; 4] = std::array::from_fn(|k| four.get(k).and_then(|k| all[*k as usize].take()));
+                    if four.len() > 1 && matches!(kind, 0..=15 | 32) {
+                        side_by_side(kind, list, rate);
+                    } else {
+                        list.into_iter().flatten().for_each(|j| j.filter.run(j.l, j.r, &j.set, rate));
+                    }
+                }
+            },
+        );
+    }
+}
+
+/// Up to four voices, each with two channels.
+#[inline(never)]
+fn side_by_side(kind: usize, mut jobs: [Option<Job>; 4], rate: f32) {
+    const W: usize = 8;
+    const MOST: usize = super::over_len;
+    let len = jobs.iter().flatten().map(|j| j.l.len()).max().unwrap_or(0);
+    let mut xs = [[0f32; W]; MOST];
+    let (mut now, mut step, mut pull) = ([[0f32; W]; 3], [[0f32; W]; 3], [0f32; W]);
+    for (j, job) in jobs.iter_mut().enumerate() {
+        let Some(job) = job else { continue };
+        let glide = job.filter.begin(&job.set, len, rate);
+        for (c, x) in [&*job.l, &*job.r].into_iter().enumerate() {
+            let w = 2 * j + c;
+            for (k, at) in [0, 1, 3].into_iter().enumerate() {
+                (now[k][w], step[k][w]) = (glide.from[at], glide.step[at]);
+            }
+            pull[w] = glide.pull;
+            xs.iter_mut().zip(x).for_each(|(xs, x)| xs[w] = x * glide.push);
+        }
+    }
+    macro_rules! through {
+        ($N:literal, |$x:ident, $s:ident| $body:expr) => {{
+            let mut states = [[0f32; W]; $N];
+            for (j, job) in jobs.iter().enumerate() {
+                for (c, from) in job.iter().flat_map(|j| &j.filter.s).enumerate() {
+                    states.iter_mut().zip(from).for_each(|(s, x)| s[2 * j + c] = *x);
+                }
+            }
+            for x in &mut xs[..len] {
+                for (now, step) in now.iter_mut().zip(&step) {
+                    now.iter_mut().zip(step).for_each(|(a, b)| *a += b);
+                }
+                for j in 0..W {
+                    let mut own: [f32; $N] = std::array::from_fn(|k| states[k][j]);
+                    let ($x, $s) = ([x[j], now[0][j], now[1][j], now[2][j]], &mut own);
+                    x[j] = $body * pull[j];
+                    for (s, x) in states.iter_mut().zip(own) {
+                        s[j] = x;
+                    }
+                }
+            }
+            for (j, job) in jobs.iter_mut().enumerate() {
+                for (c, to) in job.iter_mut().flat_map(|j| &mut j.filter.s).enumerate() {
+                    states.iter().zip(to).for_each(|(s, x)| *x = s[2 * j + c]);
+                }
+            }
+        }};
+    }
+    match kind {
+        0..=7 => {
+            let mix = &LADDERS[kind];
+            through!(4, |x, s| ladder(x, s, mix));
+        }
+        8 => through!(2, |x, s| two_steps(8, x, s)),
+        11 => through!(2, |x, s| two_steps(11, x, s)),
+        13 => through!(2, |x, s| two_steps(13, x, s)),
+        15 => through!(2, |x, s| two_steps(15, x, s)),
+        9 => through!(4, |x, s| four_steps(9, x, s)),
+        12 => through!(4, |x, s| four_steps(12, x, s)),
+        14 => through!(4, |x, s| four_steps(14, x, s)),
+        10 => through!(8, |x, s| eight_steps(x, s)),
+        _ => through!(4, |x, s| two_peaks(x, s)),
+    }
+    for (j, job) in jobs.iter_mut().enumerate() {
+        for (c, x) in job.iter_mut().flat_map(|j| [&mut *j.l, &mut *j.r]).enumerate() {
+            xs.iter().zip(x).for_each(|(xs, x)| *x = xs[2 * j + c]);
+        }
+    }
 }
 
 impl Filter {
@@ -159,6 +359,7 @@ impl Filter {
             lines: [line(), line()],
             turn: 0.0,
             dc: Default::default(),
+            pushed: Last::default(),
         }
     }
 
@@ -171,9 +372,8 @@ impl Filter {
         self.dc = Default::default();
     }
 
-    /// Changes both channels in place.
-    pub fn run(&mut self, l: &mut [f32], r: &mut [f32], set: &Set, rate: f32) {
-        let n = l.len() as f32;
+    /// Where the controls come from and go to in this slice.
+    fn begin(&mut self, set: &Set, len: usize, rate: f32) -> Glide {
         let hz = set.hz.clamp(16.0, rate * 0.45);
         // Kinds that count in samples glide along the length, the others along the angle.
         let by_length = matches!(set.kind, 24..=27);
@@ -185,11 +385,21 @@ impl Filter {
         }
         let from = [self.g, self.res, self.drive, self.more];
         let to = [g1, set.res, set.drive, set.more];
-        let step = std::array::from_fn::<f32, 4, _>(|k| (to[k] - from[k]) / n);
+        let step = std::array::from_fn::<f32, 4, _>(|k| (to[k] - from[k]) / len as f32);
         [self.g, self.res, self.drive, self.more] = to;
-        let push = db(30.0 * set.drive);
-        let pull = 1.0 / push.powf(0.75);
-        let damp = corner(18_000.0 * 0.03f32.powf(set.more), rate);
+        let [push, pull] = self.pushed.get([set.drive], || {
+            let push = db(30.0 * set.drive);
+            [push, 1.0 / push.powf(0.75)]
+        });
+        Glide { from, step, push, pull }
+    }
+
+    /// Changes both channels in place.
+    pub fn run(&mut self, l: &mut [f32], r: &mut [f32], set: &Set, rate: f32) {
+        let n = l.len() as f32;
+        let hz = set.hz.clamp(16.0, rate * 0.45);
+        let Glide { from, step, push, pull } = self.begin(set, l.len(), rate);
+        let to = [self.g, self.res, self.drive, self.more];
         // What needs a power or an angle is worked out at both ends and goes straight between them.
         let ends = |f: &dyn Fn(f32) -> f32, k: usize| (f(from[k]), (f(to[k]) - f(from[k])) / n);
         // The commonest kinds go through both channels side by side. One channel is a long chain in
@@ -211,79 +421,23 @@ impl Filter {
                     }
                 };
             }
+            fn part<const N: usize>(s: &mut [f32; 26]) -> &mut [f32; N] {
+                s.first_chunk_mut().expect("no kind has more states")
+            }
             match set.kind {
                 0..=7 => {
-                    let kind = set.kind;
-                    pair!(|x, g, q, m, s| {
-                        let k = 4.3 * q;
-                        let i = 1.0 / (1.0 + g);
-                        let h = g * i;
-                        let sum = i * (h * (h * (h * s[0] + s[1]) + s[2]) + s[3]);
-                        let u = 1.6 * soft((x * (1.0 + 0.8 * m * k) - k * sum) / (1.0 + k * h * h * h * h) / 1.6);
-                        let mut y = [0f32; 4];
-                        let mut v = u;
-                        for (s, y) in s.iter_mut().zip(&mut y) {
-                            let d = (v - *s) * h;
-                            v = d + *s;
-                            *s = v + d;
-                            *y = v;
-                        }
-                        match kind {
-                            0 => y[3],
-                            1 => y[2],
-                            2 => y[1],
-                            3 => y[0],
-                            4 => 2.0 * (y[0] - y[1]),
-                            5 => 4.0 * (y[1] - 2.0 * y[2] + y[3]),
-                            6 => u - 4.0 * y[0] + 6.0 * y[1] - 4.0 * y[2] + y[3],
-                            _ => u - 2.0 * y[0] + y[1],
-                        }
-                    });
+                    let mix = &LADDERS[set.kind];
+                    pair!(|x, g, q, m, s| ladder([x, g, q, m], part(s), mix));
                 }
                 8 | 11 | 13 | 15 => {
                     let kind = set.kind;
-                    pair!(|x, g, q, m, s| {
-                        let k = 2.0 - 1.96 * q;
-                        let x = 2.0 * soft(0.5 * x);
-                        let o = svf(&mut s[..2], x, g, k);
-                        let y = match kind {
-                            8 => o[0],
-                            11 => o[2],
-                            13 => o[1],
-                            _ => {
-                                if m < 0.5 {
-                                    o[0] * (1.0 - 2.0 * m) + o[1] * 2.0 * m
-                                } else {
-                                    o[1] * (2.0 - 2.0 * m) + o[2] * (2.0 * m - 1.0)
-                                }
-                            }
-                        };
-                        3.0 * soft(y / 3.0)
-                    });
+                    pair!(|x, g, q, m, s| two_steps(kind, [x, g, q, m], part(s)));
                 }
                 9 | 12 | 14 => {
                     let kind = set.kind;
-                    pair!(|x, g, q, _m, s| {
-                        // Two halves with different bends make a steep corner without a bump.
-                        let (k1, k2) = (1.848 - 1.80 * q, 0.765 - 0.60 * q);
-                        let x = 2.0 * soft(0.5 * x);
-                        let (at, k1, k2) = match kind {
-                            9 => (0, k1, k2),
-                            12 => (2, k1, k2),
-                            _ => (1, 1.4 - 1.34 * q, 1.4 - 1.34 * q),
-                        };
-                        let a = svf(&mut s[..2], x, g, k1.max(0.05))[at];
-                        3.0 * soft(svf(&mut s[2..4], a, g, k2)[at] / 3.0)
-                    });
+                    pair!(|x, g, q, m, s| four_steps(kind, [x, g, q, m], part(s)));
                 }
-                10 => pair!(|x, g, q, _m, s| {
-                    let mut y = 2.0 * soft(0.5 * x);
-                    for (j, k) in [1.962, 1.663, 1.111, 0.390].into_iter().enumerate() {
-                        let k = if j == 3 { k - 0.34 * q } else { k };
-                        y = svf(&mut s[2 * j..2 * j + 2], y, g, k)[0];
-                    }
-                    3.0 * soft(y / 3.0)
-                }),
+                10 => pair!(|x, g, q, m, s| eight_steps([x, g, q, m], part(s))),
                 31 => {
                     let at = set.more * 3.999;
                     let (i, f) = (at as usize, at.fract());
@@ -299,13 +453,7 @@ impl Filter {
                         soft(1.7 * y)
                     });
                 }
-                32 => pair!(|x, g, q, m, s| {
-                    let far = 1.0 + 7.0 * m * m;
-                    let k = 1.2 - 1.12 * q;
-                    let a = svf(&mut s[..2], x, g, k);
-                    let b = svf(&mut s[2..4], x, g * far, k);
-                    2.0 * soft(0.5 * (a[1] + b[1] + 0.25 * a[0]))
-                }),
+                32 => pair!(|x, g, q, m, s| two_peaks([x, g, q, m], part(s))),
                 _ => {
                     let n = (set.kind - 27) * 4;
                     let (mut far, by) = ends(&|m| (1.0 + 24.0 * m).powf(1.0 / n as f32), 3);
@@ -422,6 +570,7 @@ impl Filter {
                     d.to_state(&mut s[..5]);
                 }
                 24..=27 => {
+                    let damp = corner(18_000.0 * 0.03f32.powf(set.more), rate);
                     let sign = if matches!(set.kind, 25 | 27) { -1.0 } else { 1.0 };
                     let dark = if set.kind >= 26 { damp * 0.35 } else { damp };
                     let delay = 0.6 + (1.0 - dark) / dark.max(0.02) * 0.5;
@@ -543,6 +692,46 @@ mod tests {
         assert!(g[0] > -2.0 && g[1] < -30.0 && g[2] > -2.0, "{g:?}");
         let g = response(&Set { kind: kind::COMB, hz: 500.0, res: 0.9, drive: 0.0, more: 0.0 }, &[250.0, 500.0, 750.0, 1000.0]);
         assert!(g[1] > g[0] + 12.0 && g[3] > g[2] + 12.0, "{g:?}");
+    }
+
+    #[test]
+    fn several_together_sound_like_each_alone() {
+        const N: usize = 5;
+        let mut rng = wright_dsp::Rng::new(9);
+        for kind in 0..KINDS.len() {
+            let mut one: [Filter; N] = std::array::from_fn(|_| Filter::new(96_000.0));
+            let mut all: [Filter; N] = std::array::from_fn(|_| Filter::new(96_000.0));
+            let mut far = 0f32;
+            for round in 0..40 {
+                let mut a: [[[f32; 64]; 2]; N] = std::array::from_fn(|_| [0; 2].map(|_| std::array::from_fn(|_| 0.5 * rng.both())));
+                let mut b = a;
+                let len = if round % 5 == 4 { 7 } else { 64 };
+                let set = |v: usize| Set {
+                    // One of them is of another kind.
+                    kind: if v == 1 { (kind + 1) % KINDS.len() } else { kind },
+                    hz: 200.0 + 900.0 * v as f32 + 30.0 * round as f32,
+                    res: 0.15 * v as f32,
+                    drive: 0.1 * v as f32,
+                    more: 0.2 * v as f32,
+                };
+                for (v, (f, [l, r])) in one.iter_mut().zip(&mut a).enumerate() {
+                    f.run(&mut l[..len], &mut r[..len], &set(v), 96_000.0);
+                }
+                run_all(
+                    all.iter_mut().zip(&mut b).enumerate().map(|(v, (filter, [l, r]))| Job {
+                        filter,
+                        l: &mut l[..len],
+                        r: &mut r[..len],
+                        set: set(v),
+                    }),
+                    96_000.0,
+                );
+                for (a, b) in a.as_flattened().as_flattened().iter().zip(b.as_flattened().as_flattened()) {
+                    far = far.max((a - b).abs());
+                }
+            }
+            assert!(far < 1e-5, "{}: {far}", KINDS[kind]);
+        }
     }
 
     #[test]

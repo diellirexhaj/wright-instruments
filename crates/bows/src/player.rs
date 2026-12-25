@@ -208,6 +208,8 @@ pub struct Sway {
     pub depth: f32,
     /// Speed of this player compared with the others.
     pub own: f32,
+    /// The length of a slice and the rise of the depth, and what follows from them.
+    pace: ([f32; 2], f32, [f32; 4]),
 }
 
 impl Sway {
@@ -220,6 +222,7 @@ impl Sway {
             tremble: Pole(0.0),
             depth: 0.0,
             own: 1.0 + 0.07 * rng.bell(),
+            pace: ([0.0; 2], 0.0, [0.0; 4]),
         }
     }
 
@@ -232,19 +235,23 @@ impl Sway {
     /// Advances by `dt` seconds. `wild` is how irregular the player is. Returns the vibrato from
     /// -1 to 1 times its depth, and how far the pitch has drifted in cents.
     pub fn step(&mut self, dt: f32, rate: f32, depth: f32, rise: f32, wild: f32, rng: &mut Rng) -> (f32, f32) {
-        let per = 1.0 / dt.max(1e-6);
-        self.depth += (depth - self.depth) * glide(rise, per);
+        const SECONDS: [f32; 4] = [0.5, 0.35, 0.9, 0.035];
+        if self.pace.0 != [dt, rise] {
+            let per = 1.0 / dt.max(1e-6);
+            self.pace = ([dt, rise], glide(rise, per), SECONDS.map(|s| glide(s, per)));
+        }
+        let (_, follow, slow) = self.pace;
+        self.depth += (depth - self.depth) * follow;
         let root = dt.sqrt();
-        let slow = |p: &mut Pole, seconds: f32, rng: &mut Rng| {
+        let mut walk = |p: &mut Pole, j: usize| {
             // Scaled so that the size does not depend on the length of a slice.
-            let k = glide(seconds, per);
-            p.0 += -p.0 * k + rng.bell() * root * 1.7 / seconds.sqrt();
+            p.0 += -p.0 * slow[j] + rng.bell() * root * 1.7 / SECONDS[j].sqrt();
             p.0
         };
-        let s = slow(&mut self.speed, 0.5, rng);
-        let w = slow(&mut self.width, 0.35, rng);
-        let d = slow(&mut self.drift, 0.9, rng);
-        let j = slow(&mut self.tremble, 0.035, rng);
+        let s = walk(&mut self.speed, 0);
+        let w = walk(&mut self.width, 1);
+        let d = walk(&mut self.drift, 2);
+        let j = walk(&mut self.tremble, 3);
         self.phase = (self.phase + dt * rate * self.own * (1.0 + 0.09 * wild * s)).fract();
         // A hand moves a little rounder on one side.
         let wave = sine(self.phase) + 0.07 * sine(2.0 * self.phase + 0.2);

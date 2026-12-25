@@ -105,6 +105,8 @@ pub const CHORDS: &str = "step chord";
 pub const SHAPE: &str = "tremolo";
 /// Belongs to the song and not to a preset.
 pub const NOISE: &str = "my noise";
+/// 1 without any delay, for playing live. It belongs to the player, so no sound changes it.
+pub const LIVE: &str = "my live";
 
 /// What the window is told.
 pub const SHOW_LEVEL: usize = 0;
@@ -178,7 +180,12 @@ pub fn curve_of(mode: usize, level: f32, thr: f32, ratio: f32, range: f32, knee:
 
 struct Gate {
     rate: f32,
+    /// How long the sound waits: `reach` in the studio, 0 live.
     wait: usize,
+    reach: usize,
+    wanted: usize,
+    /// Goes down and up again when the delay changes, because the sound jumps then.
+    dip: f32,
     ring: Vec<[f32; 2]>,
     at: usize,
     quiet: Quiet,
@@ -217,19 +224,23 @@ struct Gate {
 }
 
 impl Gate {
-    fn new(rate: f32, _shared: &Arc<Shared>) -> Self {
-        let wait = (WAIT * rate).round() as usize;
+    fn new(rate: f32, shared: &Arc<Shared>) -> Self {
+        let reach = (WAIT * rate).round() as usize;
+        let wait = if is_live(&shared.array(LIVE).unwrap_or_default()) { 0 } else { reach };
         Self {
             rate,
             wait,
-            ring: vec![[0.0; 2]; (wait + 1).next_power_of_two()],
+            reach,
+            wanted: wait,
+            dip: 1.0,
+            ring: vec![[0.0; 2]; (reach + 1).next_power_of_two()],
             at: 0,
             quiet: Quiet::new(rate),
             hum: Hum::default(),
             noise_table: vec![0.0; noise::TABLE],
             keys: Default::default(),
-            late: vec![0.0; (wait + 1).next_power_of_two()],
-            highest: Highest::new(wait),
+            late: vec![0.0; (reach + 1).next_power_of_two()],
+            highest: Highest::new(reach),
             drums: Drums::new(rate),
             passes: false,
             hits: 0,
@@ -269,6 +280,11 @@ impl Gate {
                 return;
             }
         }
+        let mut live = [0f32];
+        if !ctx.shared.copy(LIVE, &mut live) {
+            return;
+        }
+        self.wanted = if is_live(&live) { 0 } else { self.reach };
         self.noise_table[0] = 0.0;
         if !ctx.shared.copy(NOISE, &mut self.noise_table) {
             return;
@@ -297,6 +313,10 @@ impl Gate {
     }
 }
 
+pub fn is_live(table: &[f32]) -> bool {
+    table.first().is_some_and(|x| *x > 0.5)
+}
+
 pub fn shape_first() -> Vec<curve::Point> {
     curve::ready("Sine")
 }
@@ -321,12 +341,19 @@ impl Engine for Gate {
         self.wait
     }
 
+    fn most_latency(&self) -> usize {
+        self.reach
+    }
+
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
         self.learn(ctx);
         let rate = self.rate;
         let bps = ctx.beats_per_sample();
         let n = io.l.len();
         let mask = self.ring.len() - 1;
+        if self.wait != self.wanted && self.dip <= 0.0 {
+            self.wait = self.wanted;
+        }
 
         let learning = v.on(P::LEARN);
         if learning && !self.learning {
@@ -350,7 +377,9 @@ impl Engine for Gate {
         let ahead = ((v[P::AHEAD] * rate) as usize).min(self.wait);
         let later = self.wait - ahead;
         // The window of the level already holds the gate for as long as it lies before the sound.
-        let hold = (v[P::HOLD] * rate - later as f32).max(0.0);
+        let hold = (v[P::HOLD] * rate - (self.reach - ahead) as f32).max(0.0);
+        let shown = (self.wait == self.wanted) as u8 as f32;
+        let dip_step = 1.0 / (0.004 * rate);
         let by = v.pick(P::BY);
         let notes = by > 0 && self.held.iter().any(|h| *h);
         let from_side = v.pick(P::KEY_FROM) == 1;
@@ -565,8 +594,9 @@ impl Engine for Gate {
                 2 => [self.late[self.at.wrapping_sub(self.wait) & mask]; 2],
                 _ => [mix(dry[0], y[0] * loud, amount), mix(dry[1], y[1] * loud, amount)],
             };
-            io.l[k] = out[0];
-            io.r[k] = out[1];
+            self.dip += (shown - self.dip).clamp(-dip_step, dip_step);
+            io.l[k] = out[0] * self.dip;
+            io.r[k] = out[1] * self.dip;
 
             self.top = self.top.max(dry[0].abs().max(dry[1].abs()));
             self.low = self.low.min(g);

@@ -177,3 +177,22 @@ fn every_string_can_be_set_alone() {
     let hz = 440.0 * ((35.0 - 69.0) / 12.0f32).exp2();
     assert!((1200.0 * (deep.pitch_near(hz) / hz).log2()).abs() < 4.0);
 }
+
+/// Random settings can ask for a string of three samples. Its limits cross, and `clamp` used to
+/// answer that by ending the music program (version 0.1.0).
+#[test]
+fn strings_too_short_to_exist_stay_calm() {
+    use crate::parts::string::{Ears, Pluck, Set, Strand};
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        for freq in [4_000.0, 12_000.0, 16_000.0, 30_000.0] {
+            let mut s = Strand::new(rate, 30.0, 1);
+            s.tune(&Set { freq, low: 4.0, high: 1.0, stiff: 0.001, apart: 2.0, longer: 1.5 });
+            for edge in [0.0, 0.0002, 0.01] {
+                s.pluck(&Pluck { level: 1.0, place: 0.1, edge, angle: 0.5, noise: 0.5, stop: 0.5 }, 0.0);
+                let (mut out, mut coil) = ([0.0f32; 512], [0.0f32; 512]);
+                s.process(None, &Ears { bridge: 1.0, ..Ears::default() }, &mut out, &mut coil);
+                assert!(out.iter().chain(&coil).all(|x| x.is_finite() && x.abs() < 100.0), "{rate} {freq} {edge}");
+            }
+        }
+    }
+}

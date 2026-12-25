@@ -1,0 +1,113 @@
+name: Mac installer
+
+# Adds an installer for M-chip and Intel Macs to a release that already exists.
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: "Release of Wright Instruments", required: true }
+      amp: { description: "Release of Ampwright inside it", required: true, default: v0.3.0 }
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+  AMP: ${{ inputs.amp }}
+  GH_TOKEN: ${{ github.token }}
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  intel:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { repo: diellirexhaj/wright-instruments, packages: "-p wright-suite -p wright-app", files: "libwright_suite.dylib wright-instruments" }
+          - { repo: diellirexhaj/ampwright, packages: "-p ampwright-plugin -p ampwright-app", files: "libampwright_plugin.dylib ampwright" }
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ endsWith(matrix.repo, 'ampwright') && env.AMP || env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: x86_64-apple-darwin }
+      - run: cargo build --release --locked --target x86_64-apple-darwin ${{ matrix.packages }}
+      - run: |
+          cd target/x86_64-apple-darwin/release && ls -la && mkdir out
+          for f in ${{ matrix.files }}; do cp "$f" out/; lipo -archs "out/$f"; done
+      - uses: actions/upload-artifact@v4
+        with: { name: "intel-${{ strategy.job-index }}", path: target/x86_64-apple-darwin/release/out }
+
+  pack:
+    needs: intel
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "intel-*"
+          merge-multiple: true
+          path: intel
+      - run: |
+          gh release download "$TAG" --pattern '*macos-arm64*'
+          mkdir arm && tar xzf ./*macos-arm64.tar.gz -C arm --strip-components 1
+          bash installer/mac/build.sh arm intel "${TAG#v}" Wright-Instruments-Mac.pkg
+          ls -la Wright-Instruments-Mac.pkg && pkgutil --payload-files Wright-Instruments-Mac.pkg | grep -v '^\./*$' | head -40
+      - uses: actions/upload-artifact@v4
+        with: { name: installer, path: Wright-Instruments-Mac.pkg, compression-level: 0 }
+
+  try:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with: { name: installer }
+      - name: Install it like a file from the internet
+        run: |
+          uname -m; sw_vers
+          xattr -w com.apple.quarantine "0083;00000000;Safari;" Wright-Instruments-Mac.pkg
+          sudo installer -pkg Wright-Instruments-Mac.pkg -target / -verbose
+          for b in "/Library/Audio/Plug-Ins/VST3/Wright Instruments.vst3" "/Library/Audio/Plug-Ins/VST3/Ampwright.vst3" "/Applications/Wright Instruments.app" "/Applications/Ampwright.app"; do
+            echo "== $b"; ls -ld "$b"; codesign --verify --strict --verbose=2 "$b"
+            n=$(basename "$b"); lipo -archs "$b/Contents/MacOS/${n%.*}"
+            if xattr -r "$b" | grep quarantine; then echo "still marked as a download"; exit 1; fi
+          done
+      - name: Load every plugin in the small test host
+        run: cargo xtask check-vst3 "/Library/Audio/Plug-Ins/VST3/Wright Instruments.vst3/Contents/MacOS/Wright Instruments"
+      - name: Start both apps
+        if: ${{ !cancelled() }}
+        run: |
+          "/Applications/Wright Instruments.app/Contents/MacOS/Wright Instruments" --version
+          "/Applications/Ampwright.app/Contents/MacOS/Ampwright" --version
+          "/Applications/Wright Instruments.app/Contents/MacOS/Wright Instruments" --simulate & p=$!
+          sleep 10; kill -0 $p && echo "the app runs" && kill $p
+      - name: Try the plugins in pluginval, the way music programs load them
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          mkdir pv && cd pv && gh release download --repo Tracktion/pluginval --pattern '*macOS*' && unzip -q ./*.zip
+          for p in "Ampwright" "Wright Instruments"; do
+            pluginval.app/Contents/MacOS/pluginval --strictness-level 3 --skip-gui-tests --timeout-ms 120000 \
+              --validate "/Library/Audio/Plug-Ins/VST3/$p.vst3" > "$p.txt" 2>&1 && r=passed || r=FAILED
+            echo "== $p $r: $(grep -c 'Num plugins found\|Testing plugin' "$p.txt") $(grep -m1 'Num plugins found' "$p.txt")"
+            grep -n '!!!\|FAILED\|Error\|crash' "$p.txt" | head -30; tail -5 "$p.txt"
+            [ $r = passed ] || bad=1
+          done
+          exit ${bad:-0}
+
+  # Only an installer that worked on both kinds of Mac reaches the release.
+  publish:
+    needs: try
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: installer }
+      - run: gh release upload "$TAG" Wright-Instruments-Mac.pkg --clobber --repo "$GITHUB_REPOSITORY"

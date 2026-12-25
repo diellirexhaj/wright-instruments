@@ -3,6 +3,8 @@
 //! frequencies, from the rim to the middle the last seconds.
 
 use super::P::*;
+use super::machine::{BUILDS, Sort};
+use super::styles::{PLACES, STYLES, Style};
 use super::*;
 use crate::curve::{BANKS, LIBRARY};
 use crate::editor::{self, Look};
@@ -75,10 +77,110 @@ fn dot(pn: &mut Panel, name: &str, x: f32, y: f32, w: f32, h: f32, lit: bool, co
     r.clicked()
 }
 
-const SHORT: [&str; 16] = [
-    "Smooth", "Warm", "Dirty", "Wide", "Lamp", "Endless", "Clean", "Tape", "Bucket", "Endless", "Bucket", "2 sides", "3 voices",
-    "Ensemble", "Cloud", "Vibrato",
-];
+const SORTS: [(Sort, &str); 3] = [(Sort::Phaser, "Phasers"), (Sort::Flanger, "Flangers"), (Sort::Chorus, "Choruses")];
+/// Which of the three is looked through, one more than its number, and for which machine.
+const TAB: [&str; 2] = ["tab a", "tab b"];
+const TAB_OF: [&str; 2] = ["tab of a", "tab of b"];
+
+/// The style that a unit is set to, if nothing was moved since.
+fn style_of(pn: &Panel, base: usize) -> Option<usize> {
+    let set: [f32; 9] = std::array::from_fn(|k| pn.v(base + PLACES[k]));
+    let kind = pn.pick_of(base + 1);
+    STYLES.iter().position(|s| s.kind == kind && s.set.iter().zip(&set).all(|(a, b)| (a - b).abs() < 2e-3))
+}
+
+fn take(pn: &mut Panel, base: usize, s: &Style) {
+    pn.set(base + 1, s.kind as f32);
+    for (k, x) in PLACES.into_iter().zip(s.set) {
+        pn.set(base + k, x);
+    }
+}
+
+/// The name of the style between two arrows, and under it everything that can be chosen: the
+/// machines, or the list of styles.
+fn choose(pn: &mut Panel, j: usize, x: f32, y: f32, w: f32, bottom: f32, color: Color32) -> bool {
+    let base = UNITS[j] as usize;
+    let kind = pn.pick_of(base + 1).min(KINDS.len() - 1);
+    let style = style_of(pn, base);
+    let mut open = pn.num("styles") as usize == j + 1;
+    // The name.
+    pn.fill(x, y, w, 22.0, 11.0, BROWN);
+    for (sign, step, ax) in [("<", STYLES.len() - 1, x), (">", 1, x + w - 26.0)] {
+        let r = pn.touch(("style", sign, j), pn.rect(ax, y, 26.0, 22.0), Sense::click());
+        let c = if r.hovered() { CREAM } else { color };
+        let (px, d) = (ax + 13.0, if sign == "<" { 3.0 } else { -3.0 });
+        pn.path(&[(px + d, y + 6.5), (px - d, y + 11.0), (px + d, y + 15.5)], 1.8, c);
+        if r.clicked() {
+            // Without a style, the first one of this machine.
+            let at = style.map_or_else(|| STYLES.iter().position(|s| s.kind == kind).unwrap_or(0), |s| (s + step) % STYLES.len());
+            take(pn, base, &STYLES[at]);
+        }
+    }
+    let r = pn.touch(("styles", j), pn.rect(x + 28.0, y, w - 56.0, 22.0), Sense::click());
+    let name = match (open, style) {
+        (true, _) => "Close the list",
+        (_, Some(s)) => STYLES[s].name,
+        _ => "Styles",
+    };
+    pn.text(x + w / 2.0, y + 11.0, 12.0, Al::Mid, if r.hovered() || open { color } else { CREAM }, name);
+    if r.clicked() {
+        open = !open;
+        pn.set_num("styles", if open { (j + 1) as f32 } else { 0.0 });
+    }
+    // The three sorts.
+    let own = SORTS.iter().position(|s| s.0 == BUILDS[kind].sort).unwrap_or(0);
+    let mut tab = own;
+    if pn.num(TAB_OF[j]) as usize == kind + 1 {
+        tab = (pn.num(TAB[j]) as usize).saturating_sub(1).min(2);
+    }
+    let tw = (w + 4.0) / 3.0;
+    let ty = y + 28.0;
+    for (k, (_, name)) in SORTS.into_iter().enumerate() {
+        let tx = x + k as f32 * tw;
+        let r = pn.touch(("sort", j, k), pn.rect(tx, ty, tw - 4.0, 18.0), Sense::click());
+        let c = if k == tab || r.hovered() { CREAM } else { rgb(0xd9a878) };
+        pn.text(tx + (tw - 4.0) / 2.0, ty + 8.0, 11.5, Al::Mid, c, name);
+        pn.fill(tx, ty + 17.0, tw - 4.0, 2.0, 1.0, if k == tab { color } else { rgb(0x5f2d1c) });
+        if k == own {
+            pn.circle(tx + 5.0, ty + 8.0, 2.5, color);
+        }
+        if r.clicked() {
+            pn.set_num(TAB[j], (k + 1) as f32);
+            pn.set_num(TAB_OF[j], (kind + 1) as f32);
+        }
+    }
+    let top = ty + 25.0;
+    if open {
+        let all: Vec<usize> = (0..STYLES.len()).filter(|s| BUILDS[STYLES[*s].kind].sort == SORTS[tab].0).collect();
+        let rows = all.len().div_ceil(2).max(12);
+        let (cw, ch) = ((w + 4.0) / 2.0, (bottom - top) / rows as f32);
+        for (i, s) in all.into_iter().enumerate() {
+            let (cx, cy) = (x + (i / rows) as f32 * cw, top + (i % rows) as f32 * ch);
+            let r = pn.touch(("take", j, s), pn.rect(cx, cy, cw - 4.0, ch - 1.0), Sense::click());
+            let lit = style == Some(s);
+            if lit || r.hovered() {
+                pn.fill(cx, cy, cw - 4.0, ch - 1.0, 7.0, if lit { color } else { rgb(0x7a4026) });
+            }
+            let ink = if lit && light(color) > 0.45 { BROWN } else { CREAM };
+            pn.text(cx + 8.0, cy + ch / 2.0 - 0.5, 11.0, Al::Left, ink, STYLES[s].name);
+            if r.clicked() {
+                take(pn, base, &STYLES[s]);
+            }
+            r.on_hover_text(KINDS[STYLES[s].kind]);
+        }
+        return true;
+    }
+    let bw = (w + 4.0) / 4.0;
+    for (i, k) in (0..KINDS.len()).filter(|k| BUILDS[*k].sort == SORTS[tab].0).enumerate() {
+        let (bx, by) = (x + (i % 4) as f32 * bw, top + (i / 4) as f32 * 23.0);
+        if dot(pn, BUILDS[k].short, bx, by, bw - 4.0, 20.0, k == kind, color) {
+            pn.set(base + 1, k as f32);
+        }
+        pn.touch(("tip", j, k), pn.rect(bx, by, bw - 4.0, 20.0), Sense::hover()).on_hover_text(BUILDS[k].tip);
+    }
+    pn.text(x + w / 2.0, top + 4.0 * 23.0 + 7.0, 10.5, Al::Mid, rgb(0xd9a878), BUILDS[kind].tip);
+    false
+}
 
 fn unit(pn: &mut Panel, j: usize, x: f32, y: f32) {
     let (w, h) = (284.0, 424.0);
@@ -93,40 +195,20 @@ fn unit(pn: &mut Panel, j: usize, x: f32, y: f32) {
     if dot(pn, if on { "on" } else { "off" }, x + w - 58.0, y + 22.0, 42.0, 20.0, on, color) {
         pn.set_norm(base, !on as u8 as f32);
     }
-    // Phasers, flangers, choruses.
-    let mut top = y + 60.0;
-    for (name, from, count, cols) in [("Phaser", 0usize, 6usize, 3usize), ("Flanger", 6, 4, 4), ("Chorus", 10, 6, 3)] {
-        let bw = (w - 32.0 + 4.0) / cols as f32;
-        pn.text(x + 18.0, top + 6.0, 10.5, Al::Left, rgb(0xd9a878), name);
-        top += 15.0;
-        for k in 0..count {
-            let (c, r) = ((k % cols) as f32, (k / cols) as f32);
-            if dot(pn, SHORT[from + k], x + 16.0 + c * bw, top + r * 23.0, bw - 4.0, 20.0, from + k == kind, color) {
-                pn.set(base + 1, (from + k) as f32);
-            }
-        }
-        top += count.div_ceil(cols) as f32 * 23.0 + 3.0;
+    if choose(pn, j, x + 16.0, y + 56.0, w - 32.0, y + h - 14.0, color) {
+        return;
     }
-    let ky = top + 34.0;
+    let ky = y + 262.0;
     pn.knob_as(Knob::Plastic, color, base + 3, x + 52.0, ky, 25.0);
     pn.knob_as(Knob::Plastic, color, base + 4, x + 118.0, ky, 25.0);
     pn.knob_as(Knob::Plastic, color, base + 5, x + 184.0, ky, 25.0);
     pn.knob_as(Knob::Plastic, color, base + 9, x + 242.0, ky + 4.0, 19.0);
-    let f = pn.v(base + 3);
-    let text = match kind {
-        0..=5 => {
-            let f = machine::middle(f);
-            if f < 1000.0 { format!("{f:.0} Hz") } else { format!("{:.1} kHz", f / 1000.0) }
-        }
-        6..=9 => format!("{:.2} ms", machine::delay(f)),
-        _ => format!("{:.1} ms", machine::long_delay(f)),
-    };
-    let _ = text;
     let small = ky + 74.0;
-    if machine::is_phaser(kind) {
+    if machine::has_stages(kind) {
         pn.knob_as(Knob::Plastic, MUSTARD, base + 2, x + 38.0, small, 14.0);
     } else {
-        pn.text(x + 38.0, small - 6.0, 10.0, Al::Mid, rgb(0xd9a878), "around");
+        let (word, text) = machine::told(kind, pn.v(base + 3));
+        pn.text(x + 38.0, small - 6.0, 10.0, Al::Mid, rgb(0xd9a878), word);
         pn.text(x + 38.0, small + 8.0, 11.5, Al::Mid, CREAM, &text);
     }
     for (k, p) in [6usize, 7, 8, 12].into_iter().enumerate() {
@@ -135,7 +217,12 @@ fn unit(pn: &mut Panel, j: usize, x: f32, y: f32) {
     let by = y + h - 32.0;
     pn.pick_bare(base + 11, x + 18.0, by - 2.0, 122.0);
     let turned = pn.on(base + 10);
-    if dot(pn, if machine::is_endless(kind) { "Falling" } else { "Turned round" }, x + 150.0, by - 1.0, 116.0, 20.0, turned, PLUM) {
+    let word = match machine::is_endless(kind) {
+        true if machine::voices(kind) == 2 => "Sides swapped",
+        true => "Falling",
+        false => "Turned round",
+    };
+    if dot(pn, word, x + 150.0, by - 1.0, 116.0, 20.0, turned, PLUM) {
         pn.set_norm(base + 10, !turned as u8 as f32);
     }
 }

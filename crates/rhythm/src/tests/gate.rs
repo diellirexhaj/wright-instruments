@@ -1,7 +1,7 @@
 use super::{hosted, largest_step, level};
 use crate::curve;
 use crate::gate::key::drum;
-use crate::gate::{CHORDS, LENGTH, LEVELS, P, SHAPE, SPEC, STEPS};
+use crate::gate::{CHORDS, LENGTH, LEVELS, LIVE, P, SHAPE, SPEC, STEPS};
 use crate::time::length;
 use wright_core::Event;
 use wright_core::harness::{Rig, Sound, check, noise};
@@ -273,4 +273,94 @@ fn the_length_of_steps_follows_the_song() {
     let y = hosted(&mut r, &level(RATE, 4.0), 120.0, 512, 0.0, None);
     // Full length: open from one step to the next without a gap.
     assert!(y.l[LATE + 48_100..LATE + 71_900].iter().all(|x| *x > 0.49) && y.l[LATE + 72_100..LATE + 95_900].iter().all(|x| *x < 0.01));
+}
+
+/// Without any delay, chosen before the sound starts.
+fn live() -> Rig {
+    let shared = std::sync::Arc::new(wright_core::Shared::new(SPEC.all_defs().len()));
+    shared.set_array(LIVE, vec![1.0]);
+    let mut r = rig();
+    r.run = wright_core::Runner::new(&SPEC, RATE, shared.clone(), true);
+    r.shared = shared;
+    r
+}
+
+#[test]
+fn live_nothing_is_late() {
+    let mut r = live().with(P::G_ON, 0.0);
+    assert_eq!(r.run.latency(), 0);
+    let x = noise(RATE, 0.3, 0.5);
+    let y = r.play(&[], 0.5, Some(&x));
+    assert!((2000..24_000).all(|i| (y.l[i] - x.l[i]).abs() < 1e-6));
+    // The steps lie on the beat to the sample, as in the studio.
+    let mut r = live().with(P::G_ON, 0.0).with(P::S_ON, 1.0).with(P::S_SOFT, 0.0005);
+    let y = hosted(&mut r, &super::level(RATE, 2.0), 120.0, 256, 0.0, None);
+    // A sixteenth lasts 6000 samples, and half of it is open.
+    let edge = (24_000 + 100..24_000 + 5900).find(|i| y.l[*i] < 0.5 * y.l[24_000 + 100]).unwrap();
+    assert!((edge as i32 - 27_000).abs() <= 2, "closes at {edge}");
+}
+
+/// The gate opens as fast as its attack lets it, holds as long and closes at the same level as in
+/// the studio.
+#[test]
+fn live_the_gate_opens_at_once() {
+    let set = |r: Rig| {
+        r.with(P::ATTACK, 0.0005).with(P::HOLD, 0.03).with(P::RELEASE, 0.05).with(P::THR, -30.0).with(P::HYST, 6.0).with(P::AHEAD, 0.0)
+    };
+    let x = tone(1.5, |t| if (0.5..0.8).contains(&t) { -10.0 } else { -50.0 });
+    let (mut now, mut later) = (set(live()), set(rig()));
+    let (a, b) = (now.play(&[], 1.5, Some(&x)), later.play(&[], 1.5, Some(&x)));
+    // Within one wave everything is open.
+    let peak = a.l[24_000 + 48..24_000 + 96].iter().fold(0f32, |a, x| a.max(x.abs()));
+    assert!(peak > 0.95 * 0.316, "{peak}");
+    let far = (2000..66_000).map(|i| (a.l[i] - b.l[i + LATE]).abs()).fold(0f32, f32::max);
+    assert!(far < 0.01, "{far} between live and studio");
+}
+
+/// Which drum it is can only be known after 6 ms, so live the wanted ones begin that much later.
+#[test]
+fn live_drums_are_told_apart_a_little_late() {
+    let mut r = live().with(P::D_ON, 1.0).with(P::D_LEFT, 0.0).with(P::D_RIGHT, 0.32).with(P::D_LOW, 0.2).with(P::HOLD, 0.05);
+    // Shut again before the next stroke: what is still open lets the first moment of any drum through.
+    r = r.with(P::THR, -24.0).with(P::RELEASE, 0.03);
+    let hit = |i: usize| i % 24_000;
+    let mut rng = wright_dsp::Rng::new(4);
+    let x = mono((0..192_000).map(|i| drum(i / 24_000 % 2, hit(i) as f32 / RATE, rng.both())).collect());
+    let y = r.play(&[], 4.0, Some(&x));
+    let part = |k: usize, from: f32, to: f32| {
+        let at = |t: f32| k * 24_000 + (t * RATE) as usize;
+        let power = |z: &[f32]| z.iter().map(|x| x * x).sum::<f32>() + 1e-12;
+        (power(&y.l[at(from)..at(to)]) / power(&x.l[at(from)..at(to)])).sqrt()
+    };
+    for k in [2, 4, 6] {
+        assert!(part(k, 0.0, 0.005) < 0.1 && part(k, 0.009, 0.05) > 0.95, "kick {k}: {} {}", part(k, 0.0, 0.005), part(k, 0.009, 0.05));
+        assert!(part(k + 1, 0.0, 0.1) < 0.05, "snare after {k}: {}", part(k + 1, 0.0, 0.1));
+    }
+}
+
+/// While it runs the delay can be taken away and given back. The host is told, and the jump is
+/// not heard as a click.
+#[test]
+fn the_delay_changes_while_it_runs() {
+    let mut r = rig().with(P::G_ON, 0.0);
+    let x = wright_core::harness::sine(RATE, 100.0, 0.4, 0.5);
+    let own = largest_step(&x.l);
+    r.play(&[], 0.5, Some(&x));
+    for (on, late) in [(1.0, 0), (0.0, LATE), (1.0, 0)] {
+        r.shared.set_array(LIVE, vec![on]);
+        let y = r.play(&[], 0.5, Some(&x));
+        assert_eq!(r.run.new_latency(), Some(late));
+        assert!(largest_step(&y.l) < own + 0.4 / 190.0 * 1.1, "{} against {own}", largest_step(&y.l));
+        assert!((12_000..24_000).all(|i| (y.l[i] - x.l[i - late]).abs() < 1e-5));
+    }
+}
+
+/// Noise reduction works without delay, too.
+#[test]
+fn live_noise_goes_as_well() {
+    let mut r = live().with(P::G_ON, 0.0).with(P::N_ON, 1.0).with(P::N_AMOUNT, 20.0);
+    let x = noise(RATE, 0.01, 6.0);
+    let y = r.play(&[], 6.0, Some(&x));
+    let less = 20.0 * (x.cut(4.0, 6.0).rms() / y.cut(4.0, 6.0).rms()).log10();
+    assert!(less > 12.0, "{less} dB");
 }
