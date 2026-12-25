@@ -28,8 +28,12 @@ for part in plugins apps; do
   pkgbuild --analyze --root "$work/$part" "$work/$part.plist"
   for ((i = 0; ; i++)); do
     /usr/libexec/PlistBuddy -c "Print :$i" "$work/$part.plist" > /dev/null 2>&1 || break
-    /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" -c "Set :$i:BundleIsVersionChecked false" "$work/$part.plist"
+    for key in BundleIsRelocatable BundleIsVersionChecked; do
+      /usr/libexec/PlistBuddy -c "Delete :$i:$key" "$work/$part.plist" > /dev/null 2>&1 || true
+      /usr/libexec/PlistBuddy -c "Add :$i:$key bool false" "$work/$part.plist"
+    done
   done
+  plutil -p "$work/$part.plist"
   pkgbuild --root "$work/$part" --component-plist "$work/$part.plist" --install-location / \
     --identifier "io.github.diellirexhaj.wright.pkg.$part" --version "$version" "$work/$part.pkg"
 done
