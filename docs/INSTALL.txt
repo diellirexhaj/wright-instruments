@@ -16,7 +16,8 @@ and effect by its own name:
 The files are not signed with a paid certificate, so the first start needs a yes from you:
 
   Windows   "Windows protected your PC": More info, then Run anyway.
-  macOS     Open the app once, then System Settings, Privacy & Security, Open Anyway.
+  macOS     Easiest is the installer Wright-Instruments-Mac.pkg from the same download page.
+            Without it: open the app once, then System Settings, Privacy & Security, Open Anyway.
             For the plugin, run this in Terminal after copying it:
             xattr -dr com.apple.quarantine "$HOME/Library/Audio/Plug-Ins/VST3/Wright Instruments.vst3"
 
