@@ -14,7 +14,7 @@ Good music plugins often keep their best features for the most expensive edition
 
 ## The plugins
 
-51 plugins with 2,754 ready sounds:
+51 plugins with 2,777 ready sounds:
 
 | Plugin | What it is | Sounds | Controls |
 | --- | --- | --- | --- |
@@ -66,8 +66,8 @@ Good music plugins often keep their best features for the most expensive edition
 | [Rotorwright](docs/checklists/rotorwright.md) | A turning horn and a turning drum, cut open | 48 | 60 |
 | [Pumpwright](docs/checklists/pumpwright.md) | Volume, place, filter and width that follow a drawn curve | 52 | 93 |
 | [Filterwright](docs/checklists/filterwright.md) | Two filters, 28 circuits, and everything that can move them | 50 | 88 |
-| [Phasewright](docs/checklists/phasewright.md) | Phasers, flangers and choruses, two at a time | 52 | 47 |
-| [Glitchwright](docs/checklists/glitchwright.md) | Cuts the sound into steps and puts it back differently | 45 | 71 |
+| [Phasewright](docs/checklists/phasewright.md) | Phasers, flangers and choruses, two at a time | 67 | 47 |
+| [Glitchwright](docs/checklists/glitchwright.md) | Cuts the sound into steps and puts it back differently | 53 | 71 |
 | [Gatewright](docs/checklists/gatewright.md) | Gate, noise, steps and tremolo | 56 | 55 |
 
 Each name leads to a comparison with the best known paid plugin of its kind, including where ours falls short.
@@ -84,12 +84,12 @@ Each name leads to a comparison with the best known paid plugin of its kind, inc
 
 ## Download
 
-Get the latest version from [Releases](https://github.com/diellirexhaj/wright-instruments/releases) and unpack it. It is one big pack: all 51 plugins, the app, and [Ampwright](https://github.com/diellirexhaj/ampwright), the guitar amp with the tones of 487 songs, in a folder of its own.
+Get the latest version from [Releases](https://github.com/diellirexhaj/wright-instruments/releases). It is one big pack: all 51 plugins, the app, and [Ampwright](https://github.com/diellirexhaj/ampwright), the guitar amp with the tones of 487 songs, in a folder of its own.
 
+- **macOS, M chip or Intel:** open `Wright-Instruments-Mac.pkg`. It puts the plugins and the apps where they belong.
+- **Windows:** unpack the download and copy `Wright Instruments.vst3` to `C:\Program Files\Common Files\VST3`.
+- **Linux:** unpack the download and copy `Wright Instruments.vst3` to `~/.vst3`.
 - **App:** connect your keyboard, start `wright-instruments`, choose an instrument, and play.
-- **Plugin on Windows:** copy `Wright Instruments.vst3` to `C:\Program Files\Common Files\VST3`.
-- **Plugin on macOS:** copy `Wright Instruments.vst3` to `~/Library/Audio/Plug-Ins/VST3`.
-- **Plugin on Linux:** copy `Wright Instruments.vst3` to `~/.vst3`.
 
 Your music program then lists every instrument and effect by its own name.
 
@@ -97,14 +97,19 @@ The files are not signed, so Windows and macOS warn you at the first start. [INS
 
 ## Status
 
-This is version 0.1, the first one. What has been checked, and what has not:
+This is version 0.1.1. It repairs two faults of 0.1.0 that could close the whole music program. What has been checked, and what has not:
 
-- **Checked by measurement:** more than 600 tests listen to the plugins: tuning, loudness, how long notes ring, how much an effect does. Every plugin is loaded in a small test host at three sample rates, its settings are saved and loaded again, and on Windows its window is opened, clicked and resized.
-- **Not tried yet:** a real music program, a real keyboard, and the CLAP file. The macOS and Linux versions are built and loaded by GitHub, but nobody has used them.
+- **Checked by measurement:** almost 800 tests listen to the plugins: tuning, loudness, how long notes ring, how much an effect does. Every plugin is loaded in a small test host at three sample rates, its settings are saved and loaded again, it is closed in the middle of its work and played with settings that nobody would choose, and on Windows its window is opened, clicked and resized.
+- **Not tried yet:** a real music program, a real keyboard, and the CLAP file. The macOS and Linux versions are built and loaded by GitHub.
 - **Not compared by ear:** the comparisons are about features and measurements. How close an instrument comes to the real one is for you to judge.
-- **Load:** most plugins need less than 8 % of one processor core. The piano, the bowed strings, winds, brass, choir, the synthesizers and Bendwright need 9 to 13 % with their heaviest sounds.
+- **Load:** 49 of the 51 plugins need less than 8 % of one processor core with their heaviest sound. Stringwright and Bendwright need 10 to 11 %. Measured on a computer with six cores.
 
 If something is wrong, please [open an issue](https://github.com/diellirexhaj/wright-instruments/issues).
+
+## Contributors
+
+- [Dielli Rexhaj](https://github.com/diellirexhaj), creator
+- [Ledri Bilurdagu](https://github.com/ledribilurdagu)
 
 ## Build it yourself
 
