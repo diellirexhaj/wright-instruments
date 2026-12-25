@@ -1,0 +1,58 @@
+name: crash
+
+# Runs pluginval under the Windows debugger and shows where a plugin crashes.
+on:
+  push:
+    branches: [mac-installer]
+    paths: [.github/workflows/crash.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [published, with-lines]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        if: matrix.file == 'with-lines'
+        with: { ref: v0.1.0, path: src }
+      - name: Fetch the tester and the published plugins
+        run: |
+          mkdir pack tool
+          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" --pattern '*windows-x86_64.zip' --dir pack
+          gh release download --repo Tracktion/pluginval --pattern '*Windows*' --dir tool
+          (cd tool && 7z x -y ./*.zip > /dev/null); (cd pack && 7z x -y ./*.zip > /dev/null)
+          ls "/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
+      - name: Build the plugins with line numbers
+        if: matrix.file == 'with-lines'
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: "false"
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: |
+          cd src && cargo build --release --locked -p wright-suite
+          at=$(find ../pack -name 'Wright Instruments.vst3' -type f)
+          cp target/release/wright_suite.dll "$at"; cp target/release/wright_suite.pdb "$(dirname "$at")/"
+      - name: Catch the crash
+        run: |
+          at=$(find pack -name 'Wright Instruments.vst3' -type d)
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe" -o -g -G -lines \
+            -y "$(cygpath -w "$(dirname "$(find pack -name 'Wright Instruments.vst3' -type f)")")" \
+            -c ".lines -e; .echo CAUGHT; .lastevent; .exr -1; r; u @rip L4; lm m Wright*; k 60; !teb; ~* k 25; q" \
+            tool/pluginval.exe --strictness-level 3 --skip-gui-tests --timeout-ms 120000 --validate "$(cygpath -w "$at")" > crash.txt 2>&1 || true
+          grep -n 'Testing plugin' crash.txt | tail -1
+          sed -n '/CAUGHT/,$p' crash.txt | cut -c1-220 | head -220
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "crash-${{ matrix.file }}", path: crash.txt }
