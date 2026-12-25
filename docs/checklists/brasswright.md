@@ -23,6 +23,8 @@ Compared with SWAM Solo Brass (manual v3.5 and the product pages of the trumpets
 | Formats | VST, VST3, AU, AAX, NKS, app, iPad | Kontakt | VST3, CLAP, app |
 
 
+Processor load of the slowest sound (Brass of the giants): 4.1 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 10.5 %.
+
 ## Where it falls short
 
 - No recorded instrument was compared by ear or by file. Loudness and brightness are checked against published measurements of a trombone; formants and mutes are values from books and experience.

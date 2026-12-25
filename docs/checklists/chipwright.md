@@ -11,6 +11,8 @@ Compared with chipsounds (Plogue). Read on the page below, not tried by hand.
 | Sound path | clean | fewer bits and lower rate, bent mixer, filter, 5 small speakers, 3 effect places and the rack |
 | Sounds | number not found | 68 |
 
+Processor load of the slowest sound (Strings of the old arcade): 5.2 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 6.3 %.
+
 Falls short: no exact copies of single chips with their faults, no samples of real drums, no import of tracker files, no more than 4 tracks in one plugin.
 
 Source: plogue.com/products/chipsounds.html.

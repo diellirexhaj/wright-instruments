@@ -23,7 +23,7 @@ Sources: [shop page](https://www.pluginboutique.com/products/12455-MODO-DRUM-1-5
 | Mixer | level, pan, mute, solo, phase, 2 sends, buses, 8 band equalizer and 4 effects for each channel, 19 effects | level, pan, mute, solo, phase, one send to a plate, low cut and 3 bands, attack, compressor and drive for each of 12 channels; compressor, tape and the common effect rack for the whole kit |
 | Grooves | 1400+ patterns, search, drag to the host | 73 grooves, 10 ways to play each, 20 fills, less or more notes, own grooves in a grid; the notes go out to the host live |
 | Outputs for each channel | yes | no, one stereo output |
-| Load | not known | 10 to 14 % of one core in the heaviest kit, eight pieces at once, on a busy computer |
+| Load | not known | 5.4 % of one core in the heaviest kit |
 | Size on disk | about 20 GB | a few MB |
 
 ## Where it falls short

@@ -1208,8 +1208,12 @@
   ],
   "points": [
    [
-    "16 machines.",
-    "Six phasers, four flangers and six choruses with ensemble and vibrato."
+    "32 machines.",
+    "16 phasers, 6 flangers and 10 choruses, with ensemble, vibrato and a turning speaker."
+   ],
+   [
+    "72 ready styles.",
+    "For each of the two units, in a list and by arrows."
    ],
    [
     "Through zero.",
@@ -1238,6 +1242,10 @@
    [
     "12 scenes.",
     "Change them with keys, by themselves or by chance."
+   ],
+   [
+    "Effects in any order.",
+    "Drag the eight links of the chain. A gate behind the room cuts its ringing, a stutter behind the room repeats it."
    ],
    [
     "Makes patterns.",
@@ -1270,6 +1278,10 @@
    [
     "Tremolo.",
     "With a shape you draw, in time or free."
+   ],
+   [
+    "No delay for playing live.",
+    "Switch the look ahead off, and the gate answers at once."
    ]
   ],
   "words": "gate noise gate noise reduction hum trance gate tremolo drums"

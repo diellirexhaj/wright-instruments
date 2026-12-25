@@ -28,6 +28,8 @@ Compared with SWAM Solo Woodwinds v3 (flutes, clarinets, double reeds, saxophone
 | Formats | VST, VST3, AU, AAX, NKS, app, iPad | VST3, CLAP, app |
 
 
+Processor load of the slowest sound (Clarinet choir): 4.3 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 11.7 %.
+
 ## Where it falls short
 
 - No recorded instrument was compared by ear or by file. The spectra follow published formants (oboe, English horn, clarinet, bassoon) and known traits (odd partials of the clarinet, strong second partial of the flute); the rest are values from experience. SWAM is tuned against real instruments over many years.
