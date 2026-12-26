@@ -128,7 +128,8 @@ mod tests {
                     // A short tone: the highs may well die sooner.
                     if k < 16 {
                         for j in 0..32 {
-                            let x = sine((((k * 32 + j) as f32) * 500.0 / rate).fract()) * (std::f32::consts::PI * (k * 32 + j) as f32 / 512.0).sin();
+                            let x = sine((((k * 32 + j) as f32) * 500.0 / rate).fract())
+                                * (std::f32::consts::PI * (k * 32 + j) as f32 / 512.0).sin();
                             (l[j], r[j]) = (x, x);
                         }
                     }

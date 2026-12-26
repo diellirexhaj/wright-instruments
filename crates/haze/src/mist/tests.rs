@@ -9,7 +9,14 @@ use wright_dsp::to_db;
 const RATE: f32 = 48_000.0;
 
 fn bare() -> Rig {
-    Rig::new(&SPEC, RATE).with(MIX, 1.0).with(VALLEY, 0.0).with(BLUR, 0.0).with(DRIFT, 0.0).with(LOW, 20.0).with(HIGH, 20_000.0).with(SPREAD, 0.0)
+    Rig::new(&SPEC, RATE)
+        .with(MIX, 1.0)
+        .with(VALLEY, 0.0)
+        .with(BLUR, 0.0)
+        .with(DRIFT, 0.0)
+        .with(LOW, 20.0)
+        .with(HIGH, 20_000.0)
+        .with(SPREAD, 0.0)
 }
 
 fn click(seconds: f32) -> Sound {
@@ -152,7 +159,8 @@ fn stretched_echoes_keep_the_pitch_and_take_longer() {
 #[test]
 fn backwards_means_backwards() {
     // The click comes 0.1 s after the start; read back from the half bar at 1.0 s it is heard at 1.9 s.
-    let mut r = bare().with(PACE, -1.0).with(GRAB, 3.0).with(SIZE, 0.1).with(COUNT, 4.0).with(STRAY, 0.0).with(UNEVEN, 0.0).with(PLACE, 0.0);
+    let mut r =
+        bare().with(PACE, -1.0).with(GRAB, 3.0).with(SIZE, 0.1).with(COUNT, 4.0).with(STRAY, 0.0).with(UNEVEN, 0.0).with(PLACE, 0.0);
     let s = r.play(&[], 2.5, Some(&click(2.5)));
     let at = s.l[24_000..].iter().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap().0 + 24_000;
     let want = 2.0 * RATE - 4800.0;
@@ -161,7 +169,8 @@ fn backwards_means_backwards() {
 
 #[test]
 fn grains_in_time_start_on_the_beat() {
-    let mut r = bare().with(BEAT, 5.0).with(COUNT, 4.0).with(SIZE, 0.05).with(SOFT, 0.0).with(UNEVEN, 0.0).with(STRAY, 0.0).with(PLACE, 0.02);
+    let mut r =
+        bare().with(BEAT, 5.0).with(COUNT, 4.0).with(SIZE, 0.05).with(SOFT, 0.0).with(UNEVEN, 0.0).with(STRAY, 0.0).with(PLACE, 0.02);
     r.block = 113;
     let s = r.play(&[], 3.0, Some(&sine(RATE, 1000.0, 0.5, 3.0)));
     let mut starts = Vec::new();

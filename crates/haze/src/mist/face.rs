@@ -255,7 +255,9 @@ fn moon(pn: &mut Panel, ice: bool) {
             }
         }
     } else {
-        for (dx, dy, q) in [(-0.35, -0.22, 0.30), (0.12, -0.42, 0.18), (0.28, 0.12, 0.26), (-0.18, 0.36, 0.20), (-0.55, 0.20, 0.12), (0.52, -0.25, 0.11)] {
+        for (dx, dy, q) in
+            [(-0.35, -0.22, 0.30), (0.12, -0.42, 0.18), (0.28, 0.12, 0.26), (-0.18, 0.36, 0.20), (-0.55, 0.20, 0.12), (0.52, -0.25, 0.11)]
+        {
             pn.glow(x + dx * r, y + dy * r, r * q * 1.5, clear(rgb(0xa9a48f), 0.42));
         }
     }
@@ -342,7 +344,14 @@ fn lake(pn: &Panel, ridge: &[Pos2], seconds: f32, ice: bool) {
         let x = W * (1.0 - t / seconds);
         on.line_segment([pn.at(x, END - 5.0), pn.at(x, END)], (1.0, clear(ink, 0.6)));
         if x > 70.0 {
-            pn.text(x, END - 13.0, 11.0, Al::Mid, clear(ink, 0.8), &if step < 1.0 { format!("{t:.1} s ago") } else { format!("{t:.0} s ago") });
+            pn.text(
+                x,
+                END - 13.0,
+                11.0,
+                Al::Mid,
+                clear(ink, 0.8),
+                &if step < 1.0 { format!("{t:.1} s ago") } else { format!("{t:.0} s ago") },
+            );
         }
         t += step;
     }
@@ -575,7 +584,9 @@ fn freeze(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     for k in 0..COUNT_ICE {
         let (cx, cy) = (x + 14.0 + step * (k as f32 + 0.5), y + 54.0);
         let full = ice.get(k).copied().unwrap_or(0.0) > 0.5;
-        let r = pn.touch(("moon", k), pn.rect(cx - step / 2.0, cy - 12.0, step, 24.0), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        let r = pn
+            .touch(("moon", k), pn.rect(cx - step / 2.0, cy - 12.0, step, 24.0), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
         let light = if itself { 1.0 } else { 0.45 };
         pn.circle(cx, cy, 7.4, rgb(0x0a1a23));
         if full {
