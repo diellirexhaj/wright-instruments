@@ -1,8 +1,10 @@
 //! The frame that all plugins share: name, pages, sounds, history, and the plugin's face below.
 
 use super::draw;
-use super::panel::{Al, Link, Memory, Panel};
-use super::theme::{Face, Theme, between, clear, light, rgb, shade};
+use super::light::{self, tone};
+use super::motion::Rest;
+use super::panel::{Al, Link, Memory, Panel, relief};
+use super::theme::{Face, Theme, between, clear, light as bright, rgb, shade};
 use crate::common::C;
 use crate::def::Def;
 use crate::engine::{Family, Spec};
@@ -47,6 +49,7 @@ pub struct Window {
     shared: Arc<Shared>,
     defs: Arc<Vec<Def>>,
     mem: Memory,
+    rest: Rest,
     pub page: Page,
     pub browsing: bool,
     presets: Vec<Card>,
@@ -75,6 +78,7 @@ impl Window {
             shared,
             defs,
             mem: Memory::default(),
+            rest: Rest::default(),
             page: Page::Play,
             browsing: false,
             presets: Vec::new(),
@@ -202,20 +206,24 @@ impl Window {
             self.last = self.snap(link);
         }
         let ctx = ui.ctx().clone();
-        style(&ctx, &self.spec.theme);
+        let th = self.spec.theme.readable();
+        style(&ctx, &th);
         self.computer_keys(&ctx);
         let origin = ui.max_rect().min;
-        let time = ui.input(|i| i.time);
+        let real = ui.input(|i| i.time);
+        let beat = self.rest.begin(&ctx, &self.shared, link, &mut self.mem.frozen);
+        let time = beat.time;
         let size = Self::size(self.spec);
         let (defs, shared) = (self.defs.clone(), self.shared.clone());
         let mut mem = std::mem::take(&mut self.mem);
+        (mem.pause, mem.step, mem.moving) = (beat.dt, beat.step, false);
         let p = ui.painter().clone();
         {
             let mut pn = Panel {
                 p,
                 origin: origin + vec2(0.0, HEAD),
                 size: size - vec2(0.0, HEAD),
-                th: self.spec.theme,
+                th,
                 spec: self.spec,
                 defs: &defs,
                 shared: &shared,
@@ -224,8 +232,13 @@ impl Window {
                 time,
                 ui,
             };
-            let th = pn.th;
-            draw::surface(&pn.p, Rect::from_min_size(origin, size), th.surface, th.back, 1.0);
+            let whole = Rect::from_min_size(origin, size);
+            draw::surface(&pn.p, whole, th.surface, th.back, 1.0);
+            let d = relief(&th);
+            if d > 0.15 {
+                // The light comes from the upper left and does not reach the other corner.
+                draw::corners(&pn.p, whole, [tone(0.05 * d), Color32::TRANSPARENT, Color32::TRANSPARENT, tone(-0.20 * d)]);
+            }
             match self.page {
                 _ if self.browsing => {}
                 Page::Play => (self.spec.face)(&mut pn),
@@ -236,23 +249,11 @@ impl Window {
         }
         {
             let p = ui.painter().clone();
-            let mut pn = Panel {
-                p,
-                origin,
-                size,
-                th: self.spec.theme,
-                spec: self.spec,
-                defs: &defs,
-                shared: &shared,
-                link,
-                mem: &mut mem,
-                time,
-                ui,
-            };
+            let mut pn = Panel { p, origin, size, th, spec: self.spec, defs: &defs, shared: &shared, link, mem: &mut mem, time, ui };
             if self.browsing {
                 self.browser(&mut pn);
             }
-            self.header(&mut pn);
+            self.header(&mut pn, real);
             pn.typing();
         }
         self.mem = mem;
@@ -277,8 +278,7 @@ impl Window {
         if redo {
             self.undo(link, false);
         }
-        // Meters and lamps move all the time.
-        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        self.rest.end(&ctx, ui.layer_id(), &self.shared, self.mem.moving);
     }
 
     fn undo(&mut self, link: &mut dyn Link, back: bool) {
@@ -338,12 +338,24 @@ impl Window {
         });
     }
 
-    fn header(&mut self, pn: &mut Panel) {
+    fn header(&mut self, pn: &mut Panel, now: f64) {
         let th = pn.th;
         let w = pn.size.x;
         let pixel = th.text == Face::Pixel;
         let bar = if th.is_dark() { shade(th.panel, -0.25) } else { shade(th.panel, 0.25) };
         pn.fill(0.0, 0.0, w, HEAD, 0.0, clear(bar, 0.94));
+        let d = relief(&th);
+        if d > 0.15 {
+            // A cover that lies a little higher than the face.
+            draw::down(&pn.p, pn.rect(0.0, 0.0, w, HEAD), tone(0.06 * d), tone(-0.10 * d));
+            pn.fill(0.0, 0.0, w, 1.0, 0.0, tone(0.14 * d));
+            draw::down(
+                &pn.p,
+                pn.rect(0.0, HEAD, w, 3.0 + 5.0 * d),
+                tone(if th.is_dark() { -0.38 } else { -0.13 } * d),
+                Color32::TRANSPARENT,
+            );
+        }
         pn.fill(0.0, HEAD - if pixel { 3.0 } else { 1.0 }, w, if pixel { 3.0 } else { 1.0 }, 0.0, th.line);
         pn.title(18.0, HEAD / 2.0, if pixel { 17.0 } else { 22.0 }, Al::Left, th.ink, self.spec.name);
         let name_w = if pixel {
@@ -409,7 +421,7 @@ impl Window {
         let _ = n;
         if near {
             let text = pn.defs[volume].text(pn.v(volume), pn.defs);
-            pn.text(rx, HEAD - 5.0, 9.5, Al::Mid, th.accent, &text);
+            pn.text(rx, HEAD - 6.0, 10.5, Al::Mid, th.accent, &text);
         }
         rx -= 27.0;
         for k in [3, 2] {
@@ -496,7 +508,13 @@ impl Window {
         let px = x0 + (x1 - x0 - pw).max(0.0) / 2.0;
         let round = if pixel { 0.0 } else { th.round.min(8.0) };
         pn.fill(px, 11.0, pw, HEAD - 22.0, round, between(th.back, if th.is_dark() { Color32::BLACK } else { Color32::WHITE }, 0.4));
+        if d > 0.15 {
+            light::inner_shadow(&pn.p, pn.rect(px, 11.0, pw, HEAD - 22.0), round, 6.0, if th.is_dark() { 0.45 } else { 0.14 });
+        }
         pn.frame(px, 11.0, pw, HEAD - 22.0, round, 1.0, th.line);
+        if d > 0.15 {
+            light::rim(&pn.p, pn.rect(px - 1.0, 10.0, pw + 2.0, HEAD - 20.0), round + 1.0, 1.0, -0.20 * d);
+        }
         for (k, (name, bx, by)) in [("‹", px, -1), ("›", px + pw - 26.0, 1)].into_iter().enumerate() {
             let r = pn.touch(("step", k), pn.rect(bx, 11.0, 26.0, HEAD - 22.0), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             let c = if r.hovered() { th.accent } else { th.dim };
@@ -539,9 +557,9 @@ impl Window {
             let since = Id::unique("message since");
             let (text, at): (String, f64) = pn.ui.data(|d| d.get_temp(since)).unwrap_or_default();
             if text != message {
-                let entry = (message.clone(), pn.time);
+                let entry = (message.clone(), now);
                 pn.ui.data_mut(|d| d.insert_temp(since, entry));
-            } else if pn.time - at > 4.0 && pn.shared.learning.load(Relaxed) < 0 {
+            } else if now - at > 4.0 && pn.shared.learning.load(Relaxed) < 0 {
                 pn.shared.say("");
             }
         }
@@ -706,7 +724,7 @@ impl Window {
                 clear(th.ink, 0.035)
             };
             pn.fill(cx, cy, cw - 6.0, row - 3.0, th.round.min(5.0), fill);
-            let ink = if on { if light(th.accent) > 0.5 { rgb(0x111315) } else { Color32::WHITE } } else { th.ink };
+            let ink = if on { if bright(th.accent) > 0.5 { rgb(0x111315) } else { Color32::WHITE } } else { th.ink };
             let loved = self.favourites.contains(&p.name);
             heart(
                 pn,
