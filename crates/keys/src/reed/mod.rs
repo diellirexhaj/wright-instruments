@@ -12,11 +12,12 @@ mod trims;
 use crate::parts::Thumps;
 use crate::parts::amp::{self, Amp, CABINETS};
 use hands::{BUTTONS, Harmony, Hit, RHYTHM_NAMES, RHYTHMS};
-use reeds::{BUILDS, LOWEST, REGIONS, SIZE, STEELS, STRENGTHS, Shape, waves};
+use reeds::{BUILDS, LOWEST, NOTHING, REGIONS, SIZE, STEELS, STRENGTHS, Shape, Waves, waves};
 use std::sync::Arc;
 use wright_core::face::*;
 use wright_core::{Ctx, Curve, Def, Engine, Event, Io, SLICE, Shared, Spec, Unit, Values, params};
 use wright_dsp::osc::sine;
+use wright_dsp::shelf::Shelf;
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{Pole, Rng, corner, db, mix, span};
 
@@ -266,11 +267,13 @@ struct Squeeze {
     drive: f32,
     past: usize,
     past_wait: f32,
+    tables: Shelf<Waves>,
+    /// The steels of the tongues that sounded in the last slice.
+    heard: u64,
 }
 
 impl Squeeze {
     fn new(rate: f32, _shared: &Arc<Shared>) -> Self {
-        waves();
         Self {
             rate,
             tongues: Vec::with_capacity(MOST),
@@ -316,7 +319,15 @@ impl Squeeze {
             drive: 0.0,
             past: 0,
             past_wait: 0.0,
+            tables: Shelf::new(STEELS.len(), waves),
+            heard: 0,
         }
+    }
+
+    /// Asks for the waves of the instrument that is chosen and of the tongues that sound.
+    fn fetch(&mut self, v: &Values) -> bool {
+        let build = &BUILDS[v.pick(P::MODEL).min(BUILDS.len() - 1)];
+        self.tables.need(self.heard | 1 << build.steel | 1 << build.low_steel)
     }
 
     fn drawn(v: &Values) -> u8 {
@@ -710,6 +721,10 @@ const TURN: f32 = 4_294_967_296.0;
 const CHORD_THIRD: [u8; 10] = [4, 3, 4, 3, 4, 3, 4, 3, 5, 4];
 
 impl Engine for Squeeze {
+    fn ready(&mut self, e: &Event, v: &Values, _: &Ctx) -> bool {
+        !matches!(e, Event::On { .. }) || self.fetch(v)
+    }
+
     fn event(&mut self, e: Event, v: &Values, _ctx: &mut Ctx) {
         match e {
             Event::On { key, ch, vel } => {
@@ -796,7 +811,8 @@ impl Engine for Squeeze {
         self.drones(v);
         let wind = self.squeeze(n, v, ctx);
         let build = &BUILDS[v.pick(P::MODEL).min(BUILDS.len() - 1)];
-        let tables = waves();
+        self.fetch(v);
+        self.heard = 0;
 
         self.vib += v[P::VIB_SPEED] * dt;
         self.vib -= self.vib.floor();
@@ -852,7 +868,11 @@ impl Engine for Squeeze {
             };
             let (l, r) = bus[b].split_at_mut(1);
             let (left, right) = (t.left * t.level, t.right * t.level);
-            let waves: [&[f32; SIZE + 1]; STRENGTHS] = std::array::from_fn(|q| tables.get(t.steel as usize, t.region as usize, q));
+            self.heard |= 1 << t.steel;
+            let waves: [&[f32; SIZE + 1]; STRENGTHS] = match self.tables.get(t.steel as usize) {
+                Some(table) => std::array::from_fn(|q| table.get(t.region as usize, q)),
+                None => [&NOTHING; STRENGTHS],
+            };
             let (mut phase, step) = (t.phase, (step * TURN) as u32);
             const REST: u32 = 32 - SIZE.trailing_zeros();
             for (l, r) in l[0][..n].iter_mut().zip(&mut r[0][..n]) {

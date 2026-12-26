@@ -17,6 +17,7 @@ use wright_core::{Ctx, Def, Engine, Io, ORDER, SLICE, Shared, Spec, Unit, Values
 use wright_dsp::dynamics::squeeze;
 use wright_dsp::realfft::num_complex::{Complex32, Complex64};
 use wright_dsp::stft::{Bins, Stft};
+use wright_dsp::store::Later;
 use wright_dsp::{db, glide, to_db};
 
 mod global {
@@ -346,7 +347,12 @@ struct Band {
     power: [f32; 2],
     usual: f32,
     moved: f32,
-    /// How much of this band's movement applies to each bin, for the spectral kind.
+}
+
+/// What a band of the spectral kind remembers.
+#[derive(Clone)]
+struct Fine {
+    /// How much of the band's movement applies to each bin.
     weights: Vec<f32>,
     weights_for: [f32; 5],
     held: Vec<f32>,
@@ -413,7 +419,9 @@ pub struct Eq {
     long: FirBank,
     /// The kind of phase that is running; a new one waits for its filter.
     phase: usize,
-    stft: Stft,
+    stft: Later<Stft>,
+    /// One for each band up to the last spectral one.
+    fine: Later<Vec<Fine>>,
     spectral: bool,
     counter: f32,
     dirty: bool,
@@ -422,9 +430,10 @@ pub struct Eq {
     auto_now: f32,
     auto_dirty: bool,
     warm: [[f64; 2]; 2],
-    before: Scope,
-    after: Scope,
-    other: Scope,
+    before: Later<Scope>,
+    after: Later<Scope>,
+    /// Only while something is connected to the side input.
+    other: Later<Scope>,
     solo: Cell,
     solo_for: (usize, f32, f32, usize),
     learning: bool,
@@ -465,12 +474,13 @@ impl Eq {
                     power: [0.0; 2],
                     usual: -40.0,
                     moved: 0.0,
-                    weights: vec![0.0; size / 2 + 1],
-                    weights_for: [f32::NAN; 5],
-                    held: vec![0.0; size / 2 + 1],
                 })
                 .collect(),
-            stft: Stft::new(size, 4, 4, 2),
+            stft: Later::new(|size| Stft::new(size, 4, 4, 2)),
+            fine: Later::new(move |bands| {
+                let one = Fine { weights: vec![0.0; size / 2 + 1], weights_for: [f32::NAN; 5], held: vec![0.0; size / 2 + 1] };
+                vec![one; bands]
+            }),
             spectral: false,
             counter: 0.0,
             dirty: true,
@@ -479,9 +489,9 @@ impl Eq {
             auto_now: 0.0,
             auto_dirty: true,
             warm: [[0.0; 2]; 2],
-            before: Scope::new(rate, 0),
-            after: Scope::new(rate, 1),
-            other: Scope::new(rate, 2),
+            before: Later::new(move |_| Scope::new(rate, 0)),
+            after: Later::new(move |_| Scope::new(rate, 1)),
+            other: Later::new(move |_| Scope::new(rate, 2)),
             solo: Cell::default(),
             solo_for: (0, 0.0, 0.0, 0),
             learning: false,
@@ -652,7 +662,7 @@ impl Band {
 }
 
 /// Turns single partials down (or up) that stand out within a band.
-fn partials(bands: &mut [Band], bins: &mut [Bins], v: &Values, rate: f32, hop: usize, ctx: &Ctx) {
+fn partials(bands: &[Band], fine: &mut [Fine], bins: &mut [Bins], v: &Values, rate: f32, hop: usize, ctx: &Ctx) {
     let (own, side) = bins.split_at_mut(2);
     let [left, right] = own else { return };
     let count = left.len();
@@ -660,7 +670,7 @@ fn partials(bands: &mut [Band], bins: &mut [Bins], v: &Values, rate: f32, hop: u
     let scale = 2.0 / (std::f32::consts::FRAC_2_PI * size as f32);
     let per_bin = rate / size as f32;
     let mut show = [0f32; DOTS];
-    for (k, band) in bands.iter_mut().enumerate() {
+    for (k, (band, fine)) in bands.iter().zip(fine).enumerate() {
         let get = |b: B| v[at(k, b)];
         let range = get(B::DYN);
         let p = band.plan;
@@ -668,12 +678,12 @@ fn partials(bands: &mut [Band], bins: &mut [Bins], v: &Values, rate: f32, hop: u
             continue;
         }
         let now = [p.shape as usize as f32, p.freq, p.q, p.slope as f32, 0.0];
-        if now != band.weights_for {
-            band.weights_for = now;
+        if now != fine.weights_for {
+            fine.weights_for = now;
             let mut one = p;
             one.gain = 0.0;
             let c = one.chain(6.0);
-            for (i, w) in band.weights.iter_mut().enumerate() {
+            for (i, w) in fine.weights.iter_mut().enumerate() {
                 let g = 10.0 * c.power((i.max(1) as f32 * per_bin) as f64).log10() / 6.0;
                 *w = (g as f32).clamp(0.0, 1.0);
             }
@@ -696,7 +706,7 @@ fn partials(bands: &mut [Band], bins: &mut [Bins], v: &Values, rate: f32, hop: u
         // A running mean over about two thirds of an octave says what is usual around a partial.
         let (mut sum, mut lo, mut hi) = (0f32, 0usize, 0usize);
         for i in 0..count {
-            let w = band.weights[i];
+            let w = fine.weights[i];
             let (a, b) = ((i as f32 * 0.8) as usize, ((i as f32 * 1.25) as usize + 2).min(count));
             while hi < b {
                 sum += level(hi, left, right);
@@ -714,12 +724,12 @@ fn partials(bands: &mut [Band], bins: &mut [Bins], v: &Values, rate: f32, hop: u
                 let line = if auto { to_level((sum / (hi - lo).max(1) as f32).max(0.0)) + 5.5 } else { threshold };
                 (-squeeze(here, line, ratio, 4.0)).min(range.abs()) * w
             };
-            let h = &mut band.held[i];
+            let h = &mut fine.held[i];
             *h += (wanted - *h) * if wanted > *h { up } else { down };
         }
         let sign = range.signum();
         for i in 0..count {
-            let h = &band.held;
+            let h = &fine.held;
             let g = sign * 0.25 * (h[i.saturating_sub(1)] + 2.0 * h[i] + h[(i + 1).min(count - 1)]);
             if g == 0.0 {
                 continue;
@@ -739,7 +749,7 @@ fn partials(bands: &mut [Band], bins: &mut [Bins], v: &Values, rate: f32, hop: u
         }
         for (j, x) in show.iter_mut().enumerate() {
             let i = ((dot_hz(j as f32) / per_bin) as usize).min(count - 1);
-            *x += sign * band.held[i];
+            *x += sign * fine.held[i];
         }
     }
     for (j, x) in show.iter().enumerate() {
@@ -763,6 +773,16 @@ impl Engine for Eq {
 
         // The kind of phase changes when its filter is there.
         let (phase, detail) = (v.pick(P::PHASE), v.pick(P::DETAIL));
+        if phase == 1 || self.phase == 1 {
+            self.short.need(512 * times(rate));
+        } else {
+            self.short.rest();
+        }
+        if phase == 2 || self.phase == 2 {
+            self.long.need(if phase == 2 { long_len(detail, rate) } else { 1 });
+        } else {
+            self.long.rest();
+        }
         let ready = match phase {
             1 => self.short.ready(),
             2 => self.long.ready() && self.long.len() == long_len(detail, rate),
@@ -777,7 +797,21 @@ impl Engine for Eq {
             }
         }
         self.prepare(v, ctx);
-        let spectral = (0..BANDS).any(|k| v.on(at(k, B::ON)) && v.on(at(k, B::SPECTRAL)) && v[at(k, B::DYN)] != 0.0);
+        let last = (0..BANDS).rev().find(|k| v.on(at(*k, B::ON)) && v.on(at(*k, B::SPECTRAL)) && v[at(*k, B::DYN)] != 0.0);
+        let spectral = last.is_some();
+        if let Some(k) = last {
+            self.stft.need(2048 * times(rate));
+            self.fine.need_room(k + 1, |old, new| {
+                for (old, new) in old.iter().zip(new) {
+                    new.weights.copy_from_slice(&old.weights);
+                    new.held.copy_from_slice(&old.held);
+                    new.weights_for = old.weights_for;
+                }
+            });
+        } else {
+            self.stft.rest();
+            self.fine.rest();
+        }
         self.since += 1;
         let was = ctx.ordered();
         let changed = [phase as f32, detail as f32, spectral as u8 as f32] != [was[1], was[2], was[3]];
@@ -793,12 +827,21 @@ impl Engine for Eq {
         // Displays, and learning for the match.
         let probes = &ctx.shared.probe;
         let learn = probes[cell::LEARN].get() > 0.5;
+        self.before.show(ctx.watched() || learn);
+        self.after.show(ctx.watched());
+        self.other.show(io.side.is_some() && (ctx.watched() || learn));
         if learn && !self.learning {
-            self.before.forget();
-            self.other.forget();
+            for s in [&mut self.before, &mut self.other].into_iter().filter_map(Later::get) {
+                s.forget();
+            }
         }
         self.learning = learn;
-        (self.before.adding, self.other.adding) = (learn, learn && io.side.is_some());
+        if let Some(b) = self.before.get() {
+            b.adding = learn;
+        }
+        if let Some(o) = self.other.get() {
+            o.adding = learn && io.side.is_some();
+        }
         let fall = [0.5, 1.2, 3.0][v.pick(P::SPEED).min(2)];
         let publish = |s: &mut Scope, x: &[[f64; 2]], to: usize, mean: usize| {
             s.fall = fall;
@@ -816,9 +859,13 @@ impl Engine for Eq {
                 }
             }
         };
-        publish(&mut self.before, buf, cell::IN, cell::MEAN);
-        if io.side.is_some() {
-            publish(&mut self.other, side, cell::SIDE, cell::MEAN_SIDE);
+        if let Some(b) = self.before.get() {
+            publish(b, buf, cell::IN, cell::MEAN);
+        }
+        if io.side.is_some()
+            && let Some(o) = self.other.get()
+        {
+            publish(o, side, cell::SIDE, cell::MEAN_SIDE);
         }
         probes[cell::SIDE_ON].set(io.side.is_some() as u8 as f32);
 
@@ -835,16 +882,19 @@ impl Engine for Eq {
             }
         }
 
-        if spectral {
-            let hop = self.stft.hop();
-            let bands = &mut self.bands;
+        let mut late = 0;
+        if spectral && let (Some(stft), Some(fine)) = (self.stft.get(), self.fine.get()) {
+            late = stft.latency();
+            let hop = stft.hop();
+            let bands = &self.bands;
             for (x, s) in buf.iter_mut().zip(side) {
                 let mut out = [0f32; 2];
-                self.stft
-                    .tick(&[x[0] as f32, x[1] as f32, s[0] as f32, s[1] as f32], &mut out, |bins| partials(bands, bins, v, rate, hop, ctx));
+                stft.tick(&[x[0] as f32, x[1] as f32, s[0] as f32, s[1] as f32], &mut out, |bins| {
+                    partials(bands, fine, bins, v, rate, hop, ctx)
+                });
                 *x = [out[0] as f64, out[1] as f64];
             }
-        } else if self.spectral {
+        } else if self.spectral && !spectral {
             for j in 0..DOTS {
                 ctx.probe(cell::MOVED + j, 0.0);
             }
@@ -919,9 +969,11 @@ impl Engine for Eq {
             2 => FirBank::latency(LONG, self.long.len()),
             _ => 0,
         };
-        self.lag.need(filter + if spectral { self.stft.latency() } else { 0 });
+        self.lag.need(filter + late);
         self.lag.run(buf);
-        publish(&mut self.after, buf, cell::OUT, 0);
+        if let Some(a) = self.after.get() {
+            publish(a, buf, cell::OUT, 0);
+        }
         ctx.probe(cell::AUTO, self.auto_now);
         ctx.probe(cell::NEED, self.lag.latency() as f32);
         ctx.probe(cell::TOLD, self.lag.told() as f32);

@@ -12,6 +12,7 @@ use std::any::Any;
 use std::sync::Arc;
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Io, ORDER, SLICE, Shared, Spec, Values};
+use wright_dsp::store::Later;
 use wright_dsp::{Rng, db, glide, to_db};
 
 pub const STYLES: &[&str] = &["Clear", "Punch", "Open", "Even", "Loud", "Dense", "Glue", "Safe"];
@@ -175,7 +176,8 @@ pub struct Limit {
     rate: f32,
     lag: Lag,
     log2: usize,
-    overs: Vec<[Over; 2]>,
+    /// For the inner rate (size - 1).
+    overs: Later<[Over; 2]>,
     detour: Detour,
     limiter: Limiter,
     rounding: Rounding,
@@ -213,7 +215,7 @@ impl Limit {
             rate,
             lag: Lag::new(Limiter::latency(rate) + Over::latency(log2)),
             log2,
-            overs: (0..=crate::kit::over::MOST).map(|k| std::array::from_fn(|_| Over::new(k))).collect(),
+            overs: Later::new(|k| std::array::from_fn(|_| Over::new(k - 1))),
             limiter: Limiter::new(rate),
             detour: Detour::default(),
             rounding: Rounding { rng: Rng::new(77), past: [[0.0; 9]; 2] },
@@ -243,6 +245,9 @@ impl Engine for Limit {
         let mut order = [0.0; ORDER];
         order[0] = over as f32 - USUAL as f32;
         ctx.order(order);
+        // The old one works on until the new one is there.
+        self.overs.need(over + 1);
+        let over = self.overs.size().max(1) - 1;
         if over != self.log2 {
             self.log2 = over;
             self.detour.restart();
@@ -281,7 +286,9 @@ impl Engine for Limit {
                 }
             }
         });
-        self.detour.run(&mut self.overs[over], over, &mut a[..n], &mut b[..n], work);
+        if let Some(overs) = self.overs.get() {
+            self.detour.run(overs, over, &mut a[..n], &mut b[..n], work);
+        }
 
         // ---- limiter ----
         let mut buf = [[0f64; 2]; SLICE];

@@ -4338,6 +4338,7 @@ dependencies = [
  "rfd",
  "serde_json",
  "wright-dsp",
+ "wright-same",
 ]
 
 [[package]]
@@ -4394,6 +4395,19 @@ dependencies = [
  "egui",
  "wright-core",
  "wright-dsp",
+]
+
+[[package]]
+name = "wright-same"
+version = "0.1.1"
+dependencies = [
+ "egui",
+ "once_cell",
+ "raw-window-handle",
+ "serde_core",
+ "syn 3.0.10",
+ "thiserror 2.0.24",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -164,7 +164,7 @@ struct Voice {
     delay: i64,
     ear: Ear,
     tapes: [Tape; 2],
-    sinc: Sinc,
+    sinc: Arc<Sinc>,
     cycles: Cycles,
     singer: Singer,
     splicer: Splicer,
@@ -203,6 +203,12 @@ struct Voice {
 const DRAWN: usize = 16_384;
 const AHEAD: f32 = 0.005;
 
+impl Drop for Voice {
+    fn drop(&mut self) {
+        track::leave(&self.track);
+    }
+}
+
 impl Voice {
     fn new(rate: f32, shared: &Arc<Shared>) -> Self {
         let live = shared.array(PATH).and_then(|t| t.first().copied()).unwrap_or(0.0) > 0.5;
@@ -212,7 +218,7 @@ impl Voice {
             delay: (rate * if live { 0.003 } else { 0.029 }) as i64,
             ear: Ear::new(rate, 55.0, 1400.0),
             tapes: [Tape::new((rate * 0.2) as usize), Tape::new((rate * 0.2) as usize)],
-            sinc: Sinc::default(),
+            sinc: Sinc::shared(),
             cycles: Cycles::new(rate),
             singer: Singer::new(rate),
             splicer: Splicer::new(rate),

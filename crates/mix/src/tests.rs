@@ -5,6 +5,8 @@ mod comp;
 mod eq;
 mod limit;
 mod master;
+mod sounds;
+mod sources;
 
 use wright_core::harness::{Rig, Sound, music};
 

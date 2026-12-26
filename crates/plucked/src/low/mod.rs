@@ -25,6 +25,7 @@ use wright_core::{Ctx, Curve, Def, Engine, Event, Io, SLICE, Spec, Unit, Values,
 use wright_dsp::convolver::Convolver;
 use wright_dsp::filters::{Biquad, Coeffs};
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::is_live;
 use wright_dsp::{Rng, db, mix};
 
 const AMPS: &[&str] = &["Bass stack", "Studio combo", "British bass", "Transistor", "Modern drive"];
@@ -167,15 +168,26 @@ pub const SPEC: Spec = Spec {
 struct Boxes {
     wood: Wood,
     cab: Convolver,
+    /// What it was made for. The last number says whether the wood is there.
+    order: [f32; 12],
 }
+
+/// A tied note stays on its string and may be a whole reach below the one that sounds.
+fn below(v: &Values) -> f32 {
+    if v[P::LEGATO] > 0.0 { (-v[P::REACH].max(0.0) / 12.0).exp2() } else { 1.0 }
+}
+
+/// No boxes have been built yet.
+const NOTHING: [f32; 12] = [f32::NAN; 12];
 
 fn build(o: &[f32; 12], rate: f32) -> Boxes {
     let b = &BASSES[(o[0] as usize).min(BASSES.len() - 1)];
     let place = Place { size: 1.0, bright: o[1], ring: 1.0, mic: o[2] as usize, distance: o[3], width: 0.5, seed: o[0] as u32 + 40 };
     let spot = Spot { mic: o[5] as usize, off: o[6] as f64, far: o[7] as f64, horn: o[8] as f64 };
     Boxes {
-        wood: Wood::new(&b.body, &place, rate),
+        wood: if o[11] > 0.0 { Wood::new(&b.body, &place, rate) } else { Wood::none() },
         cab: Convolver::new(&cab::response(&cab::BASS[(o[4] as usize).min(CABS.len() - 1)], &spot, rate)),
+        order: *o,
     }
 }
 
@@ -246,6 +258,8 @@ struct Bassist {
     seen: u32,
     // Sound
     boxes: Boxes,
+    /// Whether anybody listens to the wood, or did since it was silent.
+    air: bool,
     noises: Noises,
     rng: Rng,
     coil: Biquad,
@@ -264,7 +278,7 @@ struct Bassist {
 impl Bassist {
     fn new(rate: f32) -> Self {
         let course = |s: u32| Course {
-            strand: Strand::new(rate, 17.0, 60 + s),
+            strand: Strand::new(rate, 200.0, 60 + s),
             finger: Finger::default(),
             set: Set { freq: 55.0, low: 1.0, high: 0.5, stiff: 0.0, apart: 0.0, longer: 1.0 },
             state: State::Lifted,
@@ -299,7 +313,8 @@ impl Bassist {
             lift_in: -1.0,
             playing: None,
             seen: 0,
-            boxes: Boxes { wood: Wood::none(), cab: Convolver::new(&[1.0]) },
+            boxes: Boxes { wood: Wood::none(), cab: Convolver::new(&[1.0]), order: NOTHING },
+            air: true,
             noises: Noises::new(rate, 31),
             rng: Rng::new(23),
             coil: flat,
@@ -329,6 +344,9 @@ impl Bassist {
         for (c, o) in self.courses.iter_mut().zip(open) {
             c.there = o >= 0;
             c.finger.open = ctx.tuning.at(o.max(0) as f32);
+            if c.there {
+                c.strand.room(c.finger.open.min(c.finger.base) * below(v));
+            }
         }
         let changed = ctx.shared.changed.load(Relaxed);
         if changed != self.seen {
@@ -731,7 +749,31 @@ fn own_line(table: &[f32; grooves::STEPS * 2], n: usize, beats: f32) -> Line {
     line
 }
 
+/// The room it stands in.
+fn hall(v: &Values) -> Room {
+    let size = v[P::ROOM_SIZE];
+    Room {
+        size: 0.12 + 0.9 * size,
+        decay: 0.25 * 8f32.powf(size),
+        predelay: 0.004 + 0.02 * size,
+        damp: 4200.0,
+        low: 220.0,
+        early: 0.6,
+        ..Room::default()
+    }
+}
+
 impl Engine for Bassist {
+    fn ready(&mut self, e: &Event, v: &Values, ctx: &Ctx) -> bool {
+        if !matches!(e, Event::On { .. }) {
+            return true;
+        }
+        self.prepare(v, ctx);
+        let wood = !self.air || self.boxes.order[11] > 0.0 || !is_live();
+        // Every string asks, also when one before it has to wait.
+        self.courses.iter_mut().filter(|c| c.there).fold(wood, |all, c| all & c.strand.room(c.finger.open.min(c.finger.base) * below(v)))
+    }
+
     fn event(&mut self, e: Event, v: &Values, ctx: &mut Ctx) {
         self.prepare(v, ctx);
         let lines = v.pick(P::MODE) == 1;
@@ -826,6 +868,8 @@ impl Engine for Bassist {
         let n = io.l.len();
         let rate = self.rate;
         self.prepare(v, ctx);
+        let air = v[P::AIR] * self.b.air;
+        self.air = air > 0.0 || (self.air && self.rest < rate as u32);
         ctx.order([
             v[P::BASS],
             v[P::BRIGHT],
@@ -838,7 +882,7 @@ impl Engine for Bassist {
             v[P::HORN],
             0.0,
             0.0,
-            0.0,
+            self.air as u8 as f32,
         ]);
         let lines = v.pick(P::MODE) == 1;
         if !lines && self.chord.is_some() {
@@ -938,6 +982,12 @@ impl Engine for Bassist {
         ctx.probe(24, SWITCHED.iter().position(|a| *a == self.art).unwrap_or(0) as f32);
         ctx.probe(25, if self.vary == usize::MAX { v[P::VARY] } else { self.vary as f32 });
         if self.rest > (rate * 2.0) as u32 {
+            // The next note finds its room ready.
+            if v[P::ROOM] > 0.0 {
+                self.space.keep(&hall(v))
+            } else {
+                self.space.rest()
+            }
             return;
         }
 
@@ -1012,15 +1062,13 @@ impl Engine for Bassist {
             }
         }
         let level = db(v[P::LEVEL]);
-        let air = v[P::AIR] * self.b.air;
         let (mut l, mut r) = ([0f64; SLICE], [0f64; SLICE]);
-        if air > 0.0 {
+        // Before the first boxes come, the strings are heard as they are.
+        if air > 0.0 && self.boxes.order[11] != 0.0 {
             for i in 0..n {
                 l[i] = (wood[i] * air) as f64;
-                r[i] = l[i];
             }
-            self.boxes.wood.0[0].process(&mut l[..n]);
-            self.boxes.wood.0[1].process(&mut r[..n]);
+            self.boxes.wood.process(&mut l[..n], &mut r[..n]);
         }
         let (mut a, mut b) = ([0f32; SLICE], [0f32; SLICE]);
         for i in 0..n {
@@ -1031,28 +1079,26 @@ impl Engine for Bassist {
         }
         let room = v[P::ROOM];
         if room > 0.0 {
-            let size = v[P::ROOM_SIZE];
-            let what = Room {
-                size: 0.12 + 0.9 * size,
-                decay: 0.25 * 8f32.powf(size),
-                predelay: 0.004 + 0.02 * size,
-                damp: 4200.0,
-                low: 220.0,
-                early: 0.6,
-                ..Room::default()
-            };
-            self.space.process(&mut a[..n], &mut b[..n], &what);
+            self.space.process(&mut a[..n], &mut b[..n], &hall(v));
             for i in 0..n {
                 io.l[i] += a[i] * room;
                 io.r[i] += b[i] * room;
             }
+        } else {
+            self.space.rest();
         }
     }
 
     fn receive(&mut self, new: Box<dyn Any + Send>) -> Option<Box<dyn Any + Send>> {
         // Swapped inside its box: the sound must neither ask for memory nor give it back.
         let mut new = new.downcast::<Boxes>().ok()?;
-        std::mem::swap(&mut self.boxes, &mut *new);
+        if new.order[..11] == self.boxes.order[..11] {
+            // Only the wood came or went; the cabinet goes on sounding.
+            std::mem::swap(&mut self.boxes.wood, &mut new.wood);
+            std::mem::swap(&mut self.boxes.order, &mut new.order);
+        } else {
+            std::mem::swap(&mut self.boxes, &mut *new);
+        }
         Some(new)
     }
 }

@@ -1,8 +1,9 @@
 //! The pipes: what kinds of stops there are, how each of them sounds from its lowest to its
 //! highest pipe, and the waves calculated from that.
 
-use std::sync::OnceLock;
+use std::sync::Arc;
 use wright_dsp::osc::sine;
+use wright_dsp::store::Pool;
 
 /// How a pipe speaks.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -216,14 +217,15 @@ pub const LOWEST: f32 = 12.0;
 
 /// The deep part of the spectrum and the rest of it side by side, so that one look into memory
 /// brings both, and one more point so that reading between two points needs no care at the end.
+/// All regions of one tone.
 pub struct Waves(Vec<[f32; 2]>);
 
-static NOTHING: [[f32; 2]; SIZE + 1] = [[0.0; 2]; SIZE + 1];
+pub static NOTHING: [[f32; 2]; SIZE + 1] = [[0.0; 2]; SIZE + 1];
 
 impl Waves {
     #[inline]
-    pub fn get(&self, tone: usize, region: usize) -> &[[f32; 2]; SIZE + 1] {
-        let at = (tone * REGIONS + region) * (SIZE + 1);
+    pub fn get(&self, region: usize) -> &[[f32; 2]; SIZE + 1] {
+        let at = region * (SIZE + 1);
         self.0.get(at..).and_then(|x| x.first_chunk()).unwrap_or(&NOTHING)
     }
 }
@@ -249,44 +251,43 @@ pub fn partial(t: &Tone, n: usize, hz: f32) -> f32 {
     level - 6.0 * (nf * hz / 7500.0).powi(2).min(9.0) + 1.2 * ((nf * 2.4 + t.fall).sin())
 }
 
-pub fn waves() -> &'static Waves {
-    static WAVES: OnceLock<Waves> = OnceLock::new();
-    WAVES.get_or_init(|| {
-        let all = TONES.len() * REGIONS * (SIZE + 1);
-        let mut out = vec![[0f32; 2]; all];
-        let circle: Vec<f32> = (0..SIZE).map(|k| sine(k as f32 / SIZE as f32)).collect();
-        for (k, t) in TONES.iter().enumerate() {
-            for region in 0..REGIONS {
-                // Made for the highest pipe that uses it, so that nothing folds back.
-                let hz = wright_dsp::hz(LOWEST + 6.0 * region as f32 + 3.0);
-                let most = ((17_000.0 / (hz * 1.19)) as usize).clamp(1, SIZE / 3);
-                let at = (k * REGIONS + region) * (SIZE + 1);
-                let mut power = 0f32;
-                for n in 1..=most {
-                    let a = wright_dsp::db(partial(t, n, hz));
-                    if a < 3e-5 {
-                        continue;
-                    }
-                    power += a * a;
-                    // The first partials belong to the body, then it goes over into the edge.
-                    let deep =
-                        if t.kind == Kind::Reed { 1.0 / (1.0 + (n as f32 / 4.0).powi(2)) } else { 1.0 / (1.0 + (n as f32 / 1.8).powi(3)) };
-                    // Reeds beat once in each turn: their partials start together.
-                    let turn = if t.kind == Kind::Reed { 0.25 } else { ((n * n * 7) % 16) as f32 / 16.0 };
-                    let shift = (turn * SIZE as f32) as usize;
-                    for (i, x) in out[at..at + SIZE].iter_mut().enumerate() {
-                        let y = a * circle[(i * n + shift) % SIZE];
-                        x[0] += y * deep;
-                        x[1] += y * (1.0 - deep);
-                    }
-                }
-                let scale = 0.7 / (0.5 * power).sqrt().max(1e-6);
-                out[at..at + SIZE].iter_mut().flatten().for_each(|x| *x *= scale);
-                out[at + SIZE] = out[at];
+/// The waves of a tone. Organs that sound at the same time read the same ones.
+pub fn waves(tone: usize) -> Arc<Waves> {
+    static ALL: Pool<usize, Waves> = Pool::new();
+    ALL.get(tone, || calculate(&TONES[tone]))
+}
+
+fn calculate(t: &Tone) -> Waves {
+    let mut out = vec![[0f32; 2]; REGIONS * (SIZE + 1)];
+    let circle: Vec<f32> = (0..SIZE).map(|k| sine(k as f32 / SIZE as f32)).collect();
+    for region in 0..REGIONS {
+        // Made for the highest pipe that uses it, so that nothing folds back.
+        let hz = wright_dsp::hz(LOWEST + 6.0 * region as f32 + 3.0);
+        let most = ((17_000.0 / (hz * 1.19)) as usize).clamp(1, SIZE / 3);
+        let at = region * (SIZE + 1);
+        let mut power = 0f32;
+        for n in 1..=most {
+            let a = wright_dsp::db(partial(t, n, hz));
+            if a < 3e-5 {
+                continue;
+            }
+            power += a * a;
+            // The first partials belong to the body, then it goes over into the edge.
+            let deep = if t.kind == Kind::Reed { 1.0 / (1.0 + (n as f32 / 4.0).powi(2)) } else { 1.0 / (1.0 + (n as f32 / 1.8).powi(3)) };
+            // Reeds beat once in each turn: their partials start together.
+            let turn = if t.kind == Kind::Reed { 0.25 } else { ((n * n * 7) % 16) as f32 / 16.0 };
+            let shift = (turn * SIZE as f32) as usize;
+            for (i, x) in out[at..at + SIZE].iter_mut().enumerate() {
+                let y = a * circle[(i * n + shift) % SIZE];
+                x[0] += y * deep;
+                x[1] += y * (1.0 - deep);
             }
         }
-        Waves(out)
-    })
+        let scale = 0.7 / (0.5 * power).sqrt().max(1e-6);
+        out[at..at + SIZE].iter_mut().flatten().for_each(|x| *x *= scale);
+        out[at + SIZE] = out[at];
+    }
+    Waves(out)
 }
 
 /// How far a row of a mixture has gone back at this key, in semitones. `key` counts from the
@@ -310,10 +311,10 @@ mod tests {
 
     #[test]
     fn waves_are_even_and_finite() {
-        let w = waves();
         for tone in 0..TONES.len() {
+            let w = waves(tone);
             for region in 0..REGIONS {
-                let a = w.get(tone, region);
+                let a = w.get(region);
                 let rms = (a.iter().map(|x| (x[0] + x[1]).powi(2)).sum::<f32>() / SIZE as f32).sqrt();
                 assert!((0.6..0.8).contains(&rms), "{tone} {region}: {rms}");
                 assert_eq!(a[0], a[SIZE]);

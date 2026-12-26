@@ -1,6 +1,8 @@
 //! The last moments of a sound, readable at any place between two samples.
 
 use std::f32::consts::PI;
+use std::sync::Arc;
+use wright_dsp::store::Pool;
 
 /// Samples that one reading looks at.
 pub const TAPS: usize = 16;
@@ -40,6 +42,12 @@ impl Default for Sinc {
 }
 
 impl Sinc {
+    /// The weights for everybody who reads.
+    pub fn shared() -> Arc<Self> {
+        static ALL: Pool<(), Sinc> = Pool::new();
+        ALL.get((), Sinc::default)
+    }
+
     /// The table for reading at this speed.
     pub fn choose(speed: f32) -> usize {
         let top = 1.0 / speed.max(1e-3);

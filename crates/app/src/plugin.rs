@@ -98,6 +98,8 @@ impl Plugin {
             run.set(i, self.norm(i));
         }
         run.jump();
+        // The memory that the first notes need is there before the sound starts.
+        run.prepare();
         run
     }
 

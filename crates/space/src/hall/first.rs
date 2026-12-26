@@ -7,7 +7,7 @@ use crate::kit::Ring;
 use wright_core::SLICE;
 use wright_dsp::{Pole, Rng, corner, mix};
 
-const SOUND: f32 = 343.0;
+pub const SOUND: f32 = 343.0;
 const MOST: usize = 72;
 
 #[derive(Clone, Copy, Debug, Default)]

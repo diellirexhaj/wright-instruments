@@ -2,7 +2,9 @@
 //! without latency, the rest in large ones, which costs a fraction of small blocks all the way.
 
 use std::f32::consts::TAU;
-use wright_dsp::convolver::Convolver;
+use std::sync::Arc;
+use wright_dsp::convolver::{Convolver, Mark, mark};
+use wright_dsp::store::Pool;
 
 const BLOCK: usize = 1024;
 const SIZE: usize = 2 * BLOCK;
@@ -65,8 +67,8 @@ type Half = [Vec<f32>; 4];
 
 pub struct Pair {
     head: [Convolver; 2],
-    fourier: Fourier,
-    taps: Vec<Half>,
+    fourier: Arc<Fourier>,
+    taps: Arc<Vec<Half>>,
     past: Vec<Half>,
     newest: usize,
     /// The block before and the one that is being filled.
@@ -87,24 +89,30 @@ impl Pair {
     /// instant.
     pub fn new(ir: &[Vec<f32>; 2], turn: usize) -> Self {
         let short = |k: usize| Convolver::new(&ir[k][..ir[k].len().min(BLOCK)]);
-        let fourier = Fourier::new();
+        static ALL: Pool<(), Fourier> = Pool::new();
+        let fourier = ALL.get((), Fourier::new);
         let (mut re, mut im) = (vec![0.0; SIZE], vec![0.0; SIZE]);
-        let mut taps = Vec::new();
-        let mut at = BLOCK;
-        while at < ir[0].len() {
-            re.fill(0.0);
-            im.fill(0.0);
-            let n = BLOCK.min(ir[0].len() - at);
-            for i in 0..n {
-                re[i] = ir[0][at + i] / SIZE as f32;
-                im[i] = ir[1][at + i] / SIZE as f32;
+        // Instruments with the same body read the same table.
+        static BODIES: Pool<[Mark; 2], Vec<Half>> = Pool::new();
+        let taps = BODIES.get([mark(&ir[0]), mark(&ir[1])], || {
+            let mut taps = Vec::new();
+            let mut at = BLOCK;
+            while at < ir[0].len() {
+                re.fill(0.0);
+                im.fill(0.0);
+                let n = BLOCK.min(ir[0].len() - at);
+                for i in 0..n {
+                    re[i] = ir[0][at + i] / SIZE as f32;
+                    im[i] = ir[1][at + i] / SIZE as f32;
+                }
+                fourier.run(&mut re, &mut im);
+                let mut part = half();
+                split(&re, &im, &mut part);
+                taps.push(part);
+                at += BLOCK;
             }
-            fourier.run(&mut re, &mut im);
-            let mut part = half();
-            split(&re, &im, &mut part);
-            taps.push(part);
-            at += BLOCK;
-        }
+            taps
+        });
         Self {
             head: [short(0), short(1)],
             past: taps.iter().map(|_| half()).collect(),

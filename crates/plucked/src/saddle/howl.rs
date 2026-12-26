@@ -3,6 +3,7 @@
 
 use wright_dsp::filters::{Biquad, Coeffs};
 use wright_dsp::stft::Stft;
+use wright_dsp::store::Later;
 use wright_dsp::to_db;
 
 pub const NOTCHES: usize = 6;
@@ -26,11 +27,16 @@ pub struct Notch {
     quiet: u32,
 }
 
+/// Only there while somebody asks for the guard.
+struct Ear {
+    stft: Stft,
+    level: Vec<f32>,
+}
+
 pub struct Guard {
     rate: f32,
     size: usize,
-    stft: Stft,
-    level: Vec<f32>,
+    ear: Later<Ear>,
     tracks: [Track; TRACKS],
     pub notches: [Notch; NOTCHES],
     filters: [Biquad; NOTCHES],
@@ -53,8 +59,7 @@ impl Guard {
         Self {
             rate,
             size,
-            stft: Stft::new(size, 4, 1, 0),
-            level: vec![0.0; size / 2 + 1],
+            ear: Later::new(|size| Ear { stft: Stft::new(size, 4, 1, 0), level: vec![0.0; size / 2 + 1] }),
             tracks: [Track::default(); TRACKS],
             notches: [Notch::default(); NOTCHES],
             filters: [Biquad::new(Coeffs::UNITY); NOTCHES],
@@ -67,12 +72,17 @@ impl Guard {
         self.notches = [Notch::default(); NOTCHES];
     }
 
+    /// Nobody asks for it in this slice.
+    pub fn rest(&mut self) {
+        self.ear.rest();
+    }
+
     #[inline]
     pub fn listen(&mut self, x: f32, m: &Manner) {
-        let level = &mut self.level;
+        let Some(Ear { stft, level }) = self.ear.need(self.size) else { return };
         let gain = 4.0 / self.size as f32;
         let mut new = false;
-        self.stft.tick(&[x], &mut [], |bins| {
+        stft.tick(&[x], &mut [], |bins| {
             for (l, b) in level.iter_mut().zip(&bins[0]) {
                 *l = to_db(b.norm() * gain * 0.785);
             }
@@ -84,23 +94,24 @@ impl Guard {
     }
 
     fn look(&mut self, m: &Manner) {
+        let Some(Ear { stft, level }) = self.ear.peek() else { return };
         let step = self.rate / self.size as f32;
-        let per_second = self.rate / self.stft.hop() as f32;
+        let per_second = self.rate / stft.hop() as f32;
         for t in &mut self.tracks {
             t.missed += 1;
         }
-        let last = ((7000.0 / step) as usize).min(self.level.len() - 12);
+        let last = ((7000.0 / step) as usize).min(level.len() - 12);
         for k in ((55.0 / step) as usize).max(3)..last {
-            let y = self.level[k];
-            if y < -58.0 || y < self.level[k - 1] || y <= self.level[k + 1] {
+            let y = level[k];
+            if y < -58.0 || y < level[k - 1] || y <= level[k + 1] {
                 continue;
             }
             // A pure tone stands alone.
-            let around = 0.25 * (self.level[k.saturating_sub(4)] + self.level[k + 4] + self.level[k.saturating_sub(5)] + self.level[k + 5]);
+            let around = 0.25 * (level[k.saturating_sub(4)] + level[k + 4] + level[k.saturating_sub(5)] + level[k + 5]);
             if y < around + 16.0 {
                 continue;
             }
-            let (a, b, c) = (self.level[k - 1], y, self.level[k + 1]);
+            let (a, b, c) = (level[k - 1], y, level[k + 1]);
             let freq = (k as f32 + 0.5 * (a - c) / (a - 2.0 * b + c).min(-1e-3)) * step;
             let near = |t: &Track| t.age > 0 && (t.freq / freq - 1.0).abs() < 0.02 + 0.6 * step / freq;
             if let Some(t) = self.tracks.iter_mut().find(|t| near(t)) {

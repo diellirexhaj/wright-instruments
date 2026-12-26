@@ -87,7 +87,7 @@ fn shaped(name: &str) -> f32 {
 }
 
 pub fn all() -> Vec<Preset> {
-    [choirs(), strings(), glass(), pulses(), keys(), drones(), dark(), weather()].concat()
+    together([choirs(), strings(), glass(), pulses(), keys(), drones(), dark(), weather(), more()].concat())
 }
 
 fn choirs() -> Vec<Preset> {
@@ -850,4 +850,589 @@ fn weather() -> Vec<Preset> {
                 .level(4.9)
         }),
     ]
+}
+
+/// The sounds of the second round.
+fn more() -> Vec<Preset> {
+    [more_choirs(), more_strings(), more_glass(), more_pulses(), more_keys(), more_drones(), more_dark(), more_weather(), samples()]
+        .concat()
+}
+
+/// Single grains that start where the key is struck, so that a cloud plays like a pluck.
+const STRUCK: [(Y, f32); 3] = [(Y::SHAPE, 4.0), (Y::JITTER, 0.0), (Y::LEVEL, 0.95)];
+
+fn more_choirs() -> Vec<Preset> {
+    let k = "Choirs";
+    vec![
+        one(|| {
+            s(k, "Choir for a dark beat")
+                .cloud(0, "Choir, wandering words", (0.35, 0.05, 0.05, 0.35, 26.0), &[(Y::DETUNE, 0.5), (Y::SEMI, -12.0)])
+                .cloud(1, "Choir, open to closed", (0.5, 0.05, 0.05, 0.3, 24.0), &[(Y::DETUNE, 0.4)])
+                .both(-0.1)
+                .env(1, 0.02, 1.2, 0.6, 0.5)
+                .filter(kind::LADDER, 1500.0, 0.2, 0.0)
+                .fx(1, fx::TUBE, 0.4, 0.5, 0.45, 0.6)
+                .sky(0.2, 0.7, 3.0, 0.35)
+                .level(5.4)
+        }),
+        one(|| {
+            s(k, "Choir stab")
+                .cloud(0, "Choir, open to closed", (0.1, 0.0, 0.02, 0.4, 24.0), &[(Y::DETUNE, 0.55)])
+                .cloud(1, "Boys in the dome", (0.1, 0.0, 0.02, 0.3, 24.0), &[(Y::SEMI, 12.0), (Y::LEVEL, 0.6)])
+                .both(-0.15)
+                .env(1, 0.003, 0.45, 0.0, 0.3)
+                .sky(0.22, 0.55, 1.8, 0.6)
+                .level(24.0)
+        }),
+        one(|| {
+            s(k, "Chopped choir in sixteenths")
+                .cloud(
+                    0,
+                    "Choir, open to closed",
+                    (0.0, 0.0, 1.0, 0.09, 8.0),
+                    &[(Y::SYNC, sync("1/16")), (Y::JITTER, 0.0), (Y::SHAPE, shaped("Hard edges"))],
+                )
+                .env(1, 0.003, 1.0, 1.0, 0.15)
+                .echo("1/8 dot", 0.4, 0.22)
+                .sky(0.1, 0.4, 1.6, 0.6)
+                .level(0.7)
+        }),
+        one(|| {
+            s(k, "Monks in the crypt")
+                .cloud(0, "Choir, humming", (0.0, 0.1, 0.15, 0.6, 20.0), &[(Y::SEMI, -12.0), (Y::DETUNE, 0.35)])
+                .cloud(1, "Choir, humming", (0.3, 0.1, 0.15, 0.6, 18.0), &[(Y::SEMI, -5.0), (Y::LEVEL, 0.6)])
+                .both(-0.2)
+                .env(1, 0.3, 1.0, 1.0, 1.0)
+                .filter(kind::LOW12, 1100.0, 0.15, 0.0)
+                .sky(0.45, 1.0, 9.0, 0.3)
+                .level(3.8)
+        }),
+        one(|| {
+            s(k, "Angels an octave up")
+                .cloud(0, "Boys in the dome", (0.2, 0.2, 0.3, 0.35, 28.0), &[(Y::SEMI, 12.0), (Y::DETUNE, 0.3)])
+                .env(1, 0.5, 1.0, 1.0, 2.5)
+                .sky(0.5, 0.95, 12.0, 0.85)
+                .climb(0.5, "Fifth")
+                .level(0.6)
+        }),
+        one(|| {
+            s(k, "Sung backwards")
+                .cloud(0, "Choir, wandering words", (0.8, -0.35, 0.05, 0.5, 18.0), &[(Y::REVERSE, 1.0), (Y::SHAPE, shaped("Swell"))])
+                .env(1, 0.4, 1.0, 1.0, 1.2)
+                .sky(0.3, 0.7, 4.0, 0.6)
+                .level(8.8)
+        }),
+        one(|| {
+            s(k, "Choir through a vowel filter")
+                .cloud(0, "Warm saws", (0.5, 0.05, 0.05, 0.3, 30.0), &[(Y::DETUNE, 0.55)])
+                .cloud(1, "Choir, humming", (0.0, 0.1, 0.2, 0.5, 18.0), &[(Y::LEVEL, 0.6)])
+                .both(-0.35)
+                .env(1, 0.08, 1.0, 0.9, 0.6)
+                .filter(kind::VOWELS, 900.0, 0.5, 0.0)
+                .lfo(1, "Triangle", Hz(0.4), &[])
+                .link(LFO1, P::HZ, 0.3)
+                .chorus(0.4)
+                .sky(0.18, 0.5, 2.4, 0.6)
+                .level(13.1)
+        }),
+        one(|| {
+            s(k, "Village singing in fifths")
+                .cloud(0, "Choir, open to closed", (0.0, 0.2, 0.05, 0.3, 30.0), &[(Y::DETUNE, 0.7), (Y::SPREAD, 1.0)])
+                .cloud(1, "Choir, open to closed", (0.4, 0.2, 0.05, 0.3, 30.0), &[(Y::DETUNE, 0.7), (Y::SEMI, 7.0), (Y::LEVEL, 0.7)])
+                .both(-0.1)
+                .env(1, 0.06, 1.0, 0.95, 0.35)
+                .env(3, 0.12, 0.2, 0.0, 0.1)
+                .link(ENV1 + 2, P::TUNE, -0.02)
+                .sky(0.12, 0.35, 1.4, 0.6)
+                .level(1.4)
+        }),
+        one(|| {
+            s(k, "Choir on the telephone")
+                .cloud(0, "Choir, wandering words", (0.0, 0.2, 0.1, 0.4, 22.0), &[(Y::DETUNE, 0.2), (Y::SPREAD, 0.1)])
+                .env(1, 0.05, 1.0, 0.9, 0.3)
+                .filter(kind::BAND12, 1400.0, 0.35, 0.0)
+                .fx(1, fx::CRUSH, 0.45, 0.4, 0.5, 0.7)
+                .level(9.0)
+        }),
+        one(|| {
+            s(k, "Hall of a hundred women")
+                .cloud(0, "Boys in the dome", (0.3, 0.12, 0.9, 0.5, 44.0), &[(Y::DETUNE, 0.8)])
+                .cloud(1, "Choir, open to closed", (0.1, 0.12, 0.9, 0.45, 40.0), &[(Y::DETUNE, 0.7), (Y::LEVEL, 0.7)])
+                .both(-0.1)
+                .env(1, 0.7, 1.0, 1.0, 1.8)
+                .env(2, 1.8, 2.0, 0.8, 1.5)
+                .filter(kind::LOW12, 2000.0, 0.05, 0.45)
+                .sky(0.34, 0.9, 5.0, 0.65)
+                .level(2.3)
+        }),
+    ]
+}
+
+fn more_strings() -> Vec<Preset> {
+    let k = "Strings and brass";
+    vec![
+        one(|| {
+            s(k, "Low reeds, late at night")
+                .cloud(0, "Low reeds", (0.2, 0.05, 0.05, 0.3, 26.0), &[(Y::DETUNE, 0.15), (Y::SPREAD, 0.3)])
+                .cloud(1, "Breath", (0.0, 0.2, 0.4, 0.15, 34.0), &[(Y::LEVEL, 0.6)])
+                .both(-0.4)
+                .solo(2.0, 0.07)
+                .env(1, 0.05, 1.0, 0.85, 0.25)
+                .env(2, 0.08, 0.7, 0.4, 0.3)
+                .filter(kind::LOW12, 900.0, 0.2, 0.4)
+                .lfo(1, "Sine", Hz(5.0), &[(L::FADE, 0.7)])
+                .link(LFO1, P::TUNE, 0.006)
+                .sky(0.22, 0.45, 2.2, 0.5)
+                .level(11.6)
+        }),
+        one(|| {
+            s(k, "Brass swell, on the beat")
+                .cloud(0, "Warm brass far away", (0.5, 0.0, 0.03, 0.3, 28.0), &[(Y::DETUNE, 0.45)])
+                .cloud(1, "Warm saws", (0.7, 0.0, 0.03, 0.3, 26.0), &[(Y::DETUNE, 0.4), (Y::SEMI, -12.0), (Y::LEVEL, 0.7)])
+                .both(-0.1)
+                .env(1, 0.02, 1.0, 1.0, 0.25)
+                .env(2, 0.9, 0.5, 0.7, 0.3)
+                .filter(kind::LADDER, 260.0, 0.15, 0.65)
+                .sky(0.16, 0.6, 2.2, 0.5)
+                .level(3.6)
+        }),
+        one(|| {
+            s(k, "Strings, sampled and pitched up")
+                .cloud(0, "Slow strings", (0.3, 0.45, 0.02, 0.22, 24.0), &[(Y::SEMI, 12.0), (Y::DETUNE, 0.2)])
+                .env(1, 0.02, 1.2, 0.8, 0.25)
+                .filter(kind::LOW12, 3600.0, 0.1, 0.0)
+                .fx(1, fx::CRUSH, 0.3, 0.45, 0.6, 0.5)
+                .lfo(1, "Drift", Hz(0.7), &[])
+                .link(LFO1, P::TUNE, 0.008)
+                .sky(0.12, 0.4, 1.6, 0.5)
+                .level(4.9)
+        }),
+        one(|| {
+            s(k, "Plucked by forty hands")
+                .cloud(0, "Harp strings", (0.0, 0.0, 0.12, 0.35, 1.0), &STRUCK)
+                .cloud(1, "Strings near the bridge", (0.0, 0.0, 0.05, 0.08, 1.0), &STRUCK)
+                .both(0.1)
+                .env(1, 0.002, 0.35, 0.0, 0.25)
+                .sky(0.26, 0.7, 2.4, 0.6)
+                .level(9.1)
+        }),
+        one(|| {
+            s(k, "Harmonium with a cold")
+                .cloud(0, "Harmonium", (0.0, 0.3, 0.7, 0.1, 40.0), &[(Y::DETUNE, 0.6), (Y::JITTER, 1.0), (Y::DARK, 0.4)])
+                .env(1, 0.1, 1.0, 1.0, 0.5)
+                .filter(kind::BAND12, 1100.0, 0.15, 0.0)
+                .sky(0.15, 0.3, 1.5, 0.5)
+                .level(2.7)
+        }),
+    ]
+}
+
+fn more_glass() -> Vec<Preset> {
+    let k = "Glass and bells";
+    vec![
+        one(|| {
+            s(k, "Trap bells in a haze")
+                .cloud(0, "Music box", (0.0, 0.0, 0.0, 1.0, 1.0), &STRUCK)
+                .cloud(1, "Bowed bells", (0.1, 0.1, 0.3, 0.6, 14.0), &[(Y::LEVEL, 0.5)])
+                .both(-0.2)
+                .env(1, 0.002, 1.8, 0.25, 0.8)
+                .filter(kind::LOW12, 4200.0, 0.1, 0.0)
+                .echo("1/8 dot", 0.35, 0.22)
+                .sky(0.24, 0.6, 3.0, 0.5)
+                .level(9.2)
+        }),
+        one(|| {
+            s(k, "Broken music box, slowed down")
+                .cloud(0, "Music box", (0.0, 0.08, 0.02, 0.7, 5.0), &[(Y::SEMI, -12.0), (Y::JITTER, 0.8), (Y::SHAPE, shaped("Pluck"))])
+                .env(1, 0.01, 1.0, 1.0, 1.0)
+                .lfo(1, "Drift", Hz(1.2), &[])
+                .link(LFO1, P::TUNE, 0.014)
+                .fx(1, fx::TUBE, 0.35, 0.6, 0.35, 0.6)
+                .sky(0.2, 0.4, 2.2, 0.35)
+                .level(7.2)
+        }),
+        one(|| {
+            s(k, "Diamond dust")
+                .cloud(0, "Glass taps", (0.0, 0.5, 1.0, 0.03, 70.0), &[(Y::SEMI, 24.0), (Y::SCATTER, 24.0), (Y::OFTEN, 0.9)])
+                .cloud(1, "Bowed glass", (0.0, 0.1, 0.3, 0.6, 14.0), &[(Y::LEVEL, 0.5)])
+                .both(-0.1)
+                .pitches("Five notes", "C")
+                .env(1, 0.2, 1.0, 1.0, 1.5)
+                .sky(0.4, 0.9, 6.0, 0.9)
+                .level(7.1)
+        }),
+        one(|| {
+            s(k, "Church bells across the town")
+                .cloud(0, "Bells in the valley", (0.0, 0.0, 0.0, 2.6, 0.5), &STRUCK)
+                .cloud(1, "Wind over bottles", (0.0, 0.1, 0.8, 0.5, 14.0), &[(Y::LEVEL, 0.35), (Y::FOLLOW, 0.0)])
+                .both(-0.3)
+                .env(1, 0.002, 5.0, 0.3, 2.5)
+                .filter(kind::LOW12, 2600.0, 0.1, 0.0)
+                .sky(0.4, 1.0, 6.0, 0.4)
+                .level(6.5)
+        }),
+    ]
+}
+
+fn more_pulses() -> Vec<Preset> {
+    let k = "In time";
+    vec![
+        one(|| {
+            s(k, "Pumped by a silent kick")
+                .cloud(0, "Warm saws", (0.4, 0.1, 0.1, 0.3, 30.0), &[(Y::DETUNE, 0.6)])
+                .cloud(1, "Choir, open to closed", (0.1, 0.1, 0.1, 0.4, 24.0), &[(Y::LEVEL, 0.7)])
+                .both(-0.1)
+                .env(1, 0.01, 1.0, 1.0, 0.5)
+                .lfo(1, "Pump", Beat("1/4"), &[])
+                .link(LFO1, P::LEVEL, 0.2)
+                .link(LFO1, P::HZ, 0.3)
+                .filter(kind::LOW12, 5000.0, 0.1, 0.0)
+                .sky(0.18, 0.5, 2.4, 0.6)
+                .level(-6.6)
+        }),
+        one(|| {
+            s(k, "Dotted voices")
+                .cloud(
+                    0,
+                    "Boys in the dome",
+                    (0.0, 0.2, 1.0, 0.14, 8.0),
+                    &[(Y::SYNC, sync("1/8 dot")), (Y::JITTER, 0.0), (Y::SCATTER, 12.0), (Y::OFTEN, 0.6)],
+                )
+                .cloud(
+                    1,
+                    "Hollow squares",
+                    (0.3, 0.0, 0.5, 0.06, 8.0),
+                    &[(Y::SYNC, sync("1/16")), (Y::JITTER, 0.0), (Y::SHAPE, shaped("Pluck")), (Y::LEVEL, 0.5)],
+                )
+                .both(0.0)
+                .pitches("Minor", "C")
+                .env(1, 0.005, 1.0, 1.0, 0.4)
+                .echo("1/8", 0.45, 0.25)
+                .sky(0.2, 0.6, 3.0, 0.7)
+                .level(9.0)
+        }),
+        one(|| {
+            s(k, "Thirty-seconds in a tunnel")
+                .cloud(
+                    0,
+                    "Glowing wires",
+                    (0.0, 0.4, 0.4, 0.05, 8.0),
+                    &[(Y::SYNC, sync("1/32")), (Y::JITTER, 0.0), (Y::SHAPE, shaped("Pluck")), (Y::REVERSE, 0.3)],
+                )
+                .env(1, 0.01, 1.0, 1.0, 0.3)
+                .lfo(1, "Rises", Beat("2 bars"), &[])
+                .link(LFO1, P::HZ, 0.5)
+                .filter(kind::LOW24, 700.0, 0.35, 0.0)
+                .sky(0.24, 0.8, 3.0, 0.5)
+                .level(22.1)
+        }),
+        one(|| {
+            s(k, "Four chopped strings")
+                .cloud(0, "Slow strings", (0.0, 0.5, 0.02, 0.3, 20.0), &[(Y::DETUNE, 0.3)])
+                .fx(1, fx::CHOP, 0.35, 0.95, 0.1, 1.0)
+                .env(1, 0.005, 1.0, 1.0, 0.2)
+                .lfo_steps(1, &[0.1, 0.8, 0.4, 1.0], "1/2")
+                .link(LFO1, a(Y::PLACE), 0.6)
+                .echo("1/16", 0.3, 0.15)
+                .level(3.6)
+        }),
+        one(|| {
+            s(k, "Marbles on a wooden floor")
+                .cloud(
+                    0,
+                    "Wooden bars",
+                    (0.0, 0.3, 1.0, 0.12, 8.0),
+                    &[(Y::SYNC, sync("1/16 T")), (Y::JITTER, 0.25), (Y::SHAPE, shaped("Pluck")), (Y::SCATTER, 12.0), (Y::OFTEN, 0.5)],
+                )
+                .cloud(1, "Drops", (0.0, 0.3, 1.0, 0.1, 8.0), &[(Y::SYNC, sync("1/8")), (Y::SEMI, -12.0), (Y::LEVEL, 0.8)])
+                .both(-0.1)
+                .pitches("Dorian", "D")
+                .env(1, 0.003, 1.0, 1.0, 0.5)
+                .fx(1, fx::CLIP, 0.4, 0.3, 0.7, 1.0)
+                .sky(0.18, 0.4, 1.8, 0.7)
+                .level(4.5)
+        }),
+    ]
+}
+
+fn more_keys() -> Vec<Preset> {
+    let k = "For the hands";
+    vec![
+        one(|| {
+            s(k, "Dusty electric keys")
+                .cloud(0, "Soft sines", (0.2, 0.0, 0.03, 0.3, 26.0), &[(Y::DETUNE, 0.12)])
+                .cloud(1, "Glass taps", (0.0, 0.0, 0.0, 0.3, 0.8), &[(Y::SHAPE, 4.0), (Y::JITTER, 0.0), (Y::LEVEL, 0.45)])
+                .both(-0.2)
+                .env(1, 0.003, 1.6, 0.2, 0.35)
+                .fx(1, fx::TUBE, 0.45, 0.6, 0.4, 0.7)
+                .lfo(1, "Sine", Hz(4.4), &[])
+                .link(LFO1, P::LEVEL, 0.03)
+                .sky(0.1, 0.35, 1.4, 0.45)
+                .level(9.5)
+        }),
+        one(|| {
+            s(k, "Whistler in the fog")
+                .cloud(0, "Soft sines", (0.0, 0.0, 0.02, 0.2, 34.0), &[(Y::SEMI, 12.0), (Y::SPREAD, 0.2), (Y::DETUNE, 0.05)])
+                .cloud(1, "Breath", (0.0, 0.2, 0.5, 0.1, 40.0), &[(Y::SEMI, 12.0), (Y::LEVEL, 0.5)])
+                .both(-0.3)
+                .solo(2.0, 0.11)
+                .env(1, 0.04, 1.0, 0.95, 0.25)
+                .lfo(1, "Sine", Hz(5.6), &[(L::FADE, 0.4)])
+                .link(LFO1, P::TUNE, 0.008)
+                .echo("1/4", 0.35, 0.2)
+                .sky(0.36, 0.8, 5.0, 0.6)
+                .level(8.9)
+        }),
+        one(|| {
+            s(k, "Organ in the next house")
+                .cloud(0, "Church organ", (0.4, 0.0, 0.02, 0.3, 26.0), &[(Y::DETUNE, 0.06), (Y::SPREAD, 0.2)])
+                .cloud(1, "Hollow squares", (0.0, 0.0, 0.02, 0.2, 26.0), &[(Y::SEMI, -12.0), (Y::LEVEL, 0.5)])
+                .both(-0.1)
+                .env(1, 0.003, 0.5, 0.55, 0.08)
+                .filter(kind::LOW24, 750.0, 0.15, 0.0)
+                .fx(1, fx::ROOM, 0.3, 0.35, 0.3, 0.4)
+                .level(10.9)
+        }),
+    ]
+}
+
+fn more_drones() -> Vec<Preset> {
+    let k = "Drones that go on";
+    vec![
+        one(|| {
+            s(k, "Tanpura made of wires")
+                .cloud(0, "Glowing wires", (0.0, 0.0, 0.05, 0.9, 3.0), &[(Y::SHAPE, shaped("Pluck")), (Y::JITTER, 0.3), (Y::DETUNE, 0.1)])
+                .cloud(1, "Harmonium", (0.0, 0.05, 0.2, 0.7, 12.0), &[(Y::LEVEL, 0.4)])
+                .both(-0.2)
+                .drone(36.0, "Fifth", 0.05)
+                .env(1, 1.0, 1.0, 1.0, 2.0)
+                .weather(0.1, 0.2, 0.0, 0.3, 0.3, 0.0)
+                .sky(0.16, 0.5, 3.0, 0.7)
+                .level(13.9)
+        }),
+        one(|| {
+            s(k, "Voices over the desert")
+                .cloud(0, "Choir, wandering words", (0.0, 0.12, 0.2, 0.7, 14.0), &[(Y::DETUNE, 0.2), (Y::SCATTER, 7.0), (Y::OFTEN, 0.35)])
+                .cloud(1, "Wind over bottles", (0.0, 0.1, 0.5, 0.6, 12.0), &[(Y::SEMI, -12.0), (Y::LEVEL, 0.6)])
+                .both(-0.1)
+                .pitches("Desert", "D")
+                .drone(38.0, "Fourth", 0.6)
+                .env(1, 1.6, 1.0, 1.0, 4.0)
+                .weather(0.1, 0.5, 0.1, 0.4, 0.8, 0.1)
+                .sky(0.4, 1.0, 10.0, 0.5)
+                .level(5.0)
+        }),
+    ]
+}
+
+fn more_dark() -> Vec<Preset> {
+    let k = "Dark and deep";
+    vec![
+        one(|| {
+            s(k, "Reese made of dust")
+                .cloud(0, "Warm saws", (0.6, 0.02, 0.05, 0.25, 40.0), &[(Y::SEMI, -12.0), (Y::DETUNE, 0.9), (Y::SPREAD, 0.5)])
+                .cloud(1, "Soft sines", (0.0, 0.0, 0.02, 0.3, 30.0), &[(Y::SEMI, -12.0), (Y::SPREAD, 0.0), (Y::DETUNE, 0.0)])
+                .both(-0.1)
+                .solo(2.0, 0.08)
+                .env(1, 0.01, 1.0, 1.0, 0.15)
+                .filter(kind::LADDER, 480.0, 0.2, 0.0)
+                .lfo(1, "Triangle", Hz(0.22), &[])
+                .link(LFO1, P::HZ, 0.25)
+                .fx(1, fx::TUBE, 0.6, 0.5, 0.5, 0.8)
+                .sky(0.04, 0.4, 1.5, 0.4)
+                .level(7.4)
+        }),
+        one(|| {
+            s(k, "Pluck bass from a cloud")
+                .cloud(0, "Hollow squares", (0.0, 0.0, 0.0, 0.3, 30.0), &[(Y::SEMI, -12.0), (Y::SPREAD, 0.1), (Y::DETUNE, 0.1)])
+                .cloud(1, "Felt hammers", (0.0, 0.0, 0.0, 0.5, 1.0), &STRUCK)
+                .both(-0.1)
+                .env(1, 0.002, 0.4, 0.0, 0.08)
+                .env(2, 0.0005, 0.16, 0.0, 0.08)
+                .filter(kind::LADDER, 200.0, 0.4, 0.7)
+                .sky(0.06, 0.35, 1.2, 0.5)
+                .level(21.4)
+        }),
+        one(|| {
+            s(k, "Tension before the cut")
+                .cloud(0, "Strings near the bridge", (0.0, 0.5, 0.7, 0.05, 60.0), &[(Y::SCATTER, 2.0), (Y::OFTEN, 0.7), (Y::DETUNE, 0.6)])
+                .cloud(1, "Gongs from below", (0.3, 0.1, 0.5, 0.7, 12.0), &[(Y::SEMI, -12.0), (Y::LEVEL, 0.7)])
+                .both(0.0)
+                .pitches("Any pitch", "C")
+                .env(1, 2.2, 1.0, 1.0, 0.4)
+                .env(2, 3.0, 1.0, 1.0, 0.4)
+                .filter(kind::LOW12, 700.0, 0.2, 0.6)
+                .sky(0.3, 0.9, 5.0, 0.5)
+                .level(11.4)
+        }),
+        one(|| {
+            s(k, "Machine that dreams")
+                .cloud(0, "Engine under the floor", (0.2, 0.2, 0.3, 0.12, 40.0), &[(Y::SCATTER, 12.0), (Y::OFTEN, 0.3), (Y::REVERSE, 0.5)])
+                .cloud(1, "Old radio", (0.0, 0.1, 0.8, 0.3, 12.0), &[(Y::LEVEL, 0.6), (Y::SEMI, 12.0)])
+                .both(-0.1)
+                .env(1, 0.3, 1.0, 1.0, 1.5)
+                .filter(kind::PHASER8, 900.0, 0.5, 0.0)
+                .lfo(1, "Sine", Hz(0.09), &[])
+                .link(LFO1, P::HZ, 0.4)
+                .sky(0.3, 0.9, 6.0, 0.5)
+                .level(4.4)
+        }),
+    ]
+}
+
+fn more_weather() -> Vec<Preset> {
+    let k = "Weather and places";
+    vec![
+        one(|| {
+            s(k, "Storm on the roof")
+                .cloud(0, "Rain and wires", (0.3, 0.3, 1.0, 0.05, 120.0), &[(Y::FOLLOW, 0.0), (Y::DARK, 0.5)])
+                .cloud(1, "Gongs from below", (0.0, 0.1, 1.0, 0.8, 5.0), &[(Y::SEMI, -24.0), (Y::LEVEL, 0.9), (Y::FOLLOW, 0.0)])
+                .both(-0.1)
+                .env(1, 0.5, 1.0, 1.0, 1.5)
+                .weather(0.5, 0.5, 0.3, 0.6, 0.6, 0.0)
+                .filter(kind::LOW12, 7000.0, 0.1, 0.0)
+                .sky(0.2, 0.8, 3.0, 0.4)
+                .level(3.7)
+        }),
+        one(|| {
+            s(k, "Playground two streets away")
+                .cloud(
+                    0,
+                    "Boys in the dome",
+                    (0.0, 0.6, 1.0, 0.08, 20.0),
+                    &[(Y::SCATTER, 12.0), (Y::OFTEN, 1.0), (Y::JITTER, 1.0), (Y::DARK, 0.6)],
+                )
+                .cloud(1, "Crowd of whispers", (0.0, 0.3, 1.0, 0.2, 24.0), &[(Y::FOLLOW, 0.0), (Y::LEVEL, 0.7)])
+                .both(-0.1)
+                .pitches("Major", "C")
+                .env(1, 0.5, 1.0, 1.0, 1.0)
+                .filter(kind::BAND12, 1500.0, 0.1, 0.0)
+                .sky(0.36, 0.7, 2.6, 0.5)
+                .level(6.4)
+        }),
+        one(|| {
+            s(k, "Snow falling upwards")
+                .cloud(
+                    0,
+                    "Bowed glass",
+                    (0.0, 0.2, 0.6, 0.2, 20.0),
+                    &[(Y::REVERSE, 1.0), (Y::SHAPE, shaped("Swell")), (Y::SCATTER, 24.0), (Y::OFTEN, 0.5)],
+                )
+                .env(1, 0.8, 1.0, 1.0, 3.0)
+                .pitches("Whole tones", "C")
+                .sky(0.5, 1.0, 15.0, 0.8)
+                .climb(0.7, "Two octaves")
+                .level(9.1)
+        }),
+    ]
+}
+
+fn samples() -> Vec<Preset> {
+    let k = "Dust and samples";
+    vec![
+        one(|| {
+            s(k, "Needle on an empty groove")
+                .cloud(
+                    0,
+                    "Glass taps",
+                    (0.0, 0.7, 1.0, 0.006, 26.0),
+                    &[(Y::FOLLOW, 0.0), (Y::SEMI, 36.0), (Y::JITTER, 1.0), (Y::SCATTER, 24.0), (Y::OFTEN, 1.0), (Y::DARK, 0.8)],
+                )
+                .cloud(1, "Sea", (0.5, 0.05, 0.4, 0.8, 12.0), &[(Y::FOLLOW, 0.0), (Y::LEVEL, 0.35)])
+                .both(-0.1)
+                .pitches("Any pitch", "C")
+                .env(1, 0.1, 1.0, 1.0, 0.4)
+                .filter(kind::BAND12, 2600.0, 0.05, 0.0)
+                .sky(0.0, 0.3, 1.0, 0.5)
+                .level(13.9)
+        }),
+        one(|| {
+            s(k, "Chord from an old record")
+                .cloud(0, "Slow strings", (0.4, 0.1, 0.02, 0.3, 26.0), &[(Y::DETUNE, 0.25), (Y::SPREAD, 0.2)])
+                .cloud(1, "Felt hammers", (0.0, 0.0, 0.0, 1.0, 1.0), &STRUCK)
+                .both(0.15)
+                .env(1, 0.004, 2.0, 0.3, 0.25)
+                .filter(kind::BAND12, 900.0, 0.1, 0.0)
+                .fx(1, fx::CRUSH, 0.4, 0.55, 0.35, 0.8)
+                .fx(2, fx::TUBE, 0.5, 0.5, 0.4, 0.8)
+                .lfo(1, "Sine", Hz(0.55), &[])
+                .link(LFO1, P::TUNE, 0.007)
+                .sky(0.08, 0.35, 1.4, 0.35)
+                .level(9.4)
+        }),
+        one(|| {
+            s(k, "Soul voices, slowed down")
+                .cloud(0, "Choir, wandering words", (0.2, 0.06, 0.02, 0.2, 30.0), &[(Y::SEMI, -7.0), (Y::DETUNE, 0.3)])
+                .env(1, 0.02, 1.0, 0.85, 0.3)
+                .filter(kind::LOW24, 1300.0, 0.2, 0.0)
+                .fx(1, fx::TUBE, 0.6, 0.6, 0.4, 0.8)
+                .lfo(1, "Drift", Hz(0.9), &[])
+                .link(LFO1, P::TUNE, 0.012)
+                .echo("1/4", 0.35, 0.2)
+                .sky(0.18, 0.6, 2.6, 0.35)
+                .level(2.3)
+        }),
+        one(|| {
+            s(k, "Voices, pitched up and cut")
+                .cloud(
+                    0,
+                    "Choir, open to closed",
+                    (0.0, 0.9, 0.0, 0.07, 20.0),
+                    &[(Y::SEMI, 12.0), (Y::JITTER, 0.0), (Y::SPREAD, 0.3), (Y::SHAPE, shaped("Hard edges"))],
+                )
+                .env(1, 0.002, 0.5, 0.6, 0.06)
+                .lfo_steps(1, &[0.0, 0.5, 0.2, 0.9, 0.1, 0.7, 0.4, 1.0], "1 bar")
+                .link(LFO1, a(Y::PLACE), 0.7)
+                .filter(kind::HIGH12, 380.0, 0.1, 0.0)
+                .echo("1/8", 0.3, 0.18)
+                .sky(0.1, 0.4, 1.6, 0.7)
+                .level(3.7)
+        }),
+        one(|| {
+            s(k, "Tape loop in the kitchen")
+                .cloud(0, "Harmonium", (0.0, 0.5, 0.02, 0.5, 6.0), &[(Y::SHAPE, shaped("Two waves")), (Y::JITTER, 0.1), (Y::REVERSE, 0.5)])
+                .cloud(1, "Rain and wires", (0.0, 0.2, 0.8, 0.02, 40.0), &[(Y::FOLLOW, 0.0), (Y::LEVEL, 0.3), (Y::DARK, 0.6)])
+                .both(-0.3)
+                .env(1, 0.08, 1.0, 1.0, 0.6)
+                .filter(kind::LOW12, 1900.0, 0.15, 0.0)
+                .fx(1, fx::COPIES, 0.2, 0.7, 0.3, 0.6)
+                .lfo(1, "Sine", Hz(0.8), &[])
+                .link(LFO1, P::TUNE, 0.01)
+                .sky(0.1, 0.3, 1.4, 0.4)
+                .level(7.5)
+        }),
+        one(|| {
+            s(k, "Radio left on in a taxi")
+                .cloud(0, "Old radio", (0.2, 0.5, 0.1, 0.18, 26.0), &[(Y::DETUNE, 0.1), (Y::SPREAD, 0.0)])
+                .cloud(1, "Hollow squares", (0.0, 0.0, 0.05, 0.1, 26.0), &[(Y::LEVEL, 0.5), (Y::SPREAD, 0.0)])
+                .both(0.0)
+                .env(1, 0.01, 0.8, 0.7, 0.12)
+                .filter(kind::BAND24, 1700.0, 0.3, 0.0)
+                .fx(1, fx::RECTIFY, 0.3, 0.6, 0.5, 0.6)
+                .level(10.8)
+        }),
+        one(|| {
+            s(k, "Gong, cut from a film")
+                .cloud(0, "Gongs from below", (0.05, 0.0, 0.0, 1.8, 0.6), &STRUCK)
+                .cloud(1, "Bowed bells", (0.0, 0.2, 0.2, 0.3, 24.0), &[(Y::SEMI, -12.0), (Y::LEVEL, 0.5)])
+                .both(-0.2)
+                .env(1, 0.002, 2.8, 0.0, 1.2)
+                .filter(kind::DIRTY, 1600.0, 0.2, 0.0)
+                .fx(1, fx::CRUSH, 0.35, 0.5, 0.5, 0.6)
+                .sky(0.24, 0.9, 3.5, 0.4)
+                .level(6.7)
+        }),
+    ]
+}
+
+/// Sounds of one bank stand together, the newer ones behind the older ones.
+fn together(mut all: Vec<Preset>) -> Vec<Preset> {
+    let mut banks: Vec<String> = Vec::new();
+    for p in &all {
+        if !banks.contains(&p.bank) {
+            banks.push(p.bank.clone());
+        }
+    }
+    all.sort_by_key(|p| banks.iter().position(|b| *b == p.bank));
+    all
 }

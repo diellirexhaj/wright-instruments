@@ -1,6 +1,6 @@
 //! One wavetable oscillator of a voice: up to sixteen copies that read a table through two bends.
 
-use super::table::{LEVELS, SIZE, Table};
+use super::table::{LEVELS, SIZE, Table, Wave};
 use crate::kit::frac;
 use crate::kit::over_len as MOST;
 use crate::kit::sine;
@@ -242,7 +242,7 @@ impl Osc {
             let u = if voices == 1 { 0.0 } else { 2.0 * k as f32 / (voices - 1) as f32 - 1.0 };
             let (p0, p1) = ((place.0 + s.scatter * u).clamp(0.0, 1.0) * last, (place.1 + s.scatter * u).clamp(0.0, 1.0) * last);
             let frame = (0.5 * (p0 + p1)) as usize;
-            let (a, b) = (s.table.wave(frame, level), s.table.wave((frame + 1).min(frames - 1), level));
+            let ((a, sa), (b, sb)) = (s.table.wave(frame, level), s.table.wave((frame + 1).min(frames - 1), level));
             let (t0, t1) = ((p0 - frame as f32).clamp(0.0, 1.0), (p1 - frame as f32).clamp(0.0, 1.0));
             let dt_t = (t1 - t0) * step;
             // Places first, then the table, then the arithmetic: only the middle part has to go
@@ -257,26 +257,31 @@ impl Osc {
             }
             for (i, y) in y[..n].chunks_mut(4).enumerate() {
                 let i = 4 * i;
-                let pair = |wave: &[f32; SIZE + 1], k: usize| {
+                // Two neighbours at once, the second one in the upper half.
+                let pair = |wave: &Wave, k: usize| {
                     let j = spot[i + k] as usize & (SIZE - 1);
-                    [wave[j], wave[j + 1]]
+                    (wave[j] as u16 as u32 | (wave[j + 1] as u16 as u32) << 16) as i32
                 };
-                let (pa, pb): ([[f32; 2]; 4], [[f32; 2]; 4]) = (std::array::from_fn(|k| pair(a, k)), std::array::from_fn(|k| pair(b, k)));
+                let (pa, pb): ([i32; 4], [i32; 4]) = (std::array::from_fn(|k| pair(a, k)), std::array::from_fn(|k| pair(b, k)));
+                let low = |p: [i32; 4]| p.map(|p| ((p << 16) >> 16) as f32);
+                let high = |p: [i32; 4]| p.map(|p| (p >> 16) as f32);
+                let (a0, a1, b0, b1) = (low(pa), high(pa), low(pb), high(pb));
                 let four: [f32; 4] = std::array::from_fn(|k| {
                     let f = part[i + k];
-                    let (ya, yb) = (pa[k][0] + (pa[k][1] - pa[k][0]) * f, pb[k][0] + (pb[k][1] - pb[k][0]) * f);
+                    let (ya, yb) = ((a0[k] + (a1[k] - a0[k]) * f) * sa, (b0[k] + (b1[k] - b0[k]) * f) * sb);
                     ya + (yb - ya) * (t0 + dt_t * (i + k) as f32)
                 });
                 y.copy_from_slice(&four[..y.len()]);
             }
             if duller > 0.0 && level < LEVELS - 1 {
-                let c = s.table.wave(frame, level + 1);
+                let (c, sc) = s.table.wave(frame, level + 1);
                 let f1 = dull.fract();
                 for i in 0..n {
                     let x = ph[i] * SIZE as f32;
                     let j = x as i32 as usize & (SIZE - 1);
                     let f = x - (x as i32) as f32;
-                    y[i] += (c[j] + (c[j + 1] - c[j]) * f - y[i]) * f1;
+                    let (c0, c1) = (c[j] as f32, c[j + 1] as f32);
+                    y[i] += ((c0 + (c1 - c0) * f) * sc - y[i]) * f1;
                 }
             }
             if synced {
@@ -286,7 +291,8 @@ impl Osc {
                     warp_phase(s.warps[1].0, was[1], s.warps[1].1, &mut q, others, self.itself[k]);
                     let x = q[0] * SIZE as f32;
                     let j = x as i32 as usize & (SIZE - 1);
-                    a[j] + (b[j] - a[j]) * t1
+                    let (a, b) = (a[j] as f32 * sa, b[j] as f32 * sb);
+                    a + (b - a) * t1
                 };
                 let jump = 0.5 * (read(0.0) - read(frac(ratio(s.warps[0].1))));
                 for i in 0..n {

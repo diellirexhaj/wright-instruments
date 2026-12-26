@@ -13,6 +13,7 @@ mod tail;
 #[cfg(test)]
 mod tests;
 
+use crate::line::Length;
 use crate::player::{self, FROM, Hands, Mood, SWITCHES, Swell, TRILLS, intensity, place, slide_time, switch_base};
 use body::{Seat, Shape};
 use parts::{GROUPS, KINDS, MOST_PARTS, NAMES, POSITIONS, Part, SEATS, parts, string_for};
@@ -23,6 +24,7 @@ use string::Rosin;
 use tail::Pair;
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Io, SLICE, Shared, Spec, Unit, Values, params};
+use wright_dsp::crew::Crew;
 use wright_dsp::modal::{Modal, Mode};
 use wright_dsp::space::{Room, Space};
 use wright_dsp::{db, glide, mix};
@@ -147,11 +149,10 @@ fn slot_of(group: usize, kind: usize) -> usize {
     if group < 2 { 0 } else { kind.min(SLOTS - 1) }
 }
 
-/// All bodies on the stage, and the ones before them, which still fade out.
+/// All bodies on the stage.
 #[derive(Default)]
 pub struct Bodies {
     pairs: [Option<Box<Pair>>; SLOTS],
-    last: [Option<Box<Pair>>; SLOTS],
 }
 
 fn shape_of(o: &[f32; 12], slot: usize) -> Shape {
@@ -197,7 +198,7 @@ fn build(o: &[f32; 12], shared: &Shared, rate: f32) -> Bodies {
         }
         pairs[slot] = Some(Box::new(Pair::new(&ir, slot)));
     }
-    Bodies { pairs, ..Bodies::default() }
+    Bodies { pairs }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -219,7 +220,10 @@ struct Note {
 
 struct Orchestra {
     rate: f32,
-    players: Vec<Player>,
+    players: Crew<Player>,
+    length: Length,
+    /// How far the wheel bends everything down, in semitones.
+    bent: f32,
     /// Even and odd slices.
     turn: usize,
     notes: [Note; NOTES],
@@ -229,6 +233,8 @@ struct Orchestra {
     mood: Mood,
     learned: Vec<[f32; 128]>,
     bodies: Bodies,
+    /// The ones before them, which still fade out.
+    leaving: Option<Box<Bodies>>,
     fade: f32,
     under: Vec<Modal>,
     under_for: [f32; 6],
@@ -244,14 +250,31 @@ struct Orchestra {
     layout: [f32; 3],
 }
 
+/// The room everybody plays in.
+fn hall(v: &Values) -> Room {
+    let size = v[P::ROOM_SIZE];
+    Room {
+        size: 0.25 + 1.0 * size,
+        decay: 0.5 + 2.4 * size * size,
+        predelay: 0.006 + 0.022 * size,
+        damp: 5600.0,
+        low: 110.0,
+        diffusion: 0.85,
+        motion: 0.12,
+        early: 0.25,
+        width: 1.0,
+        freeze: false,
+    }
+}
+
 impl Orchestra {
     fn new(rate: f32, _shared: &Arc<Shared>) -> Self {
-        let fast = if rate < 60_000.0 { 2.0 } else { 1.0 };
-        let longest = (rate * fast / 15.0) as usize;
         Self {
             rate,
             turn: 0,
-            players: (0..POOL).map(|k| Player::new(k as u32 + 1, longest)).collect(),
+            players: Crew::new(POOL, 8, |k, longest| Player::new(k as u32 + 1, longest)),
+            length: Length::default(),
+            bent: 0.0,
             notes: [Note::default(); NOTES],
             held: Vec::with_capacity(128),
             clock: 0,
@@ -259,6 +282,7 @@ impl Orchestra {
             mood: Mood::default(),
             learned: vec![[1.0; 128]; KINDS.len()],
             bodies: Bodies::default(),
+            leaving: None,
             fade: 1.0,
             under: (0..SLOTS).map(|_| Modal::new(160, rate)).collect(),
             under_for: [f32::NAN; 6],
@@ -380,7 +404,7 @@ impl Orchestra {
             up: self.bow_up,
         };
         note.from = self.start_level(v, vel);
-        for p in &mut self.players {
+        for p in self.players.iter_mut() {
             if p.busy && p.note == i {
                 p.note = NOTES;
             }
@@ -420,7 +444,7 @@ impl Orchestra {
             let solo = many == 1;
             let mut taken = 0u8;
             if n == 1 && group == 0 {
-                for p in &self.players {
+                for p in self.players.iter() {
                     taken |= p.strings_in_use();
                 }
             }
@@ -457,6 +481,23 @@ impl Orchestra {
         self.silence = 0.0;
     }
 
+    /// A wave of a key in samples, with some room for a hand that slides or shakes.
+    fn round(&self, key: f32) -> f32 {
+        let fast = if self.rate < 60_000.0 { 2.0 } else { 1.0 };
+        // Below that no string is long enough.
+        (1.05 * self.rate * fast / wright_dsp::hz(key - 3.0 + self.bent.min(0.0)) + 8.0).min(self.rate * fast / 15.0)
+    }
+
+    /// Calls for players: those who play now and `more`, with strings long enough for a wave of
+    /// `round` samples. Says whether they are there.
+    fn gather(&mut self, more: usize, round: f32) -> bool {
+        let (mut busy, mut last, mut longest) = (0, 0, round);
+        for (k, p) in self.players.iter().enumerate().filter(|(_, p)| p.busy) {
+            (busy, last, longest) = (busy + 1, k + 1, longest.max(p.round));
+        }
+        self.players.need(last.max(busy + more), self.length.at_least(longest))
+    }
+
     fn start_level(&self, v: &Values, vel: f32) -> f32 {
         (v[P::DYNAMICS] + (vel - 0.6) * 0.95).clamp(0.02, 1.0)
     }
@@ -465,9 +506,11 @@ impl Orchestra {
         let quiet = self.players.iter().position(|p| !p.busy);
         quiet
             .or_else(|| {
-                (0..POOL).filter(|k| self.players[*k].is_free()).min_by(|a, b| self.players[*a].level.total_cmp(&self.players[*b].level))
+                (0..self.players.len())
+                    .filter(|k| self.players[*k].is_free())
+                    .min_by(|a, b| self.players[*a].level.total_cmp(&self.players[*b].level))
             })
-            .or_else(|| (0..POOL).min_by_key(|k| self.notes.get(self.players[*k].note).map_or(0, |n| n.age)))
+            .or_else(|| (0..self.players.len()).min_by_key(|k| self.notes.get(self.players[*k].note).map_or(0, |n| n.age)))
     }
 
     /// The same players go on to another key.
@@ -498,7 +541,7 @@ impl Orchestra {
         // A real slide stays on its string if it can; without one the hand crosses over.
         let stay = (0.0..=26.0).contains(&reach) && (time > 0.05 || (interval.abs() < 4.5 && reach < 13.0));
         let string = if stay { now } else { natural };
-        for k in 0..POOL {
+        for k in 0..self.players.len() {
             if self.players[k].busy && self.players[k].note == i {
                 let p = &mut self.players[k];
                 let kind_index = all[p.part].kind;
@@ -527,7 +570,7 @@ impl Orchestra {
         let (all, _) = Self::layout(v);
         self.notes[i].down = false;
         self.notes[i].kept = false;
-        for p in &mut self.players {
+        for p in self.players.iter_mut() {
             if p.busy && p.note == i {
                 let late = if self.notes[i].count.iter().sum::<u8>() > 1 { p.rng.unit() * v[P::TIMING] * 0.05 } else { 0.0 };
                 let kind = all[p.part.min(MOST_PARTS - 1)].kind;
@@ -539,7 +582,7 @@ impl Orchestra {
     fn turn_bows(&mut self, v: &Values, ctx: &Ctx) {
         let st = self.style(v, ctx);
         let (all, _) = Self::layout(v);
-        for p in &mut self.players {
+        for p in self.players.iter_mut() {
             if p.busy && p.down {
                 let late = p.rng.unit() * v[P::TIMING] * 0.04;
                 let kind = all[p.part.min(MOST_PARTS - 1)].kind;
@@ -617,6 +660,24 @@ impl Orchestra {
 }
 
 impl Engine for Orchestra {
+    fn ready(&mut self, e: &Event, v: &Values, _: &Ctx) -> bool {
+        match *e {
+            Event::On { key, .. } => {
+                let (all, n) = Self::layout(v);
+                let who = |(_, p): &(usize, &Part)| n == 1 || (p.keys.0..=p.keys.1).contains(&key);
+                let more = all[..n].iter().enumerate().filter(who).map(|(j, p)| self.count(v, p, j)).sum::<usize>();
+                self.gather(more.max(1), self.round(key as f32))
+            }
+            Event::Bend { semis, .. } if semis < self.bent => {
+                let deeper = ((self.bent - semis) / 12.0).exp2();
+                self.bent = semis;
+                let longest = self.players.iter().filter(|p| p.busy).fold(0f32, |a, p| a.max(p.round));
+                self.gather(0, longest * deeper)
+            }
+            _ => true,
+        }
+    }
+
     fn event(&mut self, e: Event, v: &Values, ctx: &mut Ctx) {
         let sustained = self.hands.sustain;
         self.hands.event(&e);
@@ -717,6 +778,12 @@ impl Engine for Orchestra {
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
         let n = io.l.len();
         let dt = n as f32 / self.rate;
+        let (all, parts) = Self::layout(v);
+        self.bent = self.hands.lowest_bend();
+        // Enough for the next note, so that it does not have to wait: half of a large orchestra.
+        let more = all[..parts].iter().enumerate().map(|(j, p)| self.count(v, p, j)).sum::<usize>();
+        let lowest = all[..parts].iter().map(|p| KINDS[p.kind].strings[0]).min().unwrap_or(24);
+        self.gather(if parts > 1 { more / 2 } else { more } + 8, self.round(lowest as f32));
         // A knob that is turned counts again, whatever the key switches said.
         let knobs = [v[P::STROKE], v[P::HARMONIC], v[P::MUTE], v[P::TRILL]];
         for k in 0..4 {
@@ -760,6 +827,13 @@ impl Engine for Orchestra {
         ctx.probe(6, mute);
         ctx.probe(7, self.switched[1].unwrap_or(v.pick(P::HARMONIC)) as f32);
         if self.silence > 3.0 {
+            // The next note finds its room ready, and nobody hears a body fade.
+            self.fade = 1.0;
+            if v[P::ROOM] > 0.0 {
+                self.space.keep(&hall(v))
+            } else {
+                self.space.rest()
+            }
             return;
         }
         let st = self.style(v, ctx);
@@ -850,6 +924,7 @@ impl Engine for Orchestra {
             bank::together(&mut bench, &mut buses, &slots, n);
             many = many.saturating_sub(bank::WIDE);
         }
+        drop(line);
         for (q, p) in self.players.iter().enumerate() {
             if !p.busy {
                 if q < 64 {
@@ -915,7 +990,7 @@ impl Engine for Orchestra {
                 pair.process(&mut a[..n], &mut b[..n]);
             }
             if fading {
-                if let Some(pair) = &mut self.bodies.last[slot] {
+                if let Some(pair) = self.leaving.as_mut().and_then(|b| b.pairs[slot].as_mut()) {
                     let [a, b] = &mut before;
                     pair.process(&mut a[..n], &mut b[..n]);
                 } else {
@@ -940,26 +1015,15 @@ impl Engine for Orchestra {
         let size = v[P::ROOM_SIZE];
         let dry = 1.25 / (1.0 + 0.7 * v[P::DISTANCE]) * db(v[P::LEVEL]);
         if room > 0.0 {
-            let set = Room {
-                size: 0.25 + 1.0 * size,
-                decay: 0.5 + 2.4 * size * size,
-                predelay: 0.006 + 0.022 * size,
-                damp: 5600.0,
-                low: 110.0,
-                diffusion: 0.85,
-                motion: 0.12,
-                early: 0.25,
-                width: 1.0,
-                freeze: false,
-            };
             let (mut a, mut b) = (l, r);
-            self.space.process(&mut a[..n], &mut b[..n], &set);
+            self.space.process(&mut a[..n], &mut b[..n], &hall(v));
             let wet = room * (0.5 + 0.9 * v[P::DISTANCE]) * db(v[P::LEVEL]);
             for i in 0..n {
                 l[i] = l[i] * dry + a[i] * wet;
                 r[i] = r[i] * dry + b[i] * wet;
             }
         } else {
+            self.space.rest();
             for i in 0..n {
                 l[i] *= dry;
                 r[i] *= dry;
@@ -976,11 +1040,14 @@ impl Engine for Orchestra {
             Err(other) => return Some(other),
         };
         let first = self.bodies.pairs.iter().all(Option::is_none);
-        // The new ones begin, the present ones fade out, and those before them leave in the box in
-        // which the new ones came: here nothing may be allocated or freed.
+        // The new ones begin, and the present ones fade out in the box in which the new ones came:
+        // here nothing may be allocated or freed.
         std::mem::swap(&mut self.bodies.pairs, &mut new.pairs);
-        std::mem::swap(&mut self.bodies.last, &mut new.pairs);
         self.fade = if first { 1.0 } else { 0.0 };
-        Some(new)
+        self.leaving.replace(new).map(|old| old as Box<dyn Any + Send>)
+    }
+
+    fn waste(&mut self) -> Option<Box<dyn Any + Send>> {
+        if self.fade < 1.0 { None } else { self.leaving.take().map(|old| old as Box<dyn Any + Send>) }
     }
 }

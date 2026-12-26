@@ -2,7 +2,7 @@
 //! and above them a few hundred that nobody can tell apart.
 
 use wright_dsp::Rng;
-use wright_dsp::convolver::Convolver;
+use wright_dsp::convolver::Convolvers;
 use wright_dsp::spectrum::fade_tail;
 
 /// What a body does to the force at its bridge.
@@ -131,17 +131,26 @@ pub fn responses(b: &Body, p: &Place, rate: f32) -> [Vec<f32>; 2] {
 }
 
 /// What the helper thread builds.
-pub struct Wood(pub [Convolver; 2]);
+pub struct Wood(Convolvers<2>);
 
 impl Wood {
     pub fn new(b: &Body, p: &Place, rate: f32) -> Self {
         let [l, r] = responses(b, p, rate);
-        Self([Convolver::new(&l), Convolver::new(&r)])
+        Self::of(&l, &r)
+    }
+
+    pub fn of(l: &[f32], r: &[f32]) -> Self {
+        Self(Convolvers::of([l, r]))
     }
 
     /// Lets everything through.
     pub fn none() -> Self {
-        Self([Convolver::new(&[1.0]), Convolver::new(&[1.0])])
+        Self::of(&[1.0], &[1.0])
+    }
+
+    /// Takes the sound of the strings from `l`.
+    pub fn process(&mut self, l: &mut [f64], r: &mut [f64]) {
+        self.0.spread(l, r);
     }
 }
 

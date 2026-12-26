@@ -2,6 +2,29 @@
 
 const LEAST: usize = 64;
 
+/// How long the lines of all players have to be. It grows at once and shrinks after a while,
+/// because nobody plays the lowest note all the time.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Length {
+    now: usize,
+    calm: u32,
+}
+
+impl Length {
+    /// A few seconds, counted in slices.
+    const PATIENCE: u32 = 6000;
+
+    /// A wave of `n` samples has to fit. Returns the length for [`Line::new`].
+    pub fn at_least(&mut self, n: f32) -> usize {
+        let size = (n as usize + 8).next_power_of_two().max(512) - 8;
+        self.calm = if size < self.now { self.calm + 1 } else { 0 };
+        if size > self.now || self.calm > Self::PATIENCE {
+            (self.now, self.calm) = (size, 0);
+        }
+        self.now
+    }
+}
+
 #[derive(Clone)]
 pub struct Line {
     pub data: Vec<f32>,
@@ -31,6 +54,15 @@ impl Line {
             self.data[self.at + 1..=size + self.at].fill(0.0);
             self.mask = 2 * size - 1;
         }
+    }
+
+    /// Goes on with the wave of a line of another length, as much of it as there is room for.
+    pub fn follow(&mut self, old: &Line) {
+        let size = (old.mask + 1).min(self.data.len());
+        for back in 0..size {
+            self.data[size - 1 - back] = old.data[old.at.wrapping_sub(back) & old.mask];
+        }
+        (self.at, self.mask) = (size - 1, size - 1);
     }
 
     /// The ring itself and the place of the newest sample.
@@ -66,6 +98,26 @@ impl Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_of_another_length_goes_on() {
+        let mut old = Line::new(500);
+        old.fit(400);
+        (0..900).for_each(|k| old.push(k as f32));
+        let heard = [1.0, 60.5, 200.0].map(|d| old.read(d));
+        assert_eq!((heard[0], heard[2]), (898.0, 699.0));
+        for size in [250, 500, 3000] {
+            let mut new = Line::new(size);
+            new.follow(&old);
+            assert_eq!([1.0, 60.5, 200.0].map(|d| new.read(d)), heard);
+            new.fit(size.min(600));
+            assert_eq!([1.0, 60.5, 200.0].map(|d| new.read(d)), heard);
+        }
+        let mut length = Length::default();
+        assert_eq!((length.at_least(300.0), length.at_least(900.0), length.at_least(300.0)), (504, 1016, 1016));
+        (0..Length::PATIENCE).for_each(|_| _ = length.at_least(300.0));
+        assert_eq!(length.at_least(300.0), 504);
+    }
 
     #[test]
     fn growing_keeps_the_wave() {

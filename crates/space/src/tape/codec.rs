@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 use wright_dsp::realfft::num_complex::Complex32;
-use wright_dsp::realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
+use wright_dsp::realfft::{ComplexToReal, RealToComplex};
+use wright_dsp::store::{back, forth};
 use wright_dsp::{Rng, mix, to_db};
 
 pub const KINDS: &[&str] = &["Music file", "Voice call", "Bad line", "Frozen frames"];
@@ -50,8 +51,7 @@ impl Codec {
         } else {
             2048
         };
-        let mut plan = RealFftPlanner::<f32>::new();
-        let (forward, back) = (plan.plan_fft_forward(size), plan.plan_fft_inverse(size));
+        let (forward, back) = (forth(size), back(size));
         let ear = || Ear {
             input: vec![0.0; size],
             out: vec![0.0; size],

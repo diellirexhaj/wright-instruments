@@ -7,6 +7,7 @@ use wright_dsp::dynamics::Comp;
 use wright_dsp::filters::{Biquad, Coeffs};
 use wright_dsp::osc::{sine, slow};
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::Reach;
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{Pole, Rng, corner, db, glide, mix, pan, soft};
 
@@ -36,11 +37,11 @@ pub struct Rack {
     phaser: [[f32; 8]; 2],
     phaser_back: [f32; 2],
     phaser_phase: f32,
-    chorus: [Line; 2],
+    chorus: [Reach; 2],
     chorus_phase: f32,
     trem_phase: f32,
     trem_filter: [Svf; 2],
-    delay: [Line; 2],
+    delay: [Reach; 2],
     delay_time: f32,
     delay_tone: [(Pole, Pole); 2],
     wow: f32,
@@ -66,9 +67,61 @@ pub fn shape(kind: usize, x: f32, amount: f32) -> f32 {
     out / push.powf(0.72)
 }
 
+/// The longest delay of each kind of chorus, in milliseconds, with a little room.
+fn chorus_ms(kind: usize, depth: f32) -> f32 {
+    match kind {
+        0 => 11.0 + 4.5 * depth,
+        1 => 13.0 + 4.6 * depth,
+        2 => 1.2 + 5.0 * depth,
+        _ => (6.0 + 14.0 * depth) * 1.37,
+    }
+}
+
+/// Seconds between two echoes.
+fn delay_time(v: &[f32], tempo: f32) -> f32 {
+    let b = BEATS[(v[C::DELAY_SYNC as usize] as usize).min(12)];
+    if b > 0.0 { (b * 60.0 / tempo).min(2.1) } else { v[C::DELAY_TIME as usize] }
+}
+
+/// Room for an echo, in samples. The tape kinds sway by a little more than a thousandth.
+fn delay_room(seconds: f32, rate: f32) -> usize {
+    (seconds * rate * 1.002) as usize + 16
+}
+
+/// Both lines, if both are there.
+fn both(lines: &mut [Reach; 2], samples: usize) -> Option<[&mut Line; 2]> {
+    let [a, b] = lines.each_mut().map(|line| line.need(samples));
+    Some([a?, b?])
+}
+
+fn room(v: &[f32]) -> Room {
+    let get = |c: C| v[c as usize];
+    let (size, diffusion, early, low, motion) = [
+        (0.28, 0.6, 0.9, 140.0, 0.1),
+        (0.45, 0.85, 0.5, 130.0, 0.2),
+        (0.95, 0.8, 0.35, 110.0, 0.3),
+        (0.40, 1.0, 0.0, 180.0, 0.35),
+        (1.6, 0.9, 0.2, 90.0, 0.25),
+        (2.4, 0.5, 0.5, 60.0, 0.5),
+    ][(get(C::REVERB_KIND) as usize).min(5)];
+    Room {
+        size,
+        diffusion,
+        early,
+        low,
+        motion,
+        decay: get(C::REVERB_DECAY),
+        predelay: get(C::REVERB_PRE),
+        damp: 1200.0 * 13f32.powf(get(C::REVERB_TONE)),
+        width: 1.0,
+        freeze: false,
+    }
+}
+
 impl Rack {
     pub fn new(rate: f32) -> Self {
-        let line = |s: f32| Line::new((s * rate) as usize);
+        // These and the room take memory only while their effect is on.
+        let line = |s: f32| Reach::new((s * rate) as usize);
         Self {
             fades: Default::default(),
             eq: [[Biquad::new(Coeffs::UNITY); 4]; 2],
@@ -89,6 +142,25 @@ impl Rack {
             wow: 0.0,
             space: Space::new(rate),
             rng: Rng::new(77),
+        }
+    }
+
+    fn chorus_room(v: &[f32], rate: f32) -> usize {
+        (chorus_ms(v[C::CHORUS_KIND as usize] as usize, v[C::CHORUS_DEPTH as usize]) * rate / 1000.0) as usize + 16
+    }
+
+    /// Gets the memory for the effects that are on, before the sound starts.
+    pub fn prepare(&mut self, v: &[f32], ctx: &Ctx) {
+        let on = |c: C| v[c as usize] > 0.5;
+        if on(C::CHORUS) {
+            both(&mut self.chorus, Self::chorus_room(v, ctx.rate));
+        }
+        if on(C::DELAY) {
+            both(&mut self.delay, delay_room(self.delay_time.max(delay_time(v, ctx.tempo)), ctx.rate));
+        }
+        if on(C::REVERB) {
+            let [mut a, mut b] = [[0f32; SLICE]; 2];
+            self.space.process(&mut a, &mut b, &room(v));
         }
     }
 
@@ -194,7 +266,10 @@ impl Rack {
             }
         }
 
-        if self.fades[4].step(on(C::CHORUS)) {
+        let there = self.fades[4].step(on(C::CHORUS));
+        if !there {
+            self.chorus.iter_mut().for_each(Reach::rest);
+        } else if let Some([one, two]) = both(&mut self.chorus, Self::chorus_room(v, rate)) {
             let (kind, depth, m) = (get(C::CHORUS_KIND) as usize, get(C::CHORUS_DEPTH), get(C::CHORUS_MIX) * self.fades[4].0);
             let speed = if kind == 3 { 0.0 } else { get(C::CHORUS_RATE) } / rate;
             let ms = rate / 1000.0;
@@ -207,28 +282,31 @@ impl Rack {
                 let (wet_a, wet_b) = match kind {
                     0 => {
                         let d = |s: f32| (11.0 + 4.5 * depth * sine(p + s)) * ms;
-                        (self.chorus[0].curve(d(0.0)), self.chorus[1].curve(d(0.25)))
+                        (one.curve(d(0.0)), two.curve(d(0.25)))
                     }
                     1 => {
                         // Three voices with a fast shimmer on a slow swing, as string machines do.
                         let d = |s: f32| (13.0 + depth * (4.0 * sine(p + s) + 0.6 * sine(p * 9.0 + s))) * ms;
-                        let v = [self.chorus[0].curve(d(0.0)), self.chorus[1].curve(d(0.333)), self.chorus[0].curve(d(0.667))];
+                        let v = [one.curve(d(0.0)), two.curve(d(0.333)), one.curve(d(0.667))];
                         (v[0] * 0.8 + v[1] * 0.5, v[2] * 0.8 + v[1] * 0.5)
                     }
                     2 => {
                         let d = |s: f32| (1.2 + 5.0 * depth * (0.5 + 0.5 * sine(p + s))) * ms;
-                        (self.chorus[0].curve(d(0.0)), self.chorus[1].curve(d(0.1)))
+                        (one.curve(d(0.0)), two.curve(d(0.1)))
                     }
                     _ => {
                         let d = 6.0 + 14.0 * depth;
-                        (self.chorus[1].curve(d * ms), self.chorus[0].curve(d * 1.37 * ms))
+                        (two.curve(d * ms), one.curve(d * 1.37 * ms))
                     }
                 };
-                self.chorus[0].push(dry_a + wet_a * back);
-                self.chorus[1].push(dry_b + wet_b * back);
+                one.push(dry_a + wet_a * back);
+                two.push(dry_b + wet_b * back);
                 *a = dry_a * (1.0 - 0.35 * m) + wet_a * m;
                 *b = dry_b * (1.0 - 0.35 * m) + wet_b * m;
             }
+        } else {
+            // The memory is on its way. The effect fades in when it is there.
+            self.fades[4].0 = 0.0;
         }
 
         if self.fades[5].step(on(C::TREM)) {
@@ -258,10 +336,14 @@ impl Rack {
             }
         }
 
-        if self.fades[6].step(on(C::DELAY)) {
+        let time = delay_time(v, ctx.tempo);
+        let there = self.fades[6].step(on(C::DELAY));
+        if !there {
+            self.delay.iter_mut().for_each(Reach::rest);
+        } else if let Some([one, two]) = both(&mut self.delay, delay_room(self.delay_time.max(time), rate)) {
             let kind = get(C::DELAY_KIND) as usize;
-            let b = BEATS[(get(C::DELAY_SYNC) as usize).min(12)];
-            let time = if b > 0.0 { (b * 60.0 / ctx.tempo).min(2.1) } else { get(C::DELAY_TIME) };
+            // While longer lines are on their way, the time goes only as far as the old ones reach.
+            let time = time.min((one.longest().min(two.longest()) - 16.0) / (rate * 1.002));
             let (back, m) = (get(C::DELAY_BACK) * if kind == 3 { 1.08 } else { 0.96 }, get(C::DELAY_MIX) * self.fades[6].0);
             let high = corner(900.0 * 18f32.powf(get(C::DELAY_TONE)), rate);
             let low = corner(if kind == 3 { 260.0 } else { 70.0 }, rate);
@@ -272,7 +354,7 @@ impl Rack {
                 self.wow -= self.wow.floor();
                 let sway = if kind == 1 || kind == 3 { 1.0 + 0.0011 * sine(self.wow) + 0.00025 * sine(self.wow * 9.0) } else { 1.0 };
                 let d = self.delay_time * rate * sway;
-                let (mut x, mut y) = (self.delay[0].curve(d), self.delay[1].curve(d));
+                let (mut x, mut y) = (one.curve(d), two.curve(d));
                 let t = &mut self.delay_tone;
                 x = t[0].1.high(t[0].0.low(x, high), low);
                 y = t[1].1.high(t[1].0.low(y, high), low);
@@ -281,53 +363,36 @@ impl Rack {
                 }
                 match kind {
                     2 => {
-                        self.delay[0].push(0.5 * (*a + *b) + y * back);
-                        self.delay[1].push(x);
+                        one.push(0.5 * (*a + *b) + y * back);
+                        two.push(x);
                     }
                     _ => {
-                        self.delay[0].push(*a + x * back);
-                        self.delay[1].push(*b + y * back);
+                        one.push(*a + x * back);
+                        two.push(*b + y * back);
                     }
                 }
                 *a += x * m * 1.2;
                 *b += y * m * 1.2;
             }
+        } else {
+            self.fades[6].0 = 0.0;
         }
 
         if self.fades[7].step(on(C::REVERB)) {
-            let kind = get(C::REVERB_KIND) as usize;
-            let (size, diffusion, early, low, motion) = [
-                (0.28, 0.6, 0.9, 140.0, 0.1),
-                (0.45, 0.85, 0.5, 130.0, 0.2),
-                (0.95, 0.8, 0.35, 110.0, 0.3),
-                (0.40, 1.0, 0.0, 180.0, 0.35),
-                (1.6, 0.9, 0.2, 90.0, 0.25),
-                (2.4, 0.5, 0.5, 60.0, 0.5),
-            ][kind.min(5)];
-            let room = Room {
-                size,
-                diffusion,
-                early,
-                low,
-                motion,
-                decay: get(C::REVERB_DECAY),
-                predelay: get(C::REVERB_PRE),
-                damp: 1200.0 * 13f32.powf(get(C::REVERB_TONE)),
-                width: 1.0,
-                freeze: false,
-            };
             let m = get(C::REVERB_MIX) * self.fades[7].0;
             let (mut a, mut b) = ([0f32; SLICE], [0f32; SLICE]);
             for k in 0..n {
                 a[k] = l[k] * m;
                 b[k] = r[k] * m;
             }
-            self.space.process(&mut a[..n], &mut b[..n], &room);
+            self.space.process(&mut a[..n], &mut b[..n], &room(v));
             let dry = 1.0 - 0.45 * m;
             for k in 0..n {
                 l[k] = l[k] * dry + a[k] * 1.5;
                 r[k] = r[k] * dry + b[k] * 1.5;
             }
+        } else {
+            self.space.rest();
         }
 
         let width = get(C::WIDTH);

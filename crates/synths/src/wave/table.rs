@@ -8,6 +8,7 @@ use wright_dsp::Rng;
 use wright_dsp::osc::sine;
 use wright_dsp::realfft::RealFftPlanner;
 use wright_dsp::realfft::num_complex::Complex32;
+use wright_dsp::store::Pool;
 
 pub const SIZE: usize = 2048;
 pub const LEVELS: usize = 10;
@@ -17,18 +18,35 @@ pub const FRAMES: usize = 64;
 pub const OWN_SIZE: usize = 1024;
 const TONES: usize = SIZE / 2;
 
-pub type Wave = [f32; SIZE + 1];
+/// Whole numbers take half the memory. Each wave has its own scale, so what they leave out lies
+/// 90 dB below it.
+pub type Wave = [i16; SIZE + 1];
 
 pub struct Table {
+    /// None for the table of an oscillator that is off.
     pub frames: usize,
     data: Vec<Wave>,
+    scale: Vec<f32>,
 }
 
 impl Table {
-    /// Level 0 has 1024 overtones, each further one half as many.
+    /// Level 0 has 1024 overtones, each further one half as many. The number is what the values
+    /// have to be multiplied with.
     #[inline]
-    pub fn wave(&self, frame: usize, level: usize) -> &Wave {
-        &self.data[frame * LEVELS + level]
+    pub fn wave(&self, frame: usize, level: usize) -> (&Wave, f32) {
+        let k = frame * LEVELS + level;
+        (&self.data[k], self.scale[k])
+    }
+
+    /// One value of a wave.
+    #[inline]
+    pub fn at(&self, frame: usize, level: usize, place: usize) -> f32 {
+        let (wave, scale) = self.wave(frame, level);
+        wave[place] as f32 * scale
+    }
+
+    pub fn none() -> Self {
+        Self { frames: 0, data: Vec::new(), scale: Vec::new() }
     }
 
     pub fn saw() -> Self {
@@ -58,7 +76,8 @@ fn build(frames: usize, mut fill: impl FnMut(f32, &mut [Complex32])) -> Table {
     let mut time = vec![0f32; SIZE];
     let mut spectrum = vec![Complex32::default(); TONES + 1];
     let mut work = spectrum.clone();
-    let mut data = Vec::with_capacity(frames * LEVELS);
+    let mut data: Vec<Wave> = Vec::with_capacity(frames * LEVELS);
+    let mut scale = Vec::with_capacity(frames * LEVELS);
     for frame in 0..frames {
         spectrum.fill(Complex32::default());
         fill(if frames > 1 { frame as f32 / (frames - 1) as f32 } else { 0.0 }, &mut spectrum);
@@ -79,15 +98,17 @@ fn build(frames: usize, mut fill: impl FnMut(f32, &mut [Complex32])) -> Table {
                 let peak = time.iter().fold(0f32, |m, x| m.max(x.abs()));
                 gain = (0.56 / (0.5 * power).sqrt().max(1e-9)).min(1.5 / peak.max(1e-9));
             }
-            let mut wave = [0f32; SIZE + 1];
+            let step = time.iter().fold(1e-9f32, |m, x| m.max((x * gain).abs())) / i16::MAX as f32;
+            let mut wave = [0i16; SIZE + 1];
             for (w, t) in wave.iter_mut().zip(&time) {
-                *w = t * gain;
+                *w = (t * gain / step).round() as i16;
             }
             wave[SIZE] = wave[0];
             data.push(wave);
+            scale.push(step);
         }
     }
-    Table { frames, data }
+    Table { frames, data, scale }
 }
 
 /// Fine steps in which a formula is read before the overtones above the limit are dropped.
@@ -210,12 +231,12 @@ pub fn tidy(wave: &mut [f32]) {
 
 /// Waves of a finished table in the form of an own one, to go on working with them.
 pub fn to_own(t: &Table, waves: usize) -> Vec<f32> {
-    let waves = waves.clamp(1, t.frames);
+    let waves = waves.clamp(1, t.frames.max(1));
     let mut out = vec![OWN_SIZE as f32, waves as f32];
     for k in 0..waves {
-        let w = t.wave(k * (t.frames - 1) / (waves - 1).max(1), 0);
+        let frame = k * (t.frames - 1) / (waves - 1).max(1);
         let at = out.len();
-        out.extend((0..OWN_SIZE).map(|i| w[i * SIZE / OWN_SIZE]));
+        out.extend((0..OWN_SIZE).map(|i| t.at(frame, 0, i * SIZE / OWN_SIZE)));
         tidy(&mut out[at..]);
     }
     out
@@ -246,9 +267,17 @@ pub const OWN: [&str; 3] = ["wave 1", "wave 2", "wave 3"];
 
 static CACHE: Mutex<Vec<(u64, Weak<Table>)>> = Mutex::new(Vec::new());
 
+/// The number for an oscillator that is off and needs no table.
+pub const OFF: f32 = -1.0;
+
 /// The table with this number (0 is the player's own one of oscillator `k`). Several windows and
 /// several oscillators share one copy.
-pub fn get(which: usize, k: usize, shared: &Shared) -> Arc<Table> {
+pub fn get(which: f32, k: usize, shared: &Shared) -> Arc<Table> {
+    if which <= OFF {
+        static NONE: Pool<(), Table> = Pool::new();
+        return NONE.get((), Table::none);
+    }
+    let which = which as usize;
     let raw = if which == 0 { shared.array(OWN[k]).unwrap_or_default() } else { Vec::new() };
     let key = if which > 0 {
         which as u64
@@ -266,6 +295,12 @@ pub fn get(which: usize, k: usize, shared: &Shared) -> Arc<Table> {
     let t = Arc::new(if which > 0 { make(which - 1) } else { own(&raw).unwrap_or_else(Table::saw) });
     CACHE.lock().unwrap_or_else(PoisonError::into_inner).push((key, Arc::downgrade(&t)));
     t
+}
+
+/// What the oscillators read before anything else is there.
+pub fn first() -> Arc<Table> {
+    static SAW: Pool<(), Table> = Pool::new();
+    SAW.get((), Table::saw)
 }
 
 /// Place of a table by its name.
@@ -528,9 +563,11 @@ mod tests {
         for (k, name) in NAMES.iter().enumerate().skip(1) {
             let t = make(k - 1);
             assert_eq!(t.frames, FRAMES);
+            let floats = |frame, level| (0..=SIZE).map(|j| t.at(frame, level, j)).collect::<Vec<_>>();
+            let first = floats(0, 0);
             let mut change = 0f32;
             for frame in 0..FRAMES {
-                let w = t.wave(frame, 0);
+                let w = floats(frame, 0);
                 let peak = w.iter().fold(0f32, |m, x| m.max(x.abs()));
                 let power = (w.iter().map(|x| x * x).sum::<f32>() / SIZE as f32).sqrt();
                 if !(peak.is_finite() && (0.3..=1.6).contains(&peak) && power > 0.05) {
@@ -539,10 +576,10 @@ mod tests {
                 if w.iter().sum::<f32>().abs() / SIZE as f32 >= 1e-3 {
                     faults.push(format!("{name} {frame} is off centre"));
                 }
-                change = change.max(w.iter().zip(t.wave(0, 0)).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max));
+                change = change.max(w.iter().zip(&first).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max));
                 if frame % 21 == 0 {
                     // Level 4 must have nothing above its 64 overtones.
-                    let mut x = t.wave(frame, 4)[..SIZE].to_vec();
+                    let mut x = floats(frame, 4)[..SIZE].to_vec();
                     let mut bins = fft.make_output_vec();
                     fft.process(&mut x, &mut bins).unwrap();
                     let above = bins[65..].iter().map(|c| c.norm()).fold(0f32, f32::max) / SIZE as f32;

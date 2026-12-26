@@ -16,12 +16,12 @@ Solina V by Arturia is the best known string machine in software and costs $99 (
 | Pulse | No | 16 drawn steps with the beat of the song |
 | Movement | LFO with 5 waves, aftertouch, velocity | Two LFOs, macros and matrix of the suite |
 | Reverb and delay | 24 reverbs, delay | Six rooms and four delays in the common rack |
-| Sounds | 150 | 68 |
+| Sounds | 150 | 106 |
 | Formats | VST, AU, AAX, NKS, app | VST3, CLAP, app |
 
 ## Where it falls short
 
-- 68 sounds against 150.
+- 106 sounds against 150.
 - No loaded or recorded rooms.
 - The filters of the sections are built to the published ways of such machines and by measurement, not matched part by part to one of them.
 - The synthesizer has one envelope for loudness and filter.

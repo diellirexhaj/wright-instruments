@@ -1,8 +1,10 @@
 //! A tape machine: magnetising with memory, heads, speed and what lies between two tracks.
 
 use crate::eq::{Band, HIGH_CUT};
+use std::sync::Arc;
 use wright_core::SLICE;
 use wright_dsp::oversample::Oversampler;
+use wright_dsp::store::Pool;
 use wright_dsp::{Rng, corner, db, glide};
 
 pub const SPEEDS: &[&str] = &["3¾", "7½", "15", "30"];
@@ -25,6 +27,7 @@ const COATS: [Coat; 4] = [
 
 /// The curve of a magnet without memory and its slope, as a table.
 struct Magnet(Vec<(f64, f64)>);
+static MAGNET: Pool<(), Magnet> = Pool::new();
 const WIDE: f64 = 24.0;
 const STEPS: usize = 6144;
 impl Magnet {
@@ -95,7 +98,7 @@ impl Track {
 }
 
 pub struct Deck {
-    table: Magnet,
+    table: Arc<Magnet>,
     fast: [Oversampler; 2],
     track: [Track; 2],
     before: Band,
@@ -129,7 +132,7 @@ impl Deck {
     pub fn new(rate: f32) -> Self {
         let fast = || Oversampler::new(rate as f64, SLICE);
         Self {
-            table: Magnet::new(),
+            table: MAGNET.get((), Magnet::new),
             fast: [fast(), fast()],
             track: Default::default(),
             before: Band::default(),

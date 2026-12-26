@@ -9,11 +9,13 @@ use crate::kit::design::{Cell, Grid, Shape, Tune, chain, digital};
 use crate::kit::lag::{Lag, remember, remembered};
 use crate::kit::over::Over;
 use crate::kit::paint::Paint;
+use crate::kit::scope::Scope;
 use std::any::Any;
 use std::f32::consts::TAU;
 use std::sync::Arc;
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Io, ORDER, SLICE, Shared, Spec, Values};
+use wright_dsp::store::Later;
 use wright_dsp::{db, glide, to_db};
 
 pub const STYLES: &[&str] = &["Clean", "Punch", "Voice", "Master", "Bus", "Fast", "Light", "Tube", "Soft", "Pump", "Lift", "Both ways"];
@@ -382,9 +384,8 @@ pub struct Comp {
     lag: Lag,
     past: Vec<[f32; 2]>,
     past_at: usize,
-    log2: usize,
-    /// For each inner rate: both channels, and what the compressor hears.
-    overs: Vec<[Over; 4]>,
+    /// For the inner rate (size - 1): both channels, and what the compressor hears.
+    overs: Later<[Over; 4]>,
     hands: [Hand; 2],
     paint: Paint,
     filters: [(Tune8, [Cell; 4], usize); FILTERS],
@@ -394,7 +395,7 @@ pub struct Comp {
     usual: f32,
     pulse: usize,
     beat: f64,
-    scope: crate::kit::scope::Scope,
+    scope: Later<Scope>,
     dc: [[f32; 2]; 2],
     column: [f32; 3],
     filled: usize,
@@ -437,8 +438,7 @@ impl Comp {
             lag: Lag::new(ahead(look, rate) + Over::latency(over as usize)),
             past: vec![[0.0; 2]; ahead(6.0, rate) + SLICE],
             past_at: 0,
-            log2: over as usize,
-            overs: (0..=crate::kit::over::MOST).map(|k| std::array::from_fn(|_| Over::new(k))).collect(),
+            overs: Later::new(|k| std::array::from_fn(|_| Over::new(k - 1))),
             hands: [Hand::default(); 2],
             paint: Paint::default(),
             filters: [([f32::NAN; 7], [Cell::default(); 4], 0); FILTERS],
@@ -448,7 +448,7 @@ impl Comp {
             usual: -20.0,
             pulse: 0,
             beat: 0.0,
-            scope: crate::kit::scope::Scope::new(rate, 0),
+            scope: Later::new(move |_| Scope::new(rate, 0)),
             dc: [[0.0; 2]; 2],
             column: [-90.0, -90.0, 0.0],
             filled: 0,
@@ -521,13 +521,12 @@ impl Engine for Comp {
         let rate = self.rate;
         let slice = rate / n as f32;
         let (look, over) = (v.pick(P::LOOK), v.pick(P::OVER).min(crate::kit::over::MOST));
+        // The old one works on until the new one is there.
+        self.overs.need(over + 1);
         let mut order = [0.0; ORDER];
         (order[0], order[1]) = (look as f32, over as f32);
         ctx.order(order);
-        if over != self.log2 {
-            self.log2 = over;
-            self.overs[over].iter_mut().for_each(Over::clear);
-        }
+        let over = self.overs.size().max(1) - 1;
 
         // ---- what it hears ----
         let trigger = v.pick(P::TRIGGER);
@@ -554,11 +553,14 @@ impl Engine for Comp {
         if trigger < 2 {
             self.listen(&mut key[..n], v);
         }
-        self.scope.fall = 1.5;
-        for k in &key[..n] {
-            if self.scope.push(k[0] as f32, k[1] as f32) {
-                for (i, l) in self.scope.level.iter().enumerate() {
-                    ctx.probe(cell::KEY + i, *l);
+        self.scope.show(ctx.watched());
+        if let Some(scope) = self.scope.get() {
+            scope.fall = 1.5;
+            for k in &key[..n] {
+                if scope.push(k[0] as f32, k[1] as f32) {
+                    for (i, l) in scope.level.iter().enumerate() {
+                        ctx.probe(cell::KEY + i, *l);
+                    }
                 }
             }
         }
@@ -625,7 +627,9 @@ impl Engine for Comp {
         self.makeup_now += (makeup - self.makeup_now) * glide(0.02, slice);
         let to = db(self.makeup_now);
         let top = law.top();
-        let [oa, ob, oka, okb] = &mut self.overs[over];
+        let Some([oa, ob, oka, okb]) = self.overs.get() else {
+            return;
+        };
         let (fa, fb, fka, fkb) = (oa.up(&a[..n]), ob.up(&b[..n]), oka.up(&ka[..n]), okb.up(&kb[..n]));
         let all = fa.len();
         let mut least = [0f32; 2];

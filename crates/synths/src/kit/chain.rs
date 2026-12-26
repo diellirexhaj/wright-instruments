@@ -8,6 +8,7 @@ use wright_dsp::delay::Line;
 use wright_dsp::dynamics::Bands;
 use wright_dsp::grain::Shift;
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::{Later, Reach};
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{Pole, corner, db, glide, mix, pan, soft, to_db};
 
@@ -208,10 +209,21 @@ fn bend(kind: usize, x: f64, hard: f64) -> f64 {
     }
 }
 
+/// The note of the tuned comb in Hz.
+fn tuned(key: f32, one: f32) -> f32 {
+    (key * ((one * 48.0 - 24.0).round() / 12.0).exp2()).clamp(20.0, 6000.0)
+}
+
+/// The time of the echo in samples.
+fn echo(one: f32, ctx: &Ctx, rate: f32) -> f32 {
+    (step(one).0 * 60.0 / ctx.tempo * rate).min(2.0 * rate)
+}
+
 struct Place {
     kind: usize,
     fade: f32,
-    line: [Line; 2],
+    /// Only there for the kinds that need it, and only as long as they need it.
+    line: Reach<[Line; 2]>,
     svf: [[Svf; 2]; 2],
     pole: [[Pole; 3]; 2],
     last: [f64; 2],
@@ -224,17 +236,16 @@ struct Place {
     bands: [Bands; 2],
     levels: [f32; 3],
     time: f32,
-    shift: [Shift; 2],
+    shift: Later<[Shift; 2]>,
 }
 
 impl Place {
     fn new(rate: f32) -> Self {
-        let line = || Line::new((2.05 * rate) as usize);
         let bands = || Bands::new(&[120.0, 2400.0], rate);
         Self {
             kind: 0,
             fade: 0.0,
-            line: [line(), line()],
+            line: Reach::new((2.05 * rate) as usize),
             svf: Default::default(),
             pole: Default::default(),
             last: [0.0; 2],
@@ -247,12 +258,12 @@ impl Place {
             bands: [bands(), bands()],
             levels: [0.0; 3],
             time: 0.0,
-            shift: [Shift::new(rate, 90.0), Shift::new(rate, 90.0)],
+            shift: Later::new(move |_| [Shift::new(rate, 90.0), Shift::new(rate, 90.0)]),
         }
     }
 
     fn clear(&mut self) {
-        self.line.iter_mut().for_each(Line::clear);
+        self.line.clear();
         self.svf = Default::default();
         self.pole = Default::default();
         self.last = [0.0; 2];
@@ -306,14 +317,41 @@ impl Chain {
                 p.fade = (p.fade + 0.12).min(1.0);
             }
             let kind = p.kind;
+            let (one, two, three) = (g(K::ONE), g(K::TWO), g(K::THREE));
+            let ms = rate / 1000.0;
+            // The longest delay that this kind reads with these knobs.
+            let long = match kind {
+                7 => (4.0 + 22.0 * three) * 1.41 * ms + 2.0 * (0.15 + 3.4 * two * two) * ms,
+                8 => (0.25 + 9.0 * two) * ms,
+                15 => p.time.max(rate / tuned(key, one)) * 1.0012,
+                16 => p.time.max(echo(one, ctx, rate)),
+                _ => 0.0,
+            };
+            let there = if long > 0.0 {
+                p.line.need(long as usize + 8).is_some()
+            } else {
+                p.line.rest();
+                true
+            };
+            let there = if kind == 18 {
+                p.shift.need(1).is_some()
+            } else {
+                p.shift.rest();
+                there
+            };
+            if !there {
+                // It comes in a moment, and then softly.
+                p.fade = 0.0;
+                room += (kind == 18) as usize;
+                continue;
+            }
             if kind == 0 {
                 continue;
             }
-            let (one, two, three, m) = (g(K::ONE), g(K::TWO), g(K::THREE), g(K::MIX) * p.fade);
+            let m = g(K::MIX) * p.fade;
             let (mut a, mut b) = ([0f32; SLICE], [0f32; SLICE]);
             a[..n].copy_from_slice(&l[..n]);
             b[..n].copy_from_slice(&r[..n]);
-            let ms = rate / 1000.0;
             match kind {
                 1..=4 => {
                     let push = db(if kind == 4 { 24.0 * two } else { 36.0 * one });
@@ -384,19 +422,20 @@ impl Chain {
                 7 => {
                     let depth = 0.15 + 3.4 * two * two;
                     let base = 4.0 + 22.0 * three;
+                    let Some(line) = p.line.get() else { continue };
                     for i in 0..n {
                         p.turn += slow(one) / rate;
                         p.turn = crate::kit::frac(p.turn);
-                        p.line[0].push(a[i]);
-                        p.line[1].push(b[i]);
+                        line[0].push(a[i]);
+                        line[1].push(b[i]);
                         let (mut x, mut y) = (0.0, 0.0);
                         for j in 0..4 {
                             let q = j as f32;
                             let d = |s: f32| {
                                 ((base * (0.6 + 0.27 * q) + depth * (1.0 + sine(p.turn * (1.0 + 0.13 * q) + s + 0.21 * q))) * ms).max(1.0)
                             };
-                            x += p.line[j % 2].curve(d(0.0)) * if j < 2 { 0.75 } else { 0.4 };
-                            y += p.line[(j + 1) % 2].curve(d(0.5)) * if j < 2 { 0.75 } else { 0.4 };
+                            x += line[j % 2].curve(d(0.0)) * if j < 2 { 0.75 } else { 0.4 };
+                            y += line[(j + 1) % 2].curve(d(0.5)) * if j < 2 { 0.75 } else { 0.4 };
                         }
                         a[i] = 0.62 * a[i] + 0.55 * x;
                         b[i] = 0.62 * b[i] + 0.55 * y;
@@ -404,13 +443,14 @@ impl Chain {
                 }
                 8 => {
                     let back = 1.9 * three - 0.95;
+                    let Some(line) = p.line.get() else { continue };
                     for i in 0..n {
                         p.turn += slow(one) / rate;
                         p.turn = crate::kit::frac(p.turn);
                         for (c, x) in [&mut a[i], &mut b[i]].into_iter().enumerate() {
                             let w = 0.5 + 0.5 * sine(p.turn + 0.25 * c as f32);
-                            let y = p.line[c].curve((0.25 + 9.0 * two * w * w) * ms);
-                            p.line[c].push(soft(*x + y * back));
+                            let y = line[c].curve((0.25 + 9.0 * two * w * w) * ms);
+                            line[c].push(soft(*x + y * back));
                             *x = 0.7 * (*x + y);
                         }
                     }
@@ -481,7 +521,8 @@ impl Chain {
                     }
                 }
                 15 => {
-                    let hz = (key * ((one * 48.0 - 24.0).round() / 12.0).exp2()).clamp(20.0, 6000.0);
+                    let hz = tuned(key, one);
+                    let Some(line) = p.line.get() else { continue };
                     let dark = corner(16_000.0 * 0.05f32.powf(three), rate);
                     let late = (1.0 - dark) / dark;
                     let to = (rate / hz - late).max(1.5);
@@ -492,27 +533,28 @@ impl Chain {
                     for i in 0..n {
                         p.time += (to - p.time) * 0.002;
                         for (c, x) in [&mut a[i], &mut b[i]].into_iter().enumerate() {
-                            let y = p.pole[c][0].low(p.line[c].curve(p.time * (1.0 + 0.0012 * c as f32)), dark);
+                            let y = p.pole[c][0].low(line[c].curve(p.time * (1.0 + 0.0012 * c as f32)), dark);
                             let y = *x * 0.35 + soft(y * back);
-                            p.line[c].push(y);
+                            line[c].push(y);
                             *x = y;
                         }
                     }
                 }
                 16 => {
-                    let to = (step(one).0 * 60.0 / ctx.tempo * rate).min(2.0 * rate);
+                    let to = echo(one, ctx, rate);
+                    let Some(line) = p.line.get() else { continue };
                     if p.time == 0.0 {
                         p.time = to;
                     }
                     let (high, low) = (corner(700.0 * 24f32.powf(three), rate), corner(60.0 + 240.0 * (1.0 - three), rate));
                     for i in 0..n {
                         p.time += (to - p.time) * 0.0004;
-                        let x = p.pole[0][0].low(p.line[0].curve(p.time), high);
-                        let y = p.pole[1][0].low(p.line[1].curve(p.time), high);
+                        let x = p.pole[0][0].low(line[0].curve(p.time), high);
+                        let y = p.pole[1][0].low(line[1].curve(p.time), high);
                         let (x, y) = (p.pole[0][1].high(x, low), p.pole[1][1].high(y, low));
                         // It jumps from side to side.
-                        p.line[0].push(0.5 * (a[i] + b[i]) + soft(y) * 1.02 * two);
-                        p.line[1].push(x);
+                        line[0].push(0.5 * (a[i] + b[i]) + soft(y) * 1.02 * two);
+                        line[1].push(x);
                         a[i] = x;
                         b[i] = y;
                     }
@@ -541,11 +583,13 @@ impl Chain {
                         width: 1.0,
                         freeze: false,
                     };
-                    let up = &mut p.shift;
+                    let mut up = p.shift.get();
                     let hold = &mut p.pole;
                     let cut = corner(5200.0, rate);
                     self.rooms[room].process_with(&mut a[..n], &mut b[..n], &set, |x| {
-                        if shimmer > 0.0 {
+                        if shimmer > 0.0
+                            && let Some(up) = &mut up
+                        {
                             for (c, x) in x.iter_mut().enumerate() {
                                 *x += hold[c][2].low(up[c].tick(*x, 2.0), cut) * shimmer * 0.75;
                             }
@@ -600,6 +644,7 @@ impl Chain {
                 r[i] = mix(r[i], b[i], m);
             }
         }
+        self.rooms.iter_mut().skip(room).for_each(Space::rest);
     }
 }
 

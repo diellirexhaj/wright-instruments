@@ -763,20 +763,24 @@ impl Engine for Kit {
         let size = v[P::ROOM_SIZE];
         let tail = (kind.1 * size + 0.5) * self.rate;
         self.space_sleep = if any { 0 } else { self.space_sleep.saturating_add(n as u32) };
-        if heard(FAR) && s(FAR, S::LEVEL) > -59.9 && (self.space_sleep as f32) < tail {
-            let far = v[P::ROOM_FAR];
-            let room = Room {
-                size: kind.0 * size,
-                decay: kind.1 * size,
-                predelay: kind.4 + 0.022 * far * size,
-                damp: kind.3 * (1.25 - 0.5 * far),
-                low: 60.0,
-                diffusion: 0.85,
-                motion: 0.05,
-                early: kind.2 * (1.3 - 0.8 * far),
-                width: 1.1,
-                freeze: false,
-            };
+        let far = v[P::ROOM_FAR];
+        let room = Room {
+            size: kind.0 * size,
+            decay: kind.1 * size,
+            predelay: kind.4 + 0.022 * far * size,
+            damp: kind.3 * (1.25 - 0.5 * far),
+            low: 60.0,
+            diffusion: 0.85,
+            motion: 0.05,
+            early: kind.2 * (1.3 - 0.8 * far),
+            width: 1.1,
+            freeze: false,
+        };
+        if !heard(FAR) || s(FAR, S::LEVEL) <= -59.9 {
+            self.space.rest();
+        } else if (self.space_sleep as f32) >= tail {
+            self.space.keep(&room);
+        } else {
             let (mut a, mut b) = (rl.map(|x| x * 1.9), rr.map(|x| x * 1.9));
             let gate = v[P::GATE];
             let key = rl[..n].iter().zip(&rr[..n]).fold(0f32, |m, (x, y)| m.max(x.abs()).max(y.abs()));
@@ -799,19 +803,23 @@ impl Engine for Kit {
             deliver(FAR, &a[..n], &b[..n], &mut ol, &mut or);
         }
         self.plate_sleep = if any { 0 } else { self.plate_sleep.saturating_add(n as u32) };
-        if sending && (self.plate_sleep as f32) < (v[P::PLATE] + 0.3) * self.rate {
-            let room = Room {
-                size: 0.42,
-                decay: v[P::PLATE],
-                predelay: 0.008,
-                damp: 9500.0,
-                low: 180.0,
-                diffusion: 1.0,
-                motion: 0.2,
-                early: 0.0,
-                width: 1.2,
-                freeze: false,
-            };
+        let room = Room {
+            size: 0.42,
+            decay: v[P::PLATE],
+            predelay: 0.008,
+            damp: 9500.0,
+            low: 180.0,
+            diffusion: 1.0,
+            motion: 0.2,
+            early: 0.0,
+            width: 1.2,
+            freeze: false,
+        };
+        if !sending {
+            self.plate.rest();
+        } else if (self.plate_sleep as f32) >= (v[P::PLATE] + 0.3) * self.rate {
+            self.plate.keep(&room);
+        } else {
             self.plate.process(&mut pl[..n], &mut pr[..n], &room);
             for t in 0..n {
                 ol[t] += pl[t] * 1.3;

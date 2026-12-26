@@ -14,7 +14,7 @@ use crate::kit::env::env_defs;
 use crate::kit::filter::{self, Filter};
 use crate::kit::hands::MODES;
 use crate::kit::lfo::lfo_defs;
-use crate::kit::matrix::connections;
+use crate::kit::matrix::{X, connections};
 use crate::kit::over::MOST;
 use crate::kit::sine;
 use crate::kit::synth::{Basics, Layout, Moment, PATTERN, Synth, Time, Voice, show, sources, src};
@@ -27,6 +27,7 @@ use wright_core::{Ctx, Def, Event, SLICE, Spec, params};
 use wright_dsp::grain::Shift;
 use wright_dsp::space::{Room, Space};
 use wright_dsp::stft::Stft;
+use wright_dsp::store::Later;
 use wright_dsp::{Pole, Rng, corner, mix, pan};
 
 const VOICES: usize = 8;
@@ -213,9 +214,26 @@ static LAYOUT: Layout = Layout {
     places: PLACES,
     most: VOICES,
     over: |_, _| 1,
-    order: |x| [x[cloud_at(0) + Y::SOURCE as usize], x[cloud_at(1) + Y::SOURCE as usize], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    order,
     gain: 0.6,
 };
+
+/// For both clouds what they are made of, the first zone that is needed and those that notes have
+/// missed, which [`Mist::order`] adds.
+fn order(x: &[f32]) -> [f32; 12] {
+    // A cloud that is turned down all the way, and that nothing can turn up, needs no sound.
+    let balance = P::BALANCE as usize;
+    let moves = x[P::W_BALANCE as usize] != 0.0
+        || (0..SLOTS).map(|k| MATRIX + k * X::N).any(|at| x[at + X::FROM as usize] > 0.0 && x[at + X::TO as usize] as usize == balance + 1);
+    let mut out = [0.0; 12];
+    for k in 0..2 {
+        let p = |y: Y| x[cloud_at(k) + y as usize];
+        let off = !moves && if k == 0 { x[balance] > 0.9999 } else { x[balance] < -0.9999 };
+        out[3 * k] = if off { source::unheard(p(Y::SOURCE)) } else { p(Y::SOURCE) };
+        out[3 * k + 1] = source::first_zone(p(Y::SEMI) + x[P::TUNE as usize]);
+    }
+    out
+}
 
 pub const SPEC: Spec = Spec {
     name: "Cloudwright",
@@ -234,7 +252,9 @@ pub const SPEC: Spec = Spec {
     defs: ALL,
     presets: sounds::all,
     engine: |rate, _| Box::new(Synth::<Mist>::new(&LAYOUT, rate)),
-    heavy: Some(|order, shared, _| Box::new([0, 1].map(|k| source::get(order[k] as usize, shared))) as Box<dyn Any + Send>),
+    heavy: Some(|order, shared, _| {
+        Box::new([0, 3].map(|k| source::get(order[k], order[k + 1], order[k + 2], shared))) as Box<dyn Any + Send>
+    }),
     face: face::draw,
     ..Spec::BASE
 };
@@ -344,7 +364,7 @@ pub struct Mist {
 fn read(z: &Zone, at: f64, step: f64, y: &mut [f32]) -> f64 {
     let whole = z.len as f64;
     let end = at + step * y.len() as f64;
-    if end >= whole || end < 0.0 || z.data.len() < z.len + 4 {
+    if end >= whole || end < 0.0 || !z.is_whole() {
         return around(z, at, step, y);
     }
     // Added to a small number, it leaves the nearest whole number, also as the lowest bits.
@@ -360,15 +380,12 @@ fn read(z: &Zone, at: f64, step: f64, y: &mut [f32]) -> f64 {
         *spot = (whole + ROUND).to_bits() as i32 - ROUND.to_bits() as i32;
         *f = x - whole;
     }
+    let gain = z.gain();
     // Four samples at once, whose neighbours are turned from rows into columns.
-    let none = [0f32; 4];
     for (i, y) in y.chunks_mut(4).enumerate() {
-        let p: [[f32; 4]; 4] = std::array::from_fn(|k| {
-            let j = (first as i32 + spot[4 * i + k]) as usize;
-            z.data.get(j..j + 4).and_then(|p| p.first_chunk()).copied().unwrap_or(none)
-        });
+        let [a, b, c, d] = z.columns(std::array::from_fn(|k| (first as i32 + spot[4 * i + k]) as usize));
         let f = &f[4 * i..4 * i + 4];
-        let four: [f32; 4] = std::array::from_fn(|k| spline(p[k], f[k]));
+        let four: [f32; 4] = std::array::from_fn(|k| gain * spline([a[k], b[k], c[k], d[k]], f[k]));
         y.copy_from_slice(&four[..y.len()]);
     }
     end
@@ -386,13 +403,10 @@ fn spline([p0, p1, p2, p3]: [f32; 4], f: f32) -> f32 {
 #[inline(never)]
 fn around(z: &Zone, mut at: f64, step: f64, y: &mut [f32]) -> f64 {
     let whole = z.len as f64;
-    y.fill(0.0);
+    let gain = z.gain();
     for y in y {
         let i = at as usize;
-        let Some(four) = z.data.get(i..i + 4).and_then(|s| s.first_chunk::<4>()) else {
-            break;
-        };
-        *y = spline(*four, (at - i as f64) as f32);
+        *y = gain * spline(z.four(i), (at - i as f64) as f32);
         at += step;
         if at >= whole {
             at -= whole;
@@ -457,16 +471,16 @@ impl Mist {
             };
         }
         let (zone, speed) = source.at(pitch);
-        let z = &source.zones[zone];
+        let long = source.len(zone) as f64;
         let place =
             (p(Y::PLACE) + self.layers[second as usize].travel + 0.35 * shared(P::W_PLACE) * wind[0] + p(Y::SPRAY).powf(1.5) * rng.both())
                 .rem_euclid(1.0);
         let size = (p(Y::SIZE) * (1.5 * shared(P::W_SIZE) * wind[1]).exp2() * (1.0 + 0.3 * p(Y::JITTER) * rng.both())).clamp(0.004, 4.0);
         let samples = size * m.fast;
         let mut step = speed / m.fast;
-        let mut at = place as f64 * z.len as f64;
+        let mut at = place as f64 * long;
         if rng.unit() < p(Y::REVERSE) {
-            at = (at + (samples * step) as f64).rem_euclid(z.len as f64);
+            at = (at + (samples * step) as f64).rem_euclid(long);
             step = -step;
         }
         let (l, r) = pan(p(Y::SPREAD) * rng.both());
@@ -476,7 +490,7 @@ impl Mist {
             layer: second,
             zone,
             wait,
-            at: at.min(z.len as f64 - 1.0),
+            at: at.min(long - 1.0),
             step,
             turn: 0.0,
             by: 1.0 / samples,
@@ -501,7 +515,7 @@ impl Voice for Mist {
                 *y = if i >= FINE { 0.0 } else { shape(k, i as f32 / FINE as f32) };
             }
         }
-        let none = Arc::new(Source::silence());
+        let none = source::nothing();
         Data {
             sources: [none.clone(), none],
             shapes,
@@ -540,6 +554,16 @@ impl Voice for Mist {
         }
     }
 
+    fn order(d: &Data, order: &mut [f32; 12]) {
+        for (k, s) in d.sources.iter().enumerate() {
+            order[3 * k + 2] = s.wanted();
+        }
+    }
+
+    fn ready(&mut self, x: &[f32]) {
+        self.filter.ready(x[P::KIND as usize] as usize);
+    }
+
     fn begin(&mut self, _: &Basics, _: &Data, fresh: bool, rng: &mut Rng) {
         if fresh {
             self.grains = [Grain::default(); GRAINS];
@@ -564,7 +588,7 @@ impl Voice for Mist {
             let v = p(Y::SPEED);
             if x[P::FREEZE as usize] < 0.5 {
                 // At a quarter of the way it goes as fast as the sound itself.
-                let whole = m.data.sources[k].zones[0].len as f32 / m.data.sources[k].zones[0].rate;
+                let whole = m.data.sources[k].seconds;
                 self.layers[k].travel = (self.layers[k].travel + 4.0 * v * v.abs() * m.dt / whole).rem_euclid(1.0);
             }
             if side < 0.01 {
@@ -591,7 +615,6 @@ impl Voice for Mist {
         let [a, c] = &mut self.sound;
         for g in self.grains.iter_mut().filter(|g| g.on) {
             let source = &m.data.sources[g.layer as usize];
-            let z = &source.zones[g.zone.min(source.zones.len() - 1)];
             let from = g.wait;
             g.wait = 0;
             let n = ((1.0 - g.turn) / g.by).ceil().clamp(1.0, (len - from) as f32) as usize;
@@ -600,6 +623,12 @@ impl Voice for Mist {
             let w = window(g.turn);
             let dw = (window(next) - w) / n as f32;
             g.turn = next;
+            let Some(z) = source.zone(g.zone) else {
+                // Its sound is only planned. The grain goes on, for the case that it comes.
+                g.at = (g.at + g.step as f64 * n as f64).rem_euclid(source.len(g.zone) as f64);
+                g.on = g.turn < 1.0;
+                continue;
+            };
             let gain = gains[g.layer as usize];
             let (gl, gr) = (g.l * gain, g.r * gain);
             // Another sound may have come in the meantime, which can be shorter.
@@ -819,21 +848,27 @@ const WINDOW: usize = 4096;
 
 /// Smears the spectrum over time: every line fades slowly and gets a new phase in every window.
 struct Blur {
-    stft: Stft,
-    level: [Vec<f32>; 2],
-    sum: Vec<f32>,
+    lines: Later<Lines>,
     rng: Rng,
     was: f32,
     idle: usize,
+}
+
+struct Lines {
+    stft: Stft,
+    level: [Vec<f32>; 2],
+    sum: Vec<f32>,
 }
 
 impl Blur {
     fn new() -> Self {
         let lines = WINDOW / 2 + 1;
         Self {
-            stft: Stft::new(WINDOW, 4, 2, 2),
-            level: [vec![0.0; lines], vec![0.0; lines]],
-            sum: vec![0.0; lines + 1],
+            lines: Later::new(move |_| Lines {
+                stft: Stft::new(WINDOW, 4, 2, 2),
+                level: [vec![0.0; lines], vec![0.0; lines]],
+                sum: vec![0.0; lines + 1],
+            }),
             rng: Rng::new(5),
             was: 0.0,
             idle: 0,
@@ -841,7 +876,9 @@ impl Blur {
     }
 
     fn clear(&mut self) {
-        self.level.iter_mut().for_each(|l| l.fill(0.0));
+        if let Some(l) = self.lines.get() {
+            l.level.iter_mut().for_each(|l| l.fill(0.0));
+        }
     }
 
     fn run(&mut self, l: &mut [f32], r: &mut [f32], x: &[f32], rate: f32) {
@@ -852,18 +889,22 @@ impl Blur {
                 self.clear();
             }
             self.idle = 1;
+            self.lines.rest();
             return;
         }
+        let Some(Lines { stft, level, sum }) = self.lines.need(1) else {
+            return;
+        };
         self.idle = 0;
-        let hop = self.stft.hop() as f32 / rate;
+        let hop = stft.hop() as f32 / rate;
         let keep = (-hop / (0.3 * p(P::B_TIME))).exp();
         let hold = p(P::B_HOLD) > 0.5;
         let reach = (p(P::B_WIDE).powi(2) * 60.0) as usize;
         let n = l.len() as f32;
-        let (level, sum, rng) = (&mut self.level, &mut self.sum, &mut self.rng);
+        let rng = &mut self.rng;
         for (i, (a, b)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
             let mut out = [0f32; 2];
-            self.stft.tick(&[*a, *b], &mut out, |bins| {
+            stft.tick(&[*a, *b], &mut out, |bins| {
                 for (bins, level) in bins.iter_mut().zip(level.iter_mut()) {
                     if !hold {
                         for (m, x) in level.iter_mut().zip(bins.iter()) {
@@ -907,7 +948,7 @@ impl Blur {
 /// A large room in which the echo climbs.
 struct Sky {
     space: Space,
-    shift: [[Shift; 2]; 2],
+    shift: Later<[[Shift; 2]; 2]>,
     soft: [Pole; 2],
     back: [[f32; SLICE]; 2],
     rate: f32,
@@ -916,10 +957,10 @@ struct Sky {
 
 impl Sky {
     fn new(rate: f32) -> Self {
-        let s = |ms: f32| Shift::new(rate, ms);
+        let s = move |ms: f32| Shift::new(rate, ms);
         Self {
             space: Space::new(rate),
-            shift: [[s(94.0), s(121.0)], [s(103.0), s(113.0)]],
+            shift: Later::new(move |_| [[s(94.0), s(121.0)], [s(103.0), s(113.0)]]),
             soft: Default::default(),
             back: [[0.0; SLICE]; 2],
             rate,
@@ -931,6 +972,8 @@ impl Sky {
         let p = |p: P| x[p as usize];
         let to = p(P::SKY);
         if to <= 0.0 && self.was <= 0.0 {
+            self.space.rest();
+            self.shift.rest();
             return;
         }
         let size = p(P::S_SIZE);
@@ -957,13 +1000,15 @@ impl Sky {
         }
         self.back = [[0.0; SLICE]; 2];
         self.space.process(&mut a[..n], &mut b[..n], &room);
-        if climb > 0.0 {
+        if climb <= 0.0 {
+            self.shift.rest();
+        } else if let Some(shift) = self.shift.need(1) {
             // What comes back is higher and goes through the room again, so it climbs on and on.
             // It is bent softly, so that it can never grow without end.
             let k = corner(5500.0, self.rate);
             for (c, wet) in [&a, &b].into_iter().enumerate() {
                 for i in 0..n {
-                    let up = 0.7 * (self.shift[c][0].tick(wet[i], ratio[0]) + self.shift[c][1].tick(wet[i], ratio[1]));
+                    let up = 0.7 * (shift[c][0].tick(wet[i], ratio[0]) + shift[c][1].tick(wet[i], ratio[1]));
                     let up = self.soft[c].low(up, k) * climb * 0.62;
                     self.back[c][i] = 0.8 * (1.25 * up).tanh();
                 }
@@ -988,7 +1033,7 @@ mod reading {
         let mut rng = Rng::new(4);
         let mut data: Vec<f32> = (0..5000).map(|i| (i as f32 * 0.3).sin() + 0.1 * rng.both()).collect();
         data.extend_from_within(..4);
-        let z = Zone { data, len: 5000, rate: 48_000.0, root: 60.0 };
+        let z = Zone::test(data, 5000);
         let mut far = 0f32;
         for step in [0.37, 1.0, 2.9, -0.61, -1.7] {
             let (mut at, mut old) = (13.7, 13.7);

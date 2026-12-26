@@ -4,6 +4,7 @@ use super::P::{self, *};
 use super::{AMPS, CABS};
 use crate::parts::dirt;
 use wright_core::Preset;
+use wright_core::common::C;
 
 /// Corrections in dB that bring every sound to the loudness of what goes in, measured with the bench.
 const LEVELS: &[(&str, f32)] = &[
@@ -57,10 +58,41 @@ const LEVELS: &[(&str, f32)] = &[
     ("Twelve strings for four", 1.5),
     ("Heard on a telephone", -7.0),
     ("Leaves room for the kick", 2.5),
+    ("808 that small speakers hear", -16.5),
+    ("Drill 808, torn at the edges", -13.0),
+    ("Only the floor", -1.0),
+    ("Two octaves under the street", -10.0),
+    ("Filter snaps open", 10.0),
+    ("Acid pedal", -9.5),
+    ("Filter falls, low end stays", -1.0),
+    ("Talks in two octaves", -5.5),
+    ("Reese, wide on top", -13.5),
+    ("House bass, polished", 2.0),
+    ("Breaks, folded middle", -10.0),
+    ("Warehouse rumble", -14.0),
+    ("Gate in sixteenths", -16.0),
+    ("Wobble pedal, triplets", 4.0),
+    ("Random steps, sharp filter", 6.0),
+    ("Tape echo in the corridor", -7.5),
+    ("Slap echo and flat strings", -5.0),
+    ("Octave fuzz over a clean floor", -9.0),
+    ("Guitar amp for the upper half", 1.0),
+    ("Fifteen inches and a horn", -5.5),
+    ("Heard from the back of the club", -4.5),
+    ("Transistor head about to burn", -7.5),
+    ("Neo soul, thumb and flat strings", -0.5),
+    ("Slap, scooped and quick", 3.0),
+    ("Black metal rehearsal tape", -0.5),
+    ("Splutter and stop", -6.0),
+    ("Drop tuned with a pick", -8.0),
+    ("Voice message", 1.5),
+    ("Upright, less boom", 9.0),
+    ("An octave up for solos", 1.5),
 ];
 
 pub fn all() -> Vec<Preset> {
     let mut all = list();
+    all.extend(more());
     for p in &mut all {
         if let Some((_, level)) = LEVELS.iter().find(|l| l.0 == p.name) {
             p.values.push((LEVEL as usize, *level));
@@ -840,6 +872,510 @@ fn list() -> Vec<Preset> {
                 (COMP, 0.45),
                 (COMP_KIND, 1.0),
                 (DI, 0.3),
+            ],
+        ),
+    ]
+}
+
+/// A slow oscillator that follows the song. Time 3 bar, 4 half, 5 quarter, 7 eighth, 9 eighth triplet, 10 sixteenth. Shape 0 sine,
+/// 1 triangle, 2 rise, 3 fall, 4 square, 5 random, 6 drift.
+fn lfo(time: f32, shape: f32) -> [(C, f32); 2] {
+    [(C::LFO1_SYNC, time), (C::LFO1_SHAPE, shape)]
+}
+
+/// Sounds for beats and records of today.
+fn more() -> Vec<Preset> {
+    let own = super::DEFS.len();
+    let s = |bank: &str, name: &str, set: &[(P, f32)]| {
+        // On all of these macro 1 drives the middle, macro 2 the treble and macro 3 lifts the low end.
+        Preset::new(bank, name)
+            .with(set)
+            .moved(own, 3, 10, MID_DRIVE, 0.6)
+            .moved(own, 4, 11, TOP_DRIVE, 0.6)
+            .moved(own, 5, 12, LOW_LEVEL, 0.15)
+    };
+    let clean = |bank: &str, name: &str, set: &[(P, f32)]| {
+        let set: Vec<(P, f32)> = CLEAN.iter().chain(set).copied().collect();
+        s(bank, name, &set)
+    };
+    let (sub, plucks, club) = ("808s and subs", "Resonant plucks", "House and breaks");
+    let (parallel, stacks, gentle, heavy) = ("Two paths", "Stacks", "Clean", "Heavy");
+    let (moving, direct) = ("Moving", "Straight and practical");
+    vec![
+        // ---- subs ----
+        s(
+            sub,
+            "808 that small speakers hear",
+            &[
+                mid("Tube"),
+                (MID_DRIVE, 0.75),
+                (MID_LEVEL, 4.0),
+                (CROSS, 110.0),
+                (CROSS_TOP, 900.0),
+                top("Tube"),
+                (TOP_DRIVE, 0.5),
+                (LOW_COMP, 0.5),
+                amp("No amp"),
+                cab("No loudspeaker"),
+            ],
+        ),
+        s(
+            sub,
+            "Drill 808, torn at the edges",
+            &[
+                mid("Distortion"),
+                (MID_DRIVE, 0.85),
+                (CROSS, 90.0),
+                top("Fuzz"),
+                (TOP_DRIVE, 0.7),
+                (TOP_LEVEL, -8.0),
+                (LOW_WARM, 0.6),
+                (LOW_COMP, 0.8),
+                amp("No amp"),
+                cab("No loudspeaker"),
+                (EQ6, 3.0),
+            ],
+        ),
+        clean(
+            sub,
+            "Only the floor",
+            &[
+                (SPLIT, 0.0),
+                (OCT_ONE, 0.9),
+                (OCT_DRY, 0.4),
+                amp("No amp"),
+                cab("No loudspeaker"),
+                (HIGH_CUT, 1500.0),
+                (EQ1, 5.0),
+                (EQ2, 4.0),
+                (COMP, 0.6),
+            ],
+        ),
+        clean(
+            sub,
+            "Two octaves under the street",
+            &[(OCT_ONE, 0.6), (OCT_TWO, 0.8), (OCT_DRY, 0.7), (LOW_WARM, 0.7), (LOW_COMP, 0.8), amp("No amp"), cab("One 18"), (SUB, 0.6)],
+        ),
+        // ---- plucks ----
+        clean(
+            plucks,
+            "Filter snaps open",
+            &[
+                (OCT_ONE, 0.5),
+                (FOLLOW, 1.0),
+                (FOLLOW_TOUCH, 0.9),
+                (FOLLOW_FROM, 90.0),
+                (FOLLOW_RANGE, 5.0),
+                (FOLLOW_SHARP, 0.95),
+                (FOLLOW_BACK, 0.05),
+                (FOLLOW_KIND, 1.0),
+                (COMP, 0.6),
+                (COMP_KIND, 2.0),
+                amp("No amp"),
+                cab("No loudspeaker"),
+            ],
+        ),
+        s(
+            plucks,
+            "Acid pedal",
+            &[
+                (FOLLOW, 1.0),
+                (FOLLOW_TOUCH, 0.7),
+                (FOLLOW_FROM, 220.0),
+                (FOLLOW_RANGE, 3.6),
+                (FOLLOW_SHARP, 1.0),
+                (FOLLOW_BACK, 0.2),
+                (FOLLOW_KIND, 1.0),
+                mid("Distortion"),
+                (MID_DRIVE, 0.6),
+                top("Overdrive"),
+                (TOP_DRIVE, 0.5),
+                amp("No amp"),
+                cab("No loudspeaker"),
+            ],
+        ),
+        clean(
+            plucks,
+            "Filter falls, low end stays",
+            &[
+                (FOLLOW, 1.0),
+                (FOLLOW_FROM, 2600.0),
+                (FOLLOW_RANGE, -4.5),
+                (FOLLOW_SHARP, 0.8),
+                (FOLLOW_BACK, 0.3),
+                (FOLLOW_KIND, 0.0),
+                (OCT_ONE, 0.4),
+                amp("No amp"),
+                cab("No loudspeaker"),
+            ],
+        ),
+        s(
+            plucks,
+            "Talks in two octaves",
+            &[
+                (OCT_ONE, 0.7),
+                (OCT_UP, 0.6),
+                (OCT_DRY, 0.3),
+                (FOLLOW, 0.9),
+                (FOLLOW_KIND, 2.0),
+                (FOLLOW_FROM, 300.0),
+                (FOLLOW_RANGE, 2.8),
+                (FOLLOW_SHARP, 0.75),
+                mid("Fuzz"),
+                (MID_DRIVE, 0.5),
+                (TOP_BLEND, 0.0),
+                amp("No amp"),
+                cab("Two 12"),
+            ],
+        ),
+        // ---- club ----
+        s(
+            club,
+            "Reese, wide on top",
+            &[
+                mid("Tube"),
+                (MID_DRIVE, 0.6),
+                top("Tube"),
+                (TOP_DRIVE, 0.5),
+                (CHORUS, 0.9),
+                (CHORUS_RATE, 0.18),
+                (CHORUS_DEPTH, 1.0),
+                (CROSS, 130.0),
+                (LOW_COMP, 0.7),
+                amp("No amp"),
+                cab("No loudspeaker"),
+                (APART, 0.8),
+            ],
+        ),
+        clean(
+            club,
+            "House bass, polished",
+            &[
+                (COMP, 0.9),
+                (COMP_KIND, 1.0),
+                (LOW_WARM, 0.6),
+                (OCT_UP, 0.35),
+                (CHORUS, 0.4),
+                (CROSS, 150.0),
+                amp("No amp"),
+                cab("No loudspeaker"),
+                (EQ2, 6.0),
+                (EQ4, -8.0),
+                (EQ5, -4.0),
+                (EQ7, 4.0),
+                (LOW_CUT, 32.0),
+            ],
+        ),
+        s(
+            club,
+            "Breaks, folded middle",
+            &[
+                mid("Folded"),
+                (MID_DRIVE, 0.8),
+                (MID_TONE, 0.6),
+                (TOP_BLEND, 0.0),
+                (TOP_LEVEL, -10.0),
+                (CROSS, 120.0),
+                (CROSS_TOP, 3000.0),
+                (LOW_COMP, 0.8),
+                (LOW_WARM, 0.4),
+                amp("No amp"),
+                cab("No loudspeaker"),
+            ],
+        ),
+        s(
+            club,
+            "Warehouse rumble",
+            &[
+                mid("Splutter"),
+                (MID_DRIVE, 0.5),
+                (MID_TONE, 0.2),
+                (TOP_LEVEL, -20.0),
+                (CROSS, 200.0),
+                (LOW_LEVEL, 4.0),
+                (LOW_WARM, 0.8),
+                (ROOM, 0.8),
+                (ROOM_SIZE, 1.0),
+                (HIGH_CUT, 2200.0),
+                amp("No amp"),
+                cab("One 18"),
+            ],
+        ),
+        // ---- moving ----
+        clean(moving, "Gate in sixteenths", &[(COMP, 0.5), amp("Bass stack"), (GAIN, 0.4), cab("Four 10"), (LEVEL, 0.0)])
+            .fx(own, &lfo(10.0, 4.0))
+            .moved(own, 0, 1, MASTER, 0.4)
+            .moved(own, 1, 1, GAIN, 0.35),
+        clean(
+            moving,
+            "Wobble pedal, triplets",
+            &[
+                (FOLLOW, 1.0),
+                (FOLLOW_TOUCH, 0.0),
+                (FOLLOW_FROM, 420.0),
+                (FOLLOW_SHARP, 0.8),
+                (FOLLOW_KIND, 1.0),
+                (OCT_ONE, 0.5),
+                amp("No amp"),
+                cab("No loudspeaker"),
+            ],
+        )
+        .fx(own, &lfo(9.0, 0.0))
+        .moved(own, 0, 1, FOLLOW_FROM, 0.4),
+        clean(
+            moving,
+            "Random steps, sharp filter",
+            &[
+                (FOLLOW, 1.0),
+                (FOLLOW_TOUCH, 0.0),
+                (FOLLOW_FROM, 500.0),
+                (FOLLOW_SHARP, 1.0),
+                (FOLLOW_KIND, 0.0),
+                (COMP, 0.5),
+                amp("No amp"),
+                cab("No loudspeaker"),
+            ],
+        )
+        .fx(own, &lfo(10.0, 5.0))
+        .moved(own, 0, 1, FOLLOW_FROM, 0.45),
+        clean(
+            moving,
+            "Tape echo in the corridor",
+            &[(ECHO, 0.7), (ECHO_TIME, 0.42), (ECHO_BACK, 0.6), (ROOM, 0.4), (ROOM_SIZE, 0.6), amp("Tweed"), (GAIN, 0.35), cab("One 15")],
+        ),
+        clean(
+            moving,
+            "Slap echo and flat strings",
+            &[(ECHO, 0.6), (ECHO_TIME, 0.11), (ECHO_BACK, 0.1), amp("Studio combo"), cab("Two 12"), (HIGH_CUT, 3500.0), (TREBLE, 0.3)],
+        ),
+        // ---- two paths ----
+        s(
+            parallel,
+            "Octave fuzz over a clean floor",
+            &[
+                mid("Octave fuzz"),
+                (MID_DRIVE, 0.6),
+                (MID_LEVEL, -2.0),
+                top("Octave fuzz"),
+                (TOP_DRIVE, 0.4),
+                (TOP_LEVEL, -6.0),
+                (CROSS, 240.0),
+                (LOW_COMP, 0.6),
+                amp("American clean"),
+                (AMP_GETS, 1.0),
+                cab("Two 12"),
+                (CAB_GETS, 1.0),
+            ],
+        ),
+        s(
+            parallel,
+            "Guitar amp for the upper half",
+            &[
+                (MID_BLEND, 0.0),
+                (TOP_BLEND, 0.0),
+                (CROSS, 320.0),
+                (LOW_COMP, 0.5),
+                amp("British crunch"),
+                (AMP_GETS, 1.0),
+                (GAIN, 0.7),
+                (MIDDLE, 0.7),
+                cab("Four 12"),
+                (CAB_GETS, 1.0),
+                (MIC1, 0.0),
+                (APART, 0.5),
+            ],
+        ),
+        // ---- stacks ----
+        clean(
+            stacks,
+            "Fifteen inches and a horn",
+            &[
+                (SPLIT, 0.0),
+                amp("Transistor"),
+                (GAIN, 0.6),
+                (BASS, 0.8),
+                (MIDDLE, 0.2),
+                (TREBLE, 0.9),
+                cab("One 15"),
+                (BESIDE_IT, 4.0),
+                (HORN, 1.0),
+                (BLEND, 0.7),
+                (MIC2, 4.0),
+                (EQ4, -6.0),
+                (EQ8, 6.0),
+            ],
+        ),
+        clean(
+            stacks,
+            "Heard from the back of the club",
+            &[
+                (SPLIT, 0.0),
+                amp("Bass stack"),
+                (GAIN, 0.45),
+                cab("Eight 10"),
+                (FAR1, 1.0),
+                (FAR2, 1.0),
+                (BLEND, 0.6),
+                (ROOM, 1.0),
+                (ROOM_SIZE, 0.8),
+                (HIGH_CUT, 2600.0),
+                (EQ2, 5.0),
+            ],
+        ),
+        s(
+            stacks,
+            "Transistor head about to burn",
+            &[
+                (SPLIT, 0.0),
+                mid("Overdrive"),
+                (MID_DRIVE, 0.6),
+                amp("Transistor"),
+                (GAIN, 0.95),
+                (MASTER, 0.9),
+                (MIDDLE, 0.8),
+                cab("Four 10"),
+                (HORN, 0.0),
+            ],
+        ),
+        // ---- clean ----
+        clean(
+            gentle,
+            "Neo soul, thumb and flat strings",
+            &[
+                (SPLIT, 0.0),
+                (OCT_ONE, 0.35),
+                (COMP, 0.6),
+                (COMP_KIND, 0.0),
+                (FOLLOW, 0.5),
+                (FOLLOW_KIND, 1.0),
+                (FOLLOW_SHARP, 0.2),
+                (FOLLOW_RANGE, 2.0),
+                (FOLLOW_FROM, 200.0),
+                amp("Tweed"),
+                (GAIN, 0.18),
+                cab("One 15"),
+                (MIC1, 3.0),
+                (HIGH_CUT, 1800.0),
+                (EQ3, 3.0),
+                (EQ5, -4.0),
+            ],
+        ),
+        clean(
+            gentle,
+            "Slap, scooped and quick",
+            &[
+                (SPLIT, 0.0),
+                (COMP, 1.0),
+                (COMP_KIND, 2.0),
+                (CHORUS, 0.6),
+                (CHORUS_RATE, 0.9),
+                (OCT_UP, 0.3),
+                amp("American clean"),
+                (GAIN, 0.15),
+                cab("No loudspeaker"),
+                (EQ2, 8.0),
+                (EQ4, -6.0),
+                (EQ5, -13.0),
+                (EQ8, 8.0),
+            ],
+        ),
+        // ---- heavy ----
+        s(
+            heavy,
+            "Black metal rehearsal tape",
+            &[
+                (SPLIT, 0.0),
+                mid("Distortion"),
+                (MID_DRIVE, 0.95),
+                amp("High gain"),
+                (GAIN, 0.9),
+                cab("Four 12"),
+                (LOW_CUT, 140.0),
+                (HIGH_CUT, 5000.0),
+                (EQ6, 6.0),
+                (EQ2, -8.0),
+                (OFF1, 0.0),
+            ],
+        ),
+        s(
+            heavy,
+            "Splutter and stop",
+            &[
+                mid("Splutter"),
+                (MID_DRIVE, 0.95),
+                top("Splutter"),
+                (TOP_DRIVE, 0.9),
+                (CROSS, 100.0),
+                (GATE, -34.0),
+                (GATE_TIME, 0.05),
+                amp("Modern drive"),
+                (GAIN, 0.5),
+                cab("Four 10"),
+            ],
+        ),
+        s(
+            heavy,
+            "Drop tuned with a pick",
+            &[
+                (TRANSPOSE, -5.0),
+                mid("Modern"),
+                (MID_DRIVE, 0.7),
+                top("Distortion"),
+                (TOP_DRIVE, 0.6),
+                (ATTACK, 2.0),
+                (GRUNT, 0.0),
+                (LOW_COMP, 0.8),
+                amp("Modern drive"),
+                (AMP_GETS, 1.0),
+                cab("Eight 10"),
+                (GATE, -50.0),
+            ],
+        ),
+        // ---- practical ----
+        clean(
+            direct,
+            "Voice message",
+            &[
+                (SPLIT, 0.0),
+                amp("No amp"),
+                cab("No loudspeaker"),
+                (LOW_CUT, 200.0),
+                (HIGH_CUT, 3000.0),
+                (EQ6, 9.0),
+                (EQ4, -4.0),
+                (COMP, 1.0),
+                (COMP_KIND, 2.0),
+            ],
+        ),
+        clean(
+            direct,
+            "Upright, less boom",
+            &[
+                (SPLIT, 0.0),
+                (COMP, 0.4),
+                amp("Studio combo"),
+                (GAIN, 0.12),
+                (DI, 0.6),
+                cab("One 15"),
+                (EQ3, -5.0),
+                (EQ4, -3.0),
+                (EQ6, 3.0),
+                (LOW_CUT, 55.0),
+                (ROOM, 0.12),
+            ],
+        ),
+        clean(
+            direct,
+            "An octave up for solos",
+            &[
+                (OCT_UP, 1.0),
+                (OCT_DRY, 0.5),
+                (COMP, 0.6),
+                amp("American clean"),
+                (GAIN, 0.3),
+                cab("Two 12"),
+                (ECHO, 0.25),
+                (ECHO_TIME, 0.33),
             ],
         ),
     ]

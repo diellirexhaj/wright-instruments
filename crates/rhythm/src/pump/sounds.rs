@@ -279,6 +279,319 @@ pub fn all() -> Vec<Preset> {
         ),
         c(s(long, "Echo of itself", &[(B1_LEN, l("1 bar"))]), &[(0, "Echoes")]),
         s(long, "Clean sheet", &[]).array(&table(0, 0), curve::table("Open")),
+        // For house, techno and beats.
+        c(s(pump, "House sidechain, 1/4", &[(B1_AMOUNT, 0.85), (SMOOTH, 0.004)]), &[(0, "Rounded")]),
+        d(
+            s(pump, "Deep house, soft knees", &[(B1_AMOUNT, 0.7), (SMOOTH, 0.02)]),
+            0,
+            0,
+            vec![bent(0.0, 0.25, 0.4), bent(0.12, 0.1, -0.3), at(0.7, 1.0), at(1.0, 1.0)],
+        ),
+        d(
+            s(pump, "Hard techno, off for half", &[(SMOOTH, 0.002)]),
+            0,
+            0,
+            vec![at(0.0, 0.0), bent(0.42, 0.0, 0.7), at(0.68, 1.0), at(1.0, 1.0)],
+        ),
+        d(
+            s(pump, "Pad hides from the drill 808", &[(B1_LEN, l("1 bar")), (SMOOTH, 0.006)]),
+            0,
+            0,
+            vec![
+                bent(0.0, 0.0, 0.3),
+                at(0.16, 1.0),
+                at(0.375, 1.0),
+                bent(0.376, 0.0, 0.3),
+                at(0.52, 1.0),
+                at(0.6875, 1.0),
+                bent(0.688, 0.0, 0.3),
+                at(0.84, 1.0),
+                at(1.0, 1.0),
+            ],
+        ),
+        d(
+            c(
+                s(
+                    pump,
+                    "Melody hides from the trap kick",
+                    &[
+                        (B1_LEN, l("1 bar")),
+                        (B1_AMOUNT, 0.9),
+                        (FILTER_ON, 1.0),
+                        (FILTER_KIND, 0.0),
+                        (FILTER_LEN, l("1 bar")),
+                        (FILTER_FROM, 700.0),
+                        (FILTER_TO, 9000.0),
+                    ],
+                ),
+                &[(filter, "Four kicks, soft")],
+            ),
+            0,
+            0,
+            vec![
+                bent(0.0, 0.0, 0.2),
+                at(0.12, 1.0),
+                at(0.3125, 1.0),
+                bent(0.313, 0.15, 0.2),
+                at(0.42, 1.0),
+                at(0.625, 1.0),
+                bent(0.626, 0.0, 0.2),
+                at(0.74, 1.0),
+                at(1.0, 1.0),
+            ],
+        ),
+        d(
+            s(pump, "Two-step, kick on one and three-and", &[(B1_LEN, l("1 bar")), (SWING, 0.58), (SWING_UNIT, 1.0)]),
+            0,
+            0,
+            vec![
+                at(0.0, 0.0),
+                bent(0.09, 0.0, 0.3),
+                at(0.3, 1.0),
+                at(0.625, 1.0),
+                at(0.626, 0.0),
+                bent(0.7, 0.0, 0.3),
+                at(0.95, 1.0),
+                at(1.0, 1.0),
+            ],
+        ),
+        d(
+            s(pump, "Drum and bass, breathing room", &[(B1_LEN, l("1/2")), (B1_AMOUNT, 0.9), (SMOOTH, 0.003)]),
+            0,
+            0,
+            vec![bent(0.0, 0.0, 0.5), at(0.18, 1.0), at(0.5, 1.0), bent(0.501, 0.3, 0.4), at(0.62, 1.0), at(1.0, 1.0)],
+        ),
+        c(
+            s(
+                pump,
+                "Pump, dull at the bottom",
+                &[
+                    (B1_AMOUNT, 0.8),
+                    (FILTER_ON, 1.0),
+                    (FILTER_KIND, 0.0),
+                    (FILTER_LEN, l("1/4")),
+                    (FILTER_FROM, 250.0),
+                    (FILTER_TO, 16_000.0),
+                ],
+            ),
+            &[(0, "Rounded"), (filter, "Rounded")],
+        ),
+        // Triggered by a kick.
+        c(
+            s(
+                hears,
+                "808 makes room for the kick",
+                &[
+                    (START, 2.0),
+                    (PLAY, 1.0),
+                    (B1_LEN, l("1/8")),
+                    (LISTEN_HIGH, 140.0),
+                    (WAIT, 0.12),
+                    (COUNT, 1.0),
+                    (CUT1, 260.0),
+                    (B2_AMOUNT, 0.0),
+                ],
+            ),
+            &[(0, "Straight"), (1, "Open")],
+        ),
+        c(
+            s(hears, "Every hit pulls it down slowly", &[(START, 2.0), (PLAY, 1.0), (B1_LEN, l("1/2")), (WAIT, 0.3), (B1_AMOUNT, 0.75)]),
+            &[(0, "Late swell")],
+        ),
+        c(
+            s(
+                hears,
+                "Low and middle duck, top stays (second input)",
+                &[
+                    (START, 3.0),
+                    (PLAY, 1.0),
+                    (COUNT, 2.0),
+                    (CUT1, 220.0),
+                    (CUT2, 3500.0),
+                    (B1_LEN, l("1/4")),
+                    (B2_LEN, l("1/8")),
+                    (B2_AMOUNT, 0.75),
+                    (B3_AMOUNT, 0.0),
+                ],
+            ),
+            &[(0, "Deep"), (1, "Classic"), (2, "Open")],
+        ),
+        // Gates.
+        c(s(gate, "Gated synth, sixteenths", &[(B1_LEN, l("1/16")), (B1_AMOUNT, 0.95), (SMOOTH, 0.003)]), &[(0, "Half")]),
+        c(s(gate, "Gated synth, three three two", &[(B1_LEN, l("1/2")), (SMOOTH, 0.002)]), &[(0, "Plucked three three two")]),
+        c(
+            s(
+                gate,
+                "Trance gate with open sides",
+                &[(B1_LEN, l("1 bar")), (WIDTH_ON, 1.0), (WIDTH_LEN, l("1/4")), (WIDTH_AMOUNT, 0.9), (SMOOTH, 0.004)],
+            ),
+            &[(0, "Trance, rolling"), (width, "Fall")],
+        ),
+        c(s(gate, "Afro bells", &[(B1_LEN, l("1 bar")), (SMOOTH, 0.004), (B1_AMOUNT, 0.9)]), &[(0, "Clave")]),
+        c(s(gate, "Shuffle in the hands", &[(B1_LEN, l("1/2")), (SWING, 0.66), (B1_AMOUNT, 0.85)]), &[(0, "Shuffle")]),
+        c(
+            c(
+                s(
+                    gate,
+                    "Low end in quarters, top in sixteenths",
+                    &[(COUNT, 1.0), (CUT1, 300.0), (B1_LEN, l("1/4")), (B2_LEN, l("1/16")), (SMOOTH, 0.003)],
+                ),
+                &[(0, "Three quarters")],
+            ),
+            &[(1, "One pluck")],
+        ),
+        d(
+            s(gate, "Stutter on the last beat", &[(B1_LEN, l("1 bar")), (SMOOTH, 0.002)]),
+            0,
+            0,
+            vec![
+                at(0.0, 1.0),
+                at(0.75, 1.0),
+                at(0.781, 1.0),
+                at(0.782, 0.0),
+                at(0.812, 0.0),
+                at(0.813, 1.0),
+                at(0.843, 1.0),
+                at(0.844, 0.0),
+                at(0.874, 0.0),
+                at(0.875, 1.0),
+                at(0.905, 1.0),
+                at(0.906, 0.0),
+                at(0.937, 0.0),
+                at(0.938, 1.0),
+                at(0.968, 1.0),
+                at(0.969, 0.0),
+                at(1.0, 0.0),
+            ],
+        ),
+        // Tremolo and place.
+        c(s(wave, "Tremolo in dotted eighths", &[(B1_LEN, l("1/8 dot")), (B1_AMOUNT, 0.95), (SMOOTH, 0.01)]), &[(0, "Humps")]),
+        c(
+            s(
+                wave,
+                "Four places in the room",
+                &[(PAN_ON, 1.0), (PAN_LEN, l("1 bar")), (PAN_AMOUNT, 0.95), (B1_LEN, l("1/4")), (B1_AMOUNT, 0.55), (SMOOTH, 0.008)],
+            ),
+            &[(0, "One pluck"), (pan, "Four stairs up")],
+        ),
+        c(
+            s(wave, "Sixteenths jump from ear to ear", &[(PAN_ON, 1.0), (PAN_LEN, l("1/8")), (PAN_AMOUNT, 0.9), (SMOOTH, 0.003)]),
+            &[(0, "Open"), (pan, "Half")],
+        ),
+        c(
+            s(wave, "Narrow on the kick, wide after it", &[(WIDTH_ON, 1.0), (WIDTH_LEN, l("1/4")), (WIDTH_AMOUNT, 1.0), (B1_AMOUNT, 0.25)]),
+            &[(0, "Classic"), (width, "Early swell")],
+        ),
+        // Filter.
+        c(
+            s(
+                sweep,
+                "Filter opens over eight bars",
+                &[
+                    (FILTER_ON, 1.0),
+                    (FILTER_KIND, 1.0),
+                    (FILTER_LEN, l("8 bars")),
+                    (FILTER_FROM, 260.0),
+                    (FILTER_TO, 18_000.0),
+                    (FILTER_RES, 0.3),
+                ],
+            ),
+            &[(0, "Open"), (filter, "Rise")],
+        ),
+        c(
+            s(
+                sweep,
+                "Wobble in triplets",
+                &[
+                    (FILTER_ON, 1.0),
+                    (FILTER_KIND, 1.0),
+                    (FILTER_LEN, l("1/4 T")),
+                    (FILTER_FROM, 140.0),
+                    (FILTER_TO, 3200.0),
+                    (FILTER_RES, 0.5),
+                    (B1_LEN, l("1/4 T")),
+                    (B1_AMOUNT, 0.2),
+                ],
+            ),
+            &[(0, "Humps"), (filter, "Humps")],
+        ),
+        c(
+            s(
+                sweep,
+                "Filter jumps in a broken rhythm",
+                &[
+                    (FILTER_ON, 1.0),
+                    (FILTER_KIND, 3.0),
+                    (FILTER_LEN, l("1 bar")),
+                    (FILTER_FROM, 40.0),
+                    (FILTER_TO, 2400.0),
+                    (FILTER_RES, 0.35),
+                    (SMOOTH, 0.006),
+                ],
+            ),
+            &[(0, "Open"), (filter, "Broken")],
+        ),
+        c(
+            s(
+                sweep,
+                "Hats closed by a quarter pluck",
+                &[
+                    (FILTER_ON, 1.0),
+                    (FILTER_KIND, 0.0),
+                    (FILTER_LEN, l("1/4")),
+                    (FILTER_FROM, 500.0),
+                    (FILTER_TO, 12_000.0),
+                    (FILTER_RES, 0.2),
+                ],
+            ),
+            &[(0, "Open"), (filter, "Quick fade")],
+        ),
+        // In bands.
+        c(
+            s(
+                split,
+                "Bass pumps, voice stays",
+                &[(COUNT, 2.0), (CUT1, 200.0), (CUT2, 5000.0), (B2_AMOUNT, 0.15), (B3_AMOUNT, 0.6), (B3_LEN, l("1/8"))],
+            ),
+            &[(0, "Deep"), (1, "Rounded"), (2, "Classic")],
+        ),
+        c(
+            s(split, "Top ticks in triplets", &[(COUNT, 1.0), (CUT1, 2500.0), (B1_AMOUNT, 0.35), (B2_LEN, l("1/8 T")), (B2_AMOUNT, 0.95)]),
+            &[(0, "Rounded"), (1, "One pluck")],
+        ),
+        c(
+            s(
+                split,
+                "Three bands take turns",
+                &[
+                    (COUNT, 2.0),
+                    (CUT1, 250.0),
+                    (CUT2, 2500.0),
+                    (B1_LEN, l("3 bars")),
+                    (B2_LEN, l("3 bars")),
+                    (B3_LEN, l("3 bars")),
+                    (B2_SHIFT, 0.33),
+                    (B3_SHIFT, 0.66),
+                    (SMOOTH, 0.02),
+                    (B1_AMOUNT, 0.8),
+                    (B2_AMOUNT, 0.8),
+                    (B3_AMOUNT, 0.8),
+                ],
+            ),
+            &[(0, "Mountain"), (1, "Mountain"), (2, "Mountain")],
+        ),
+        // Long shapes.
+        c(s(long, "Swell into every bar", &[(B1_LEN, l("1 bar")), (SMOOTH, 0.02), (B1_AMOUNT, 0.9)]), &[(0, "Full bar")]),
+        c(
+            s(long, "Four bars up, one step a beat", &[(B1_LEN, l("4 bars")), (B1_AMOUNT, 0.85), (SMOOTH, 0.01)]),
+            &[(0, "Sixteen stairs up")],
+        ),
+        d(
+            s(long, "Silence before the drop", &[(B1_LEN, l("8 bars")), (SMOOTH, 0.004)]),
+            0,
+            0,
+            vec![at(0.0, 1.0), at(0.9687, 1.0), at(0.9688, 0.0), at(1.0, 0.0)],
+        ),
     ]
     .into_iter()
     .inspect(|p| debug_assert!(p.values.iter().all(|q| q.0 < super::DEFS.len()), "{}", LANE.len()))

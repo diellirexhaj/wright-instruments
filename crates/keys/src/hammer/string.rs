@@ -436,7 +436,8 @@ pub fn partials(key: u8, freq: f32, m: &Model, s: &Setting, rate: f32, out: &mut
 /// Steps per second of the hammer model.
 const FINE: f32 = 192_000.0;
 
-const RING: usize = 16384;
+/// Longer than a blow at any usual rate of the sound card.
+const RING: usize = 4096;
 
 /// What travels along the string while the hammer touches it.
 pub struct Waves {

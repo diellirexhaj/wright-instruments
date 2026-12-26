@@ -17,6 +17,7 @@ use std::sync::Arc;
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Io, ORDER, SLICE, Shared, Spec, Values};
 use wright_dsp::filters::Biquad;
+use wright_dsp::store::Later;
 use wright_dsp::{db, glide};
 
 pub const LOOKS: [f32; 7] = [0.0, 0.0005, 0.001, 0.002, 0.005, 0.010, 0.020];
@@ -300,8 +301,8 @@ pub struct Bands {
     side_at: usize,
     hands: [Hand; MOST],
     past_at: usize,
-    overs: Vec<[[Over; 2]; MOST]>,
-    log2: usize,
+    /// For the inner rate (size - 1).
+    overs: Later<[[Over; 2]; MOST]>,
     dc: [f32; 2],
     weigh: [[[Biquad; 2]; 2]; 2],
     loud: [f64; 2],
@@ -310,7 +311,7 @@ pub struct Bands {
     /// How loud the last slices came in, because what comes out belongs to an earlier one.
     came: Vec<f64>,
     came_at: usize,
-    scopes: [Scope; 2],
+    scopes: [Later<Scope>; 2],
     input: f32,
     output: f32,
 }
@@ -354,8 +355,7 @@ impl Bands {
                 mean: -120.0,
             }),
             past_at: 0,
-            overs: (0..=INNER).map(|k| std::array::from_fn(|_| std::array::from_fn(|_| Over::new(k)))).collect(),
-            log2: over as usize,
+            overs: Later::new(|k| std::array::from_fn(|_| std::array::from_fn(|_| Over::new(k - 1)))),
             dc: [0.0; 2],
             weigh: [[make(), make()], [make(), make()]],
             loud: [0.0; 2],
@@ -363,7 +363,7 @@ impl Bands {
             kept: 0.0,
             came: vec![0.0; 1024],
             came_at: 0,
-            scopes: [Scope::new(rate, 0), Scope::new(rate, 1)],
+            scopes: [0, 1].map(|turn| Later::new(move |_| Scope::new(rate, turn))),
             input: f32::NAN,
             output: f32::NAN,
         }
@@ -385,6 +385,7 @@ fn soft_top(x: f32) -> f32 {
 
 impl Engine for Bands {
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
+        self.scopes.iter_mut().for_each(|s| s.show(ctx.watched()));
         let n = io.l.len();
         let rate = self.rate;
         let slice = rate / n as f32;
@@ -408,8 +409,10 @@ impl Engine for Bands {
         for k in 0..n {
             self.input += (to_in - self.input) * 0.002;
             x[k] = [(io.l[k] * self.input) as f64, (io.r[k] * self.input) as f64];
-            if self.scopes[0].push(x[k][0] as f32, x[k][1] as f32) {
-                for (i, l) in self.scopes[0].level.iter().enumerate() {
+            if let Some(s) = self.scopes[0].get()
+                && s.push(x[k][0] as f32, x[k][1] as f32)
+            {
+                for (i, l) in s.level.iter().enumerate() {
                     ctx.probe(cell::IN + i, *l);
                 }
             }
@@ -444,10 +447,9 @@ impl Engine for Bands {
         }
 
         // ---- each band ----
-        if over != self.log2 {
-            self.log2 = over;
-            self.overs[over].iter_mut().flatten().for_each(Over::clear);
-        }
+        // The old inner rate works on until the filters of the new one are there.
+        self.overs.need(over + 1);
+        let over = self.overs.size().max(1) - 1;
         let look_n = ahead(look, rate);
         let over_n = Over::latency(over);
         let time = v[P::TIME];
@@ -545,8 +547,10 @@ impl Engine for Bands {
             let speed = glide(1.0 / (TAU * if kind == 3 { 3000.0 } else { 160.0 }), fast);
             tube |= kind == 1 && on;
             let paint = &mut h.paint;
-            if over > 0 {
-                let [oa, ob] = &mut self.overs[over][b];
+            if over > 0
+                && let Some(all) = self.overs.get()
+            {
+                let [oa, ob] = &mut all[b];
                 let (fa, fb) = (oa.up(&wet_l[..n]), ob.up(&wet_r[..n]));
                 if kind > 0 && on {
                     for (a, b) in fa.iter_mut().zip(fb.iter_mut()) {
@@ -640,8 +644,10 @@ impl Engine for Bands {
                 let y = sum[k][c] * g;
                 out[k][c] = if soft { soft_top(y) } else { y }.clamp(-50.0, 50.0) as f64;
             }
-            if self.scopes[1].push(out[k][0] as f32, out[k][1] as f32) {
-                for (i, l) in self.scopes[1].level.iter().enumerate() {
+            if let Some(s) = self.scopes[1].get()
+                && s.push(out[k][0] as f32, out[k][1] as f32)
+            {
+                for (i, l) in s.level.iter().enumerate() {
                     ctx.probe(cell::OUT + i, *l);
                 }
             }

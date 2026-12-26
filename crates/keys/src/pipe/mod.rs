@@ -9,12 +9,13 @@ mod tests;
 mod trims;
 
 use crate::parts::Thumps;
-use ranks::{Kind, LOWEST, RANKS, REGIONS, SIZE, TONES, row, waves};
+use ranks::{Kind, LOWEST, NOTHING, RANKS, REGIONS, SIZE, TONES, Waves, row, waves};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use wright_core::face::*;
 use wright_core::{Ctx, Curve, Def, Engine, Event, Io, SLICE, Shared, Spec, Unit, Values, params};
 use wright_dsp::osc::sine;
+use wright_dsp::shelf::Shelf;
 use wright_dsp::space::{Room, Space};
 use wright_dsp::{Pole, Rng, corner, db, mix, span};
 
@@ -228,6 +229,9 @@ struct Church {
     order: [u8; STOPS],
     seen: u32,
     chests: [Chest; 4],
+    tables: Shelf<Waves>,
+    /// The tones of the pipes that sounded in the last slice.
+    heard: u64,
     wave: f32,
     rng: Rng,
     thumps: Thumps,
@@ -273,7 +277,6 @@ fn weight(rank: usize) -> f32 {
 
 impl Church {
     fn new(rate: f32, _shared: &Arc<Shared>) -> Self {
-        waves();
         let chest = Chest { p: 1.0, v: 0.0, use_now: 0.0, breath: 0.0, air: Default::default(), shutter: Default::default(), open: 1.0 };
         let mut c = Self {
             rate,
@@ -296,6 +299,8 @@ impl Church {
             order: [0; STOPS],
             seen: u32::MAX,
             chests: [chest; 4],
+            tables: Shelf::new(TONES.len(), waves),
+            heard: 0,
             wave: 0.0,
             rng: Rng::new(77),
             thumps: Thumps::new(rate),
@@ -425,6 +430,12 @@ impl Church {
             self.extras = extras;
             self.dirty = true;
         }
+    }
+
+    /// Asks for the waves of the stops that are drawn and of the pipes that sound.
+    fn fetch(&mut self) -> bool {
+        let drawn = self.drawn.iter().zip(&self.placed).filter(|(d, _)| **d);
+        self.tables.need(drawn.fold(self.heard, |all, (_, rank)| all | 1 << RANKS[*rank as usize].tone))
     }
 
     /// Finds out which keys sound in each division, after all couplers.
@@ -574,6 +585,15 @@ impl Church {
 const TURN: f32 = 4_294_967_296.0;
 
 impl Engine for Church {
+    fn ready(&mut self, e: &Event, v: &Values, ctx: &Ctx) -> bool {
+        if !matches!(e, Event::On { .. }) {
+            return true;
+        }
+        self.read_tables(ctx);
+        self.registration(v);
+        self.fetch()
+    }
+
     fn event(&mut self, e: Event, v: &Values, _ctx: &mut Ctx) {
         match e {
             Event::On { key, ch, vel } => {
@@ -661,7 +681,8 @@ impl Engine for Church {
             ctx.probe(WIND_AT + d, p);
         }
 
-        let tables = waves();
+        self.fetch();
+        self.heard = 0;
         let mut out = [[[0f32; SLICE]; 2]; 4];
         let fast = |x: f32| x / (1.0 + x + 0.5 * x * x) * (1.0 + 0.5 * x);
         self.told += n as u32;
@@ -683,7 +704,8 @@ impl Engine for Church {
             let (db_, de) = ((body * p.level - b) / nf, (edge * p.level - e) / nf);
             (p.body, p.edge) = (body, edge);
             let step = p.step * if p.reed { 1.0 + (turn - 1.0) * 0.4 } else { turn };
-            let table = tables.get(p.tone as usize, p.region as usize);
+            self.heard |= 1 << p.tone;
+            let table = self.tables.get(p.tone as usize).map_or(&NOTHING, |t| t.get(p.region as usize));
             let mut wave = [0f32; SLICE];
             let (mut phase, step) = (p.phase, (step * TURN) as u32);
             const REST: u32 = 32 - SIZE.trailing_zeros();
@@ -828,6 +850,8 @@ impl Engine for Church {
                 l[i] = self.far[0].low(l[i], cut) * direct + a[i] * mix_ * 1.3;
                 r[i] = self.far[1].low(r[i], cut) * direct + b[i] * mix_ * 1.3;
             }
+        } else {
+            self.space.rest();
         }
         for i in 0..n {
             io.l[i] = l[i] * level;

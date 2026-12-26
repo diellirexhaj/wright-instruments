@@ -20,7 +20,7 @@ and the free plugin that made "over the top" famous (https://www.edmprod.com/ott
 | Amount of everything | mix 0 to 200 % (Pro-MB) | amount 0 to 200 %, and mix 0 to 100 % |
 | Keeps the loudness | automatic gain (Ozone) | yes, measured with the ear curve of BS.1770 |
 | Sets the lines by itself | learn threshold (Ozone) | yes, from what was heard ("Set the lines by ear") |
-| Presets | many | 37 |
+| Presets | many | 72 |
 | Modulation, MIDI learn | MIDI learn | both, from the common part |
 
 ## Where it falls short

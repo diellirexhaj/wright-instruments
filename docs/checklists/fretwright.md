@@ -20,7 +20,7 @@ Strum GS-2 calculates acoustic and electric guitars as well, so it is the closes
 | Acoustic microphones | Not found | 6 places, distance, stereo width, room |
 | Effects | Equaliser, compressor, delay, distortion, chorus, flanger, phaser, wah, notch, tremolo, reverb | The same kinds, except the notch |
 | Movement | Not found | 2 LFOs, 4 macros, matrix with 6 places, MPE |
-| Sounds | 253 | 100. **Fewer** |
+| Sounds | 253 | 151. **Fewer** |
 
 ## Where it falls short
 

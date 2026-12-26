@@ -22,7 +22,7 @@ pub fn all() -> Vec<Preset> {
     let track = "Tracks";
     let old = "Old machines";
     let much = "Too much";
-    vec![
+    let first = vec![
         s(mix, "Fresh glass", &[(A3, 0.30), (A4, 0.35), (HIGH_AIR, 0.25), (TRIM, -0.3)]),
         s(mix, "Open the curtains", &[(A2, 0.10), (A4, 0.30), (MID_AIR, 0.12), (HIGH_AIR, 0.40), (TRIM, -0.4)]),
         s(mix, "Warm evening", &[(A1, 0.35), (A2, 0.35), (E2, 0.5), (A3, 0.15), (A4, 0.10), (K1, TAPE), (HIGH_AIR, 0.1), (TRIM, -0.5)]),
@@ -158,5 +158,249 @@ pub fn all() -> Vec<Preset> {
             ],
         ),
         s(much, "Only the bubbles", &[(A2, 0.6), (A3, 0.8), (A4, 0.9), (LISTEN, 1.0)]),
+    ];
+    [first, mixes(), voices(), basses(), tracks(), odd()].concat()
+}
+
+// ---- for everything that a beat is made of ----
+
+const VALVE: f32 = 0.0;
+
+fn new(bank: &str, name: &str, set: &[(P, f32)]) -> Preset {
+    Preset::new(bank, name).with(set)
+}
+
+/// For sounds that use only one part of the plugin.
+fn alone(bank: &str, name: &str, set: &[(P, f32)]) -> Preset {
+    Preset::new(bank, name).with(&[(A2, 0.0), (A3, 0.0), (A4, 0.0), (HIGH_AIR, 0.0)]).with(set)
+}
+
+fn mixes() -> Vec<Preset> {
+    let s = |name: &str, set: &[(P, f32)]| new("Whole mix", name, set);
+    vec![
+        s(
+            "Trap, sizzle on top",
+            &[(A2, 0.05), (A3, 0.15), (A4, 0.8), (K4, DIODE), (X3, 7000.0), (W4, 1.5), (FOLLOW, 0.3), (CALM, 0.7), (TRIM, 0.0)],
+        ),
+        s(
+            "Club, lows you can feel",
+            &[(BASS, 0.45), (BASS_F, 65.0), (BASS_COLOR, 0.3), (SUB, 0.20), (A2, 0.0), (A3, 0.15), (A4, 0.25), (TRIM, -2.0)],
+        ),
+        s(
+            "R&B, lamp in the corner",
+            &[(A1, 0.30), (K1, VALVE), (E1, 0.5), (A2, 0.15), (A3, 0.0), (A4, 0.0), (HIGH_AIR, 0.50), (AIR_TUNE, 6.0), (TRIM, -0.4)],
+        ),
+    ]
+}
+
+fn voices() -> Vec<Preset> {
+    let s = |name: &str, set: &[(P, f32)]| new("Voice", name, set);
+    vec![s(
+        "Rap, every word",
+        &[(A2, 0.0), (A3, 0.6), (E3, -0.4), (X2, 1800.0), (A4, 0.30), (MID_AIR, 0.35), (HIGH_AIR, 0.15), (CALM, 1.0), (TRIM, 0.0)],
+    )]
+}
+
+fn basses() -> Vec<Preset> {
+    let s = |name: &str, set: &[(P, f32)]| alone("Bass", name, set);
+    vec![
+        s(
+            "808 on small speakers",
+            &[(BASS, 0.6), (BASS_F, 95.0), (BASS_COLOR, 0.8), (A2, 0.45), (K2, IRON), (X1, 180.0), (KEEP, 1.0), (TRIM, -6.0)],
+        ),
+        s(
+            "808 with fur",
+            &[(A1, 0.85), (K1, TAPE), (X1, 250.0), (E1, -0.5), (A2, 0.40), (K2, TAPE), (DENSE, 4.0), (FOLLOW, 0.6), (TRIM, -2.0)],
+        ),
+        s(
+            "Reese bass, teeth",
+            &[
+                (A2, 0.80),
+                (K2, DIODE),
+                (E2, -0.6),
+                (A3, 0.70),
+                (K3, DIODE),
+                (X1, 200.0),
+                (X2, 900.0),
+                (DENSE, 2.5),
+                (W3, 1.6),
+                (TRIM, -1.5),
+            ],
+        ),
+        s("Pluck bass, bite", &[(A2, 0.40), (A3, 0.85), (K3, IRON), (X2, 700.0), (X3, 3000.0), (FOLLOW, 0.0), (DENSE, 1.0), (TRIM, -0.8)]),
+        s(
+            "Bass guitar, old amplifier",
+            &[
+                (A1, 0.40),
+                (K1, VALVE),
+                (A2, 0.75),
+                (K2, VALVE),
+                (E2, 0.5),
+                (A3, 0.35),
+                (K3, VALVE),
+                (TOP, 4000.0),
+                (DENSE, 2.0),
+                (TRIM, -1.5),
+            ],
+        ),
+    ]
+}
+
+fn tracks() -> Vec<Preset> {
+    let s = |name: &str, set: &[(P, f32)]| new("Tracks", name, set);
+    vec![
+        s(
+            "Snare, brighter wires",
+            &[
+                (A2, 0.0),
+                (A3, 0.45),
+                (K3, DIODE),
+                (X2, 2000.0),
+                (A4, 0.7),
+                (K4, DIODE),
+                (FOLLOW, 0.1),
+                (CALM, 0.0),
+                (MID_AIR, 0.30),
+                (TRIM, -0.3),
+            ],
+        ),
+        s(
+            "Clap, bright paper",
+            &[(A2, 0.50), (K2, IRON), (X1, 600.0), (A3, 0.60), (A4, 0.20), (FOLLOW, 0.4), (HIGH_AIR, 0.45), (CALM, 0.0), (TRIM, -0.8)],
+        ),
+        s(
+            "Hi-hats, silver",
+            &[
+                (A2, 0.0),
+                (A3, 0.0),
+                (A4, 0.35),
+                (K4, VALVE),
+                (E4, 0.8),
+                (X3, 6000.0),
+                (HIGH_AIR, 0.80),
+                (AIR_TUNE, 7.0),
+                (CALM, 0.0),
+                (TRIM, -0.8),
+            ],
+        ),
+        s(
+            "Breakbeat, crunchy",
+            &[
+                (A1, 0.35),
+                (K1, IRON),
+                (A2, 0.70),
+                (K2, DIODE),
+                (A3, 0.60),
+                (K3, DIODE),
+                (A4, 0.30),
+                (FOLLOW, 0.0),
+                (DENSE, 2.5),
+                (HIGH_AIR, 0.1),
+                (TRIM, 0.0),
+            ],
+        ),
+        s(
+            "Piano, harder hammers",
+            &[(A2, 0.20), (E2, -0.4), (A3, 0.55), (E3, -0.3), (A4, 0.25), (FOLLOW, 0.2), (MID_AIR, 0.20), (HIGH_AIR, 0.25), (TRIM, -0.5)],
+        ),
+        s(
+            "Electric piano, hot valves",
+            &[
+                (A1, 0.35),
+                (K1, VALVE),
+                (A2, 0.80),
+                (K2, VALVE),
+                (E2, 0.8),
+                (A3, 0.50),
+                (K3, VALVE),
+                (E3, 0.6),
+                (A4, 0.0),
+                (HIGH_AIR, 0.0),
+                (TRIM, 0.0),
+            ],
+        ),
+        s(
+            "Strings, more rosin",
+            &[
+                (A2, 0.0),
+                (A3, 0.65),
+                (K3, TAPE),
+                (E3, -0.5),
+                (X2, 1800.0),
+                (A4, 0.35),
+                (K4, TAPE),
+                (QUIET, 0.9),
+                (HIGH_AIR, 0.35),
+                (TRIM, -0.2),
+            ],
+        ),
+        s(
+            "Brass, polished",
+            &[
+                (A2, 0.25),
+                (K2, IRON),
+                (E2, -0.5),
+                (A3, 0.50),
+                (K3, IRON),
+                (E3, -0.5),
+                (A4, 0.45),
+                (K4, IRON),
+                (HIGH_AIR, 0.20),
+                (TRIM, -0.6),
+            ],
+        ),
+        s(
+            "Saxophone, breath and smoke",
+            &[(A2, 0.45), (K2, VALVE), (E2, 0.9), (A3, 0.10), (A4, 0.05), (MID_AIR, 0.45), (HIGH_AIR, 0.30), (QUIET, 1.0), (TRIM, -0.8)],
+        ),
+        s(
+            "Choir, light from above",
+            &[(A2, 0.0), (A3, 0.0), (A4, 0.55), (E4, 0.5), (W4, 1.8), (HIGH_AIR, 1.0), (AIR_TUNE, -2.0), (QUIET, 0.7), (TRIM, -0.8)],
+        ),
+        s(
+            "Lead synth, laser",
+            &[(A2, 0.10), (A3, 0.75), (K3, DIODE), (A4, 0.80), (K4, DIODE), (DENSE, 3.0), (W4, 1.4), (HIGH_AIR, 0.30), (TRIM, -1.0)],
+        ),
+    ]
+}
+
+fn odd() -> Vec<Preset> {
+    vec![
+        new(
+            "Old machines",
+            "Sampler from the eighties",
+            &[
+                (A1, 0.20),
+                (K1, DIODE),
+                (A2, 0.35),
+                (K2, DIODE),
+                (A3, 0.80),
+                (K3, DIODE),
+                (A4, 0.65),
+                (K4, DIODE),
+                (TOP, 11_000.0),
+                (FOLLOW, 1.0),
+                (HIGH_AIR, 0.0),
+                (TRIM, 0.0),
+            ],
+        ),
+        new(
+            "Too much",
+            "Speaker about to give up",
+            &[
+                (A1, 1.0),
+                (K1, DIODE),
+                (A2, 1.0),
+                (K2, DIODE),
+                (A3, 0.40),
+                (A4, 0.0),
+                (E1, 0.9),
+                (E2, 0.9),
+                (DENSE, 7.0),
+                (TOP, 3500.0),
+                (HIGH_AIR, 0.0),
+                (TRIM, -5.0),
+            ],
+        ),
     ]
 }

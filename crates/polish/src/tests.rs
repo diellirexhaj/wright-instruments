@@ -8,6 +8,9 @@ const RATE: f32 = 48_000.0;
 
 mod fizz;
 mod punch;
+mod sounds;
+#[path = "../../mix/src/tests/sources.rs"]
+mod sources;
 mod wide;
 
 /// A plugin that was switched on with one of the three ways to work.

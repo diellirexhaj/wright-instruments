@@ -8,42 +8,53 @@ use crate::rack::Rack;
 use crate::shared::{Shared, ready};
 use crate::tuning::Tuning;
 use std::any::Any;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use wright_dsp::osc::slow;
+use wright_dsp::store::{Post, Work, live};
 use wright_dsp::{Rng, db, glide, span};
 
 type Parcel = Option<Box<dyn Any + Send>>;
 
-/// Does heavy work beside the sound.
-struct Helper {
+/// Heavy work beside the sound, on the thread that all plugins of a program share.
+struct Desk {
+    heavy: Heavy,
+    shared: Arc<Shared>,
+    rate: f32,
     order: Mutex<[f32; ORDER]>,
-    number: AtomicU32,
     done: Mutex<Parcel>,
     waste: Mutex<Parcel>,
-    stop: AtomicBool,
+    /// How many orders came and how many were worked on. A call may also be only about the waste.
+    number: AtomicU32,
+    seen: AtomicU32,
 }
 
-impl Helper {
-    fn run(self: Arc<Self>, heavy: Heavy, shared: Arc<Shared>, rate: f32) {
-        let mut seen = (0, 0);
-        while !self.stop.load(Relaxed) {
-            if let Ok(mut waste) = self.waste.lock() {
-                waste.take();
-            }
-            let now = (self.number.load(Relaxed), shared.changed.load(Relaxed));
-            if now.0 > 0 && now != seen {
-                let order = *self.order.lock().unwrap_or_else(PoisonError::into_inner);
-                let result = heavy(&order, &shared, rate);
-                *self.done.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
-                seen = now;
-            }
-            std::thread::park_timeout(Duration::from_millis(12));
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Work for Desk {
+    fn work(&self) {
+        let old = lock(&self.waste).take();
+        drop(old);
+        let number = self.number.load(Relaxed);
+        if self.seen.swap(number, Relaxed) != number {
+            let order = *lock(&self.order);
+            let new = (self.heavy)(&order, &self.shared, self.rate);
+            let old = lock(&self.done).replace(new);
+            drop(old);
         }
     }
 }
+
+/// The shortest time between two orders, in seconds: while a knob is turned there is a new one in
+/// every slice.
+const PAUSE: f32 = 0.012;
+
+/// So many events can wait for memory, and none of them longer than this many seconds.
+const LATE: usize = 512;
+const LATEST: f32 = 0.1;
 
 pub struct Runner {
     spec: &'static Spec,
@@ -73,42 +84,48 @@ pub struct Runner {
     /// The delay that the host knows about.
     told: usize,
     bypass: f32,
-    helper: Option<Arc<Helper>>,
-    thread: Option<JoinHandle<()>>,
+    /// Its drop waits until work that is going on has ended, because the host may unload the
+    /// plugin right after that.
+    helper: Option<(Post, Arc<Desk>)>,
+    /// Samples until the next order may go out.
+    pause: usize,
+    /// Nobody waits for the sound, so it may ask for memory while it runs.
+    offline: bool,
     /// Runs heavy work in place, so that tests give the same sound every time.
     now: Option<Heavy>,
     ordered: ([f32; ORDER], u32),
     guard: f32,
     held_from: [u8; 128],
+    /// What came before the engine had the memory for it, and for how many samples it waits.
+    late: VecDeque<Event>,
+    waited: usize,
 }
 
 impl Runner {
     pub fn new(spec: &'static Spec, rate: f32, shared: Arc<Shared>, offline: bool) -> Self {
-        let defs = Arc::new(spec.all_defs());
+        let defs = spec.shared_defs();
         let engine = (spec.engine)(rate, &shared);
         let latency = engine.latency();
         let most = engine.most_latency().max(latency);
         let helper = spec.heavy.filter(|_| !offline).map(|heavy| {
-            let helper = Arc::new(Helper {
-                order: Mutex::new([0.0; ORDER]),
-                number: AtomicU32::new(0),
+            let desk = Arc::new(Desk {
+                heavy,
+                shared: shared.clone(),
+                rate,
+                order: ready(),
                 done: ready(),
                 waste: ready(),
-                stop: AtomicBool::new(false),
+                number: AtomicU32::new(0),
+                seen: AtomicU32::new(0),
             });
-            drop(helper.order.lock()); // As in `ready`.
-            let (h, s) = (helper.clone(), shared.clone());
-            // If there is no thread, the sound stays as it was at the start.
-            let thread = std::thread::Builder::new().name("wright-helper".into()).spawn(move || h.run(heavy, s, rate));
-            (helper, thread.ok())
+            (Post::new(desk.clone()), desk)
         });
-        let (helper, thread) = helper.map_or((None, None), |(h, t)| (Some(h), t));
         let n = defs.len();
         let start: Vec<f32> = defs.iter().map(|d| d.norm(d.default(), n)).collect();
         Self {
             spec,
             own: spec.defs.len(),
-            ctx: Ctx::new(rate, shared.clone()),
+            ctx: Ctx { watched: offline, ..Ctx::new(rate, shared.clone()) },
             shared,
             engine,
             rack: (spec.family == Family::Instrument).then(|| Rack::new(rate)),
@@ -130,11 +147,14 @@ impl Runner {
             told: latency,
             bypass: 0.0,
             helper,
-            thread,
+            pause: 0,
+            offline,
             now: spec.heavy.filter(|_| offline),
             ordered: ([f32::NAN; ORDER], 0),
             guard: 1.0,
             held_from: [255; 128],
+            late: VecDeque::with_capacity(LATE),
+            waited: 0,
             defs,
         }
     }
@@ -173,28 +193,25 @@ impl Runner {
         self.gain = -1.0;
     }
 
-    /// Does the first heavy work right away, so that the first note already has it. Takes a
-    /// moment; for the time before the sound starts.
+    /// Does the first heavy work and gets the memory that the setting needs right away, so that the
+    /// first note already has both. Takes a moment; for the time before the sound starts.
     pub fn prepare(&mut self) {
-        let Some(heavy) = self.spec.heavy else {
-            return;
-        };
         // One silent slice, in which the engine says what it needs.
         self.move_controls(SLICE);
         let mut quiet = [[0f32; SLICE]; 2];
         let [l, r] = &mut quiet;
         self.engine.render(&mut Io { l, r, side: None }, &self.values, &mut self.ctx);
+        if let Some(rack) = &mut self.rack {
+            rack.prepare(&self.values.0[self.own..], &self.ctx);
+        }
         self.first = true;
         let order = self.ctx.ordered();
-        if order.iter().any(|x| x.is_nan()) {
-            return;
-        }
-        let changed = self.shared.changed.load(Relaxed);
-        self.engine.receive(heavy(&order, &self.shared, self.ctx.rate));
-        self.ordered = (order, changed);
-        if let Some(h) = &self.helper {
-            *h.order.lock().unwrap_or_else(PoisonError::into_inner) = order;
-            h.number.fetch_add(1, Relaxed);
+        if let Some(heavy) = self.spec.heavy
+            && order.iter().all(|x| !x.is_nan())
+        {
+            let changed = self.shared.changed.load(Relaxed);
+            self.engine.receive(heavy(&order, &self.shared, self.ctx.rate));
+            self.ordered = (order, changed);
         }
     }
 
@@ -300,7 +317,7 @@ impl Runner {
             match &mut e {
                 Event::On { key, vel, ch } => {
                     if let Ok(mut t) = self.shared.touched.try_lock() {
-                        if t.len() >= 64 {
+                        if t.len() >= crate::shared::TOUCHES {
                             t.remove(0);
                         }
                         t.push(*vel);
@@ -348,7 +365,28 @@ impl Runner {
                 _ => {}
             }
         }
-        self.engine.event(e, &self.values, &mut self.ctx);
+        if self.late.len() == LATE {
+            self.waited = usize::MAX;
+            self.catch_up();
+        }
+        if self.late.is_empty() && self.engine.ready(&e, &self.values, &self.ctx) {
+            self.engine.event(e, &self.values, &mut self.ctx);
+        } else {
+            self.late.push_back(e);
+        }
+    }
+
+    /// Plays what had to wait.
+    fn catch_up(&mut self) {
+        let longest = (LATEST * self.ctx.rate) as usize;
+        while let Some(e) = self.late.front().copied() {
+            if !self.engine.ready(&e, &self.values, &self.ctx) && self.waited < longest {
+                return;
+            }
+            self.late.pop_front();
+            self.engine.event(e, &self.values, &mut self.ctx);
+        }
+        self.waited = 0;
     }
 
     /// Hands a controller to the parameter that waits for it, and moves those it belongs to.
@@ -383,38 +421,62 @@ impl Runner {
         map
     }
 
-    fn deliver(&mut self) {
+    fn deliver(&mut self, n: usize) {
+        if self.now.is_none() && self.helper.is_none() {
+            return;
+        }
+        let now = (self.ctx.ordered(), self.shared.changed.load(Relaxed));
+        let new = now != self.ordered && now.0.iter().all(|x| !x.is_nan());
         if let Some(heavy) = self.now {
-            let now = (self.ctx.ordered(), self.shared.changed.load(Relaxed));
-            if now.0.iter().all(|x| !x.is_nan()) && now != self.ordered {
+            if new {
                 self.ordered = now;
                 let new = heavy(&now.0, &self.shared, self.ctx.rate);
                 self.engine.receive(new);
             }
-        } else if let Some(h) = &self.helper {
-            let order = self.ctx.ordered();
-            if order.iter().all(|x| !x.is_nan())
-                && order != self.ordered.0
-                && let Ok(mut slot) = h.order.try_lock()
+            drop(self.engine.waste());
+        } else if let Some((post, desk)) = &self.helper {
+            self.pause = self.pause.saturating_sub(n);
+            if new
+                && self.pause == 0
+                && let Ok(mut slot) = desk.order.try_lock()
             {
-                *slot = order;
-                self.ordered.0 = order;
-                h.number.fetch_add(1, Relaxed);
+                *slot = now.0;
+                drop(slot);
+                self.ordered = now;
+                self.pause = (PAUSE * self.ctx.rate) as usize;
+                desk.number.fetch_add(1, Relaxed);
+                post.call();
             }
-            if let Ok(mut done) = h.done.try_lock()
-                && let Ok(mut waste) = h.waste.try_lock()
+            if let Ok(mut waste) = desk.waste.try_lock()
                 && waste.is_none()
-                && let Some(new) = done.take()
             {
-                *waste = self.engine.receive(new);
+                if let Ok(mut done) = desk.done.try_lock()
+                    && let Some(new) = done.take()
+                {
+                    *waste = self.engine.receive(new);
+                } else {
+                    *waste = self.engine.waste();
+                }
+                if waste.is_some() {
+                    post.call();
+                }
             }
         }
     }
 
     /// Makes one block. `events` are sorted by their place in the block and get emptied.
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32], side: Option<(&[f32], &[f32])>, events: &mut Vec<(u32, Event)>) {
+        live(!self.offline, || self.block(l, r, side, events));
+    }
+
+    fn block(&mut self, l: &mut [f32], r: &mut [f32], side: Option<(&[f32], &[f32])>, events: &mut Vec<(u32, Event)>) {
         let total = l.len();
         self.ctx.out.clear();
+        let watch = self.shared.watch.load(Relaxed);
+        if watch > 0 {
+            self.shared.watch.store(watch.saturating_sub(total as u32), Relaxed);
+        }
+        self.ctx.watched = self.offline || watch > 0;
         if let Ok(mut clicks) = self.shared.clicks.try_lock() {
             for (key, vel) in clicks.drain(..) {
                 events.insert(0, (0, if vel > 0.0 { Event::On { key, ch: 0, vel } } else { Event::Off { key, ch: 0, vel: 0.5 } }));
@@ -440,6 +502,10 @@ impl Runner {
             }
             self.ctx.now = at as u32;
             self.move_controls(end - at);
+            if !self.late.is_empty() {
+                self.waited += end - at;
+                self.catch_up();
+            }
             while let Some((when, e)) = events.get(next).copied() {
                 if when as usize > at {
                     break;
@@ -447,7 +513,7 @@ impl Runner {
                 next += 1;
                 self.event(e);
             }
-            self.deliver();
+            self.deliver(end - at);
             let (a, b) = (&mut l[at..end], &mut r[at..end]);
             let n = end - at;
             let mut dry = [[0f32; SLICE]; 2];
@@ -524,19 +590,5 @@ impl Runner {
         events.clear();
         self.shared.peaks[2].peak(peak(l));
         self.shared.peaks[3].peak(peak(r));
-    }
-}
-
-impl Drop for Runner {
-    fn drop(&mut self) {
-        if let Some(h) = &self.helper {
-            h.stop.store(true, Relaxed);
-        }
-        // The host may unload the plugin right after this. A thread that is still calculating
-        // then would run on in memory that is gone, so its work has to end first.
-        if let Some(thread) = self.thread.take() {
-            thread.thread().unpark();
-            let _ = thread.join();
-        }
     }
 }

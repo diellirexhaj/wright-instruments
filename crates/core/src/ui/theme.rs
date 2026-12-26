@@ -3,6 +3,7 @@
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 use std::sync::Arc;
 use std::{env, fs};
+use wright_dsp::store::Pool;
 
 pub const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -208,8 +209,15 @@ impl Face {
     }
 }
 
-/// The first of these files that the system has.
-fn system(files: &[&str]) -> Option<FontData> {
+/// The first of these files that the system has, or the letters that are built in. All windows that
+/// are open read the same ones.
+fn system(files: &'static [&'static str]) -> Arc<FontData> {
+    static ALL: Pool<&str, FontData> = Pool::new();
+    let inter = || FontData::from_static(include_bytes!("../../assets/fonts/Inter-Medium.ttf"));
+    ALL.get(files[0], || read(files).unwrap_or_else(inter))
+}
+
+fn read(files: &[&str]) -> Option<FontData> {
     let windows = env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
     let places = [
         format!("{windows}\\Fonts"),
@@ -227,15 +235,14 @@ fn system(files: &[&str]) -> Option<FontData> {
 
 pub fn fonts() -> FontDefinitions {
     let mut all = FontDefinitions::empty();
-    let mut add = |name: &str, family: FontFamily, data: FontData, more: &[&str]| {
-        all.font_data.insert(name.to_owned(), Arc::new(data));
+    let mut add = |name: &str, family: FontFamily, data: Arc<FontData>, more: &[&str]| {
+        all.font_data.insert(name.to_owned(), data);
         all.families.insert(family, std::iter::once(name).chain(more.iter().copied()).map(str::to_owned).collect());
     };
-    add("Inter", FontFamily::Proportional, FontData::from_static(include_bytes!("../../assets/fonts/Inter-Regular.ttf")), &[]);
-    add("Medium", family("medium"), FontData::from_static(include_bytes!("../../assets/fonts/Inter-Medium.ttf")), &["Inter"]);
-    add("Light", family("light"), FontData::from_static(include_bytes!("../../assets/fonts/InterDisplay-Light.ttf")), &["Inter"]);
-    let inter = || FontData::from_static(include_bytes!("../../assets/fonts/Inter-Medium.ttf"));
-    let mut from = |name: &str, fam: FontFamily, files: &[&str]| add(name, fam, system(files).unwrap_or_else(inter), &["Inter"]);
+    add("Inter", FontFamily::Proportional, FontData::from_static(include_bytes!("../../assets/fonts/Inter-Regular.ttf")).into(), &[]);
+    add("Medium", family("medium"), FontData::from_static(include_bytes!("../../assets/fonts/Inter-Medium.ttf")).into(), &["Inter"]);
+    add("Light", family("light"), FontData::from_static(include_bytes!("../../assets/fonts/InterDisplay-Light.ttf")).into(), &["Inter"]);
+    let mut from = |name: &str, fam: FontFamily, files: &'static [&'static str]| add(name, fam, system(files), &["Inter"]);
     from("Serif", family("serif"), &["georgia.ttf", "Georgia.ttf", "DejaVuSerif.ttf", "LiberationSerif-Regular.ttf"]);
     from("Mono", FontFamily::Monospace, &["consola.ttf", "Courier New.ttf", "DejaVuSansMono.ttf", "LiberationMono-Regular.ttf"]);
     from("Poster", family("poster"), &["impact.ttf", "Impact.ttf", "DejaVuSansCondensed-Bold.ttf", "LiberationSansNarrow-Bold.ttf"]);
