@@ -21,7 +21,8 @@
 use super::draw::around;
 use super::theme::{Surface, between, clear, shade};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
-use egui::{Color32, Painter, Pos2, Rect, Shape, Vec2, pos2, vec2};
+use egui::{Color32, Painter, Pos2, Rect, Vec2, pos2, vec2};
+pub use egui::{Shape, Stroke};
 use std::f32::consts::TAU;
 use std::ops::{Add, Mul, Neg, Sub};
 use std::sync::OnceLock;

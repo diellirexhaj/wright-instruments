@@ -101,8 +101,8 @@ impl App {
         self.bars.top(ui, Rect::from_min_max(whole.min, pos2(whole.right(), middle.top())), &mut self.desk);
         self.bars.bottom(ui, Rect::from_min_max(pos2(whole.left(), middle.bottom()), whole.max), &mut self.desk);
 
-        let busy = ctx.input(|i| i.focused) || self.desk.is_rolling();
-        ctx.request_repaint_after(Duration::from_millis(if busy { 40 } else { 200 }));
+        // Meters, the open plugin and the mouse ask for their own pictures.
+        ctx.request_repaint_after(Duration::from_millis(if self.desk.is_rolling() { 33 } else { 200 }));
     }
 
     /// The window of the chosen plugin, in the middle and as large as it fits.

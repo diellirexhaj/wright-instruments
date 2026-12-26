@@ -308,6 +308,10 @@ impl<'a> Pen<'a> {
         let old: f32 = self.ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
         let new = now.max(old * (-dt * 6.0).exp());
         self.ui.data_mut(|d| d.insert_temp(id, new));
+        // A meter that shows something goes on moving, a dark one lets the window rest.
+        if new > 1e-3 {
+            self.ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
         new
     }
 
