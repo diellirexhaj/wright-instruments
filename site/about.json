@@ -1285,5 +1285,89 @@
    ]
   ],
   "words": "gate noise gate noise reduction hum trance gate tremolo drums"
+ },
+ "risewright": {
+  "text": [
+   "Climbs, falls, drops and hits for the moments before and after something happens in a song, calculated from nothing."
+  ],
+  "points": [
+   [
+    "Lands on the bar.",
+    "Press the key a little late, and the climb stretches itself so that it still ends on the line."
+   ],
+   [
+    "Six layers.",
+    "Tones, air, a roll of drums, sounds that run backwards, a hit and a low end."
+   ],
+   [
+    "Climb, silence, hit and fall in one move.",
+    "The gap before the landing is exact."
+   ],
+   [
+    "Endless climb.",
+    "Octaves that fade into each other and never arrive."
+   ],
+   [
+    "Twelve moves on twelve keys.",
+    "A different one on each, free to choose."
+   ]
+  ],
+  "words": "riser uplifter downlifter impact sub drop siren build up transition sound effects"
+ },
+ "chantwright": {
+  "text": [
+   "Vocal chops, shouts, chants and crowds from calculated mouths. Write what they sing."
+  ],
+  "points": [
+   [
+    "Your own words.",
+    "Up to 32 syllables, written as they sound."
+   ],
+   [
+    "From one singer to 200 people.",
+    "With their own time, pitch and head, and applause."
+   ],
+   [
+    "A mouth you can drag.",
+    "Tongue, jaw and lips move without steps."
+   ],
+   [
+    "A cutter with 32 steps.",
+    "Pitch, word, length, repeats and more for every step."
+   ],
+   [
+    "No recordings inside.",
+    "The instrument itself takes a quarter of a megabyte."
+   ]
+  ],
+  "words": "vocal chops vocal chop synth chant shout crowd choir ad lib formant voice instrument"
+ },
+ "hazewright": {
+  "text": [
+   "Turns every sound into a cloud of small pieces that hang in the air, climb, run backwards or stand still."
+  ],
+  "points": [
+   [
+    "Up to 40 grains in the air.",
+    "From up to four seconds ago, free or in time with the song."
+   ],
+   [
+    "Freeze.",
+    "Hold a moment with a button, in 16 steps, or as long as a key is down."
+   ],
+   [
+    "Climbing octaves.",
+    "What comes back is lifted again each time round."
+   ],
+   [
+    "Blur.",
+    "Smears a sound over up to a minute."
+   ],
+   [
+    "A landscape you can play.",
+    "The hills are the last seconds of sound, and every grain is a lantern above them."
+   ]
+  ],
+  "words": "granular effect grain delay freeze shimmer spectral blur reverse ambient texture"
  }
 }
