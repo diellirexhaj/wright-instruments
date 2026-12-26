@@ -1,8 +1,10 @@
-//! The face of Subwright: the wave bent into a ring that breathes with the sound,
-//! and around it an arc for each layer.
+//! The face of Subwright: a loudspeaker that looks out of the window. Its rim is the wave, five
+//! rounds of it: a pure sub is a smooth flower, dirt gives it teeth. The cone pushes with the
+//! sound, and around it lies an arc of light for each layer.
 
 use super::P::*;
 use super::{DEFS, in_key};
+use wright_core::face::light::{self, Camera, Scene, p3};
 use wright_core::face::*;
 
 const VIOLET: Color32 = rgb(0x8b5cff);
@@ -26,8 +28,11 @@ pub fn draw(pn: &mut Panel) {
 }
 
 fn card(pn: &Panel, x: f32, y: f32, w: f32, h: f32, name: &str, color: Color32) {
-    pn.grad(x, y, w, h, 14.0, rgb(0x18181f), rgb(0x101014));
-    pn.frame(x, y, w, h, 14.0, 1.0, pn.th.line);
+    let area = pn.rect(x, y, w, h);
+    light::shadow(&pn.p, area, 14.0, 9.0, 0.6);
+    pn.grad(x, y, w, h, 14.0, rgb(0x1f1f28), rgb(0x111116));
+    light::rim(&pn.p, area.shrink(0.5), 14.0, 1.2, 0.20);
+    pn.glow(x + 18.0, y + 19.0, 13.0, clear(color, 0.35));
     pn.circle(x + 18.0, y + 19.0, 4.0, color);
     pn.title(x + 30.0, y + 19.0, 14.0, Al::Left, pn.th.ink, name);
 }
@@ -49,50 +54,39 @@ fn ring(pn: &mut Panel, cx: f32, cy: f32) {
     let env = pn.falling("env", env);
     let down = pn.probe(4).clamp(0.0, 1.0);
     let beat = env * (1.0 - down);
-    // The core: brighter and larger the louder the low part is.
-    for (r, a) in [(210.0, 0.10), (150.0, 0.18), (100.0, 0.30)] {
-        pn.glow(cx, cy, r * (0.75 + 0.35 * beat), clear(VIOLET, a * (0.25 + beat)));
+    for (r, a) in [(230.0, 0.10), (165.0, 0.20)] {
+        pn.glow(cx, cy, r * (0.8 + 0.3 * beat), clear(VIOLET, a * (0.45 + beat)));
     }
-    for k in 0..5 {
-        let t = (pn.time as f32 * 0.35 + k as f32 / 5.0).fract();
-        pn.ring(cx, cy, 70.0 + 62.0 * t, 1.0, clear(th.accent, 0.35 * beat * (1.0 - t)));
-    }
-    draw::disc(&pn.p, pn.at(cx, cy), 58.0 + 12.0 * beat, |_, t| between(rgb(0x2a1f4d), rgb(0x0d0b16), t));
-    // Five rounds of the wave, so that a pure sub is a flower and dirt gives it teeth.
-    let points: Vec<(f32, f32)> = (0..=640)
-        .map(|k| {
-            let x = pn.probe(100 + (k * 2) % 256);
-            let far = 34.0 * x.signum() * (x.abs() / 0.35).min(1.4).powf(0.6);
-            spot(cx, cy, 104.0 + far, k as f32 / 640.0 - 0.25)
-        })
-        .collect();
-    pn.ring(cx, cy, 104.0, 1.0, clear(th.ink, 0.10));
-    pn.path(&points, 6.0, clear(th.accent, 0.16));
-    pn.path(&points, 2.0, between(th.dim, th.accent, 0.3 + 0.7 * env.sqrt()));
+    draw::disc(&pn.p, pn.at(cx, cy), 145.0, |a, t| {
+        // A round hole: its upper edge throws a shadow, its lower one catches light.
+        let low = (a * std::f32::consts::TAU).sin();
+        between(rgb(0x0b0a12), rgb(0x2c2840), t.powi(10) * (0.5 + 0.5 * low))
+    });
+    cone(pn, cx, cy, beat, env);
     let f = pn.probe(1);
     if f > 5.0 && env > 0.002 {
         let note = 69.0 + 12.0 * (f / 440.0).log2();
         let k = note.round();
         pn.title(
             cx,
-            cy - 8.0,
-            32.0,
+            cy - 9.0,
+            31.0,
             Al::Mid,
             th.ink,
             &format!("{}{}", NOTES[(k as i32).rem_euclid(12) as usize], (k as i32).div_euclid(12) - 1),
         );
-        pn.text(cx, cy + 18.0, 12.0, Al::Mid, th.accent, &format!("{f:.1} Hz"));
-        pn.text(cx, cy + 34.0, 10.0, Al::Mid, th.dim, &format!("{:+.0} ct", (note - k) * 100.0));
+        pn.text(cx, cy + 15.0, 12.0, Al::Mid, th.accent, &format!("{f:.1} Hz"));
+        pn.text(cx, cy + 30.0, 11.0, Al::Mid, th.ink, &format!("{:+.0} ct", (note - k) * 100.0));
     } else {
-        pn.title(cx, cy - 2.0, 20.0, Al::Mid, th.dim, "Play");
-        pn.text(cx, cy + 18.0, 10.5, Al::Mid, th.dim, "any key");
+        pn.title(cx, cy - 4.0, 21.0, Al::Mid, th.ink, "Play");
+        pn.text(cx, cy + 16.0, 11.5, Al::Mid, between(th.dim, th.ink, 0.4), "any key");
     }
     // The arcs.
     let mut near_one = None;
     let r = pn.touch("arcs", pn.rect(cx - 212.0, cy - 212.0, 424.0, 424.0), Sense::click_and_drag());
     let at = r.interact_pointer_pos().or(r.hover_pos()).map(|q| q - pn.origin);
     let arcs = [(SUB, 156.0, th.accent, "SUB"), (MID, 178.0, VIOLET, "MIDDLE"), (TOP, 200.0, PINK, "TOP")];
-    if r.drag_started() || r.is_pointer_button_down_on() && pn.num("arc") == 0.0 {
+    if r.is_pointer_button_down_on() && pn.num("arc") == 0.0 {
         if let Some(q) = at {
             let d = (q.x - cx).hypot(q.y - cy);
             let k = arcs.iter().position(|a| (a.1 - d).abs() < 11.0).map_or(9.0, |k| k as f32 + 1.0);
@@ -114,22 +108,86 @@ fn ring(pn: &mut Panel, cx: f32, cy: f32) {
             near_one = Some(p);
         }
         let n = pn.norm(p);
-        bow(pn, cx, cy, radius, FROM, FROM + ROUND, if near { 11.0 } else { 9.0 }, rgb(0x1b1b22));
+        // A groove, and the light that lies in it.
+        bow(pn, cx + 0.7, cy + 1.2, radius, FROM, FROM + ROUND, 12.0, rgb(0x2b2b35));
+        bow(pn, cx, cy, radius, FROM, FROM + ROUND, if near { 12.5 } else { 11.0 }, rgb(0x0a0a0e));
         if n > 0.003 {
-            bow(pn, cx, cy, radius, FROM, FROM + ROUND * n, 6.0, clear(color, 0.35));
-            bow(pn, cx, cy, radius, FROM, FROM + ROUND * n, 3.0, color);
+            let many = (n * 90.0) as usize + 2;
+            let line: Vec<Pos2> =
+                (0..=many).map(|k| spot(cx, cy, radius, FROM + ROUND * n * k as f32 / many as f32)).map(|q| pn.at(q.0, q.1)).collect();
+            light::neon(&pn.p, &line, 3.6, if near { 15.0 } else { 11.0 }, shade(color, -0.18));
         }
         let e = spot(cx, cy, radius, FROM + ROUND * n);
-        pn.circle(e.0, e.1, if near { 7.5 } else { 6.0 }, rgb(0x0a0a0d));
-        pn.circle(e.0, e.1, if near { 5.5 } else { 4.0 }, if n > 0.003 { color } else { th.dim });
+        light::shadow_round(&pn.p, pn.at(e.0, e.1), if near { 9.0 } else { 8.0 }, 5.0, 0.6);
+        light::ball(&pn.p, pn.at(e.0, e.1), if near { 9.0 } else { 8.0 }, if n > 0.003 { shade(color, 0.15) } else { th.dim }, 0.9);
         let s = spot(cx, cy, radius, FROM + 0.004);
-        pn.text(s.0 + 9.0, s.1 + 9.0, 9.5, Al::Left, if near { th.ink } else { color }, name);
+        pn.text(s.0 + 14.0, s.1 + 10.0, 11.0, Al::Left, if near { th.ink } else { color }, name);
     }
     if let Some(p) = near_one {
-        pn.text(cx, cy + 74.0, 11.0, Al::Mid, th.ink, &DEFS[p as usize].text(pn.v(p), DEFS));
+        pn.text(cx, cy + 172.0, 12.5, Al::Mid, th.ink, &DEFS[p as usize].text(pn.v(p), DEFS));
     }
-    pn.knob(PRESS, cx - 178.0, cy + 186.0, 17.0);
-    pn.knob(LEVEL, cx + 178.0, cy + 186.0, 17.0);
+    pn.knob(PRESS, cx - 172.0, cy + 184.0, 23.0);
+    pn.knob(LEVEL, cx + 172.0, cy + 184.0, 23.0);
+}
+
+/// The cone in space: from the rim, which is the wave, down to the cap in the middle.
+fn cone(pn: &mut Panel, cx: f32, cy: f32, beat: f32, env: f32) {
+    const AROUND: usize = 161;
+    const DOWN: usize = 7;
+    let tau = std::f32::consts::TAU;
+    let sway = pn.sway(pn.rect(cx - 142.0, cy - 142.0, 284.0, 284.0));
+    let wave: [f32; 256] = std::array::from_fn(|k| {
+        let x = pn.probe(100 + k);
+        x.signum() * (x.abs() / 0.35).min(1.4).powf(0.6)
+    });
+    // Five rounds of the wave, and a calm swell that is there without a sound.
+    let still = (1.0 - 1.6 * env.sqrt()).max(0.0);
+    let slow = pn.time as f32 * 0.25;
+    let far = |u: f32| {
+        let q = (u * 5.0).rem_euclid(1.0) * 256.0;
+        let (k, k2) = (q as usize % 256, (q as usize + 1) % 256);
+        wave[k] + (wave[k2] - wave[k]) * q.fract() + 0.30 * still * (u * 5.0 * tau + slow).sin()
+    };
+    let push = 26.0 * beat;
+    let cam = Camera::new(pn.at(cx, cy), 1.0).away(520.0).turn(0.30 * sway.x, 0.16 + 0.26 * sway.y);
+    let mut s = Scene::new(cam);
+    s.gloss = 0.55;
+    s.ambient = 0.30;
+    // The place on the cone: `v` is 0 at the rim and 1 at the cap.
+    let at = |u: f32, v: f32| {
+        let (sn, c) = (u * tau - tau * 0.25).sin_cos();
+        let r = (100.0 + 26.0 * far(u) * (1.0 - v).powf(1.4)) * (1.0 - v) + 47.0 * v;
+        let deep = -78.0 * (1.0 - (1.0 - v).powf(1.7)) + push * (0.35 + 0.65 * v);
+        p3(r * c, -r * sn, deep + 5.0 * (v * 16.0).sin() * (1.0 - v))
+    };
+    let (paper, bright) = (rgb(0x4a34a8), between(VIOLET, pn.th.accent, 0.25 + 0.6 * env.sqrt()));
+    s.sheet(
+        AROUND,
+        DOWN,
+        |i, j| at(i as f32 / (AROUND - 1) as f32, j as f32 / (DOWN - 1) as f32),
+        |i, j| {
+            let v = j as f32 / (DOWN - 1) as f32;
+            let up = (0.5 + 0.5 * far(i as f32 / (AROUND - 1) as f32)).clamp(0.0, 1.0);
+            shade(between(paper, bright, 0.75 * up * (1.0 - v).powi(2)), -0.45 * v)
+        },
+    );
+    s.show(&pn.p);
+    // Waves that run up the cone from the cap.
+    if beat > 0.01 {
+        for k in 0..3 {
+            let t = (pn.time as f32 * 0.8 + k as f32 / 3.0).fract();
+            let line: Vec<(f32, f32)> = (0..=80).map(|i| cam.see(at(i as f32 / 80.0, 1.0 - t)).0 - pn.origin).map(|q| (q.x, q.y)).collect();
+            pn.path(&line, 1.3, clear(pn.th.accent, 0.55 * beat * t * (1.0 - t) * 4.0));
+        }
+    }
+    let rim: Vec<Pos2> = (0..=480).map(|k| cam.see(at(k as f32 / 480.0, 0.0)).0).collect();
+    let color = between(between(VIOLET, pn.th.accent, 0.55), pn.th.accent, env.sqrt());
+    light::neon(&pn.p, &rim, 2.6, 9.0 + 7.0 * beat, color);
+    // The cap that the note stands on.
+    let (c, grow) = (cam.see(p3(0.0, 0.0, -78.0 + push)).0, cam.size_at(p3(0.0, 0.0, -78.0 + push)));
+    light::shadow_round(&pn.p, c, 48.0 * grow, 10.0, 0.7);
+    light::ball(&pn.p, c, 49.0 * grow, rgb(0x231a40), 0.5);
+    pn.glow(cx, cy, 58.0, Color32::from_black_alpha(110));
 }
 
 fn sub(pn: &mut Panel, x: f32, y: f32) {
@@ -193,7 +251,7 @@ fn dirt(pn: &mut Panel, x: f32, y: f32) {
     pn.pick_bare(DIRT_KIND, x + 176.0, y + 9.0, 130.0);
     pn.knobs(&[DIRT as usize, DIRT_TONE as usize, CLEAN as usize, DIRT_MIX as usize], x + 44.0, y + 70.0, 19.0, 77.0);
     pn.line((x + 14.0, y + 124.0), (x + 304.0, y + 124.0), 1.0, pn.th.line);
-    pn.text(x + 18.0, y + 138.0, 10.5, Al::Left, pn.th.ink, "For small speakers");
+    pn.text(x + 18.0, y + 138.0, 11.0, Al::Left, pn.th.ink, "For small speakers");
     pn.knobs(&[HARM as usize, HARM_COLOR as usize, HARM_HIGH as usize], x + 44.0, y + 174.0, 17.0, 84.0);
     // The overtones that are added, as lines over the low note.
     let (odd, high, h) = (pn.v(HARM_COLOR), pn.v(HARM_HIGH), pn.v(HARM));
@@ -266,7 +324,7 @@ fn duck(pn: &mut Panel, x: f32, y: f32) {
     if pn.pick_of(DUCK_FROM) == 0 {
         pn.pick(DUCK_RATE, x + 146.0, y + 50.0, 82.0);
     } else {
-        pn.text(x + 146.0, y + 61.0, 10.0, Al::Left, pn.th.dim, "silent keys");
+        pn.text(x + 146.0, y + 61.0, 11.0, Al::Left, pn.th.dim, "silent keys");
     }
     pn.knobs(&[DUCK as usize, DUCK_LEN as usize, DUCK_BOW as usize], x + 40.0, y + 104.0, 17.0, 60.0);
     let (gx, gy, gw, gh) = (x + 14.0, y + 146.0, 214.0, 30.0);

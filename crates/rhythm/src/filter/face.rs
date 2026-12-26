@@ -1,10 +1,13 @@
 //! The face of Filterwright: a small modular rack. Silver modules with screws and sockets; what
-//! moves what is a cable that hangs between two sockets and can be pulled with the mouse.
+//! moves what is a cable that hangs between two sockets and can be pulled with the mouse. In the
+//! middle the filters are a landscape: its front edge is now, behind it lie the last seconds, and
+//! where sound comes through the ground glows.
 
 use super::P::*;
 use super::*;
 use crate::curve::{BANKS, LIBRARY};
 use crate::editor::{self, Look};
+use light::Shape;
 
 const INK: Color32 = rgb(0x16181b);
 const SILVER: Color32 = rgb(0xd9dbdc);
@@ -27,6 +30,8 @@ const CORD: [Color32; 11] = [
 const CREAM: Color32 = rgb(0xe9f3e6);
 
 pub fn draw(pn: &mut Panel) {
+    // On the brushed metal names have to be a little darker than elsewhere.
+    let dim = std::mem::replace(&mut pn.th.dim, rgb(0x41474d));
     rack(pn);
     let mut out = [(0f32, 0f32); 11];
     let mut to = [(0f32, 0f32); 13];
@@ -41,6 +46,7 @@ pub fn draw(pn: &mut Panel) {
     small(pn, 734.0, y, &mut out);
     hand(pn, 1016.0, y, 176.0, &mut out);
     cables(pn, &out, &to);
+    pn.th.dim = dim;
 }
 
 const LOW: f32 = 320.0;
@@ -54,30 +60,42 @@ fn rack(pn: &Panel) {
 }
 
 fn module(pn: &Panel, x: f32, y: f32, w: f32, h: f32, name: &str, color: Color32) {
-    pn.fill(x + 2.0, y + 3.0, w, h, 2.0, clear(Color32::BLACK, 0.45));
-    pn.grad(x, y, w, h, 2.0, rgb(0xe6e8e9), rgb(0xc6c9cb));
-    pn.frame(x, y, w, h, 2.0, 1.0, rgb(0xf6f7f7));
+    let r = pn.rect(x, y, w, h);
+    light::shadow(&pn.p, r, 2.0, 7.0, 0.6);
+    pn.grad(x, y, w, h, 2.0, rgb(0xe9ebec), rgb(0xc2c6c9));
+    light::texture(&pn.p, r, 2.0, Surface::Brushed, 0.40);
+    light::rim(&pn.p, r, 2.0, 1.6, 0.8);
     for (sx, sy) in [(9.0, 9.0), (w - 9.0, 9.0), (9.0, h - 9.0), (w - 9.0, h - 9.0)] {
         pn.screw(x + sx, y + sy, 4.2);
     }
     pn.write(Face::Sans, x + 22.0, y + 15.0, 14.0, Al::Left, INK, name);
     pn.fill(x + 22.0, y + 25.0, w - 44.0, 2.0, 0.0, color);
+    pn.fill(x + 22.0, y + 27.0, w - 44.0, 1.0, 0.0, clear(Color32::WHITE, 0.6));
+}
+
+/// A field that is milled into the plate, for the sockets that belong together.
+fn milled(pn: &Panel, x: f32, y: f32, w: f32, h: f32) {
+    light::hollow(&pn.p, pn.rect(x, y, w, h), 3.0, rgb(0xb4b8bb), 8.0);
+    pn.text(x + w / 2.0, y + 10.5, 11.0, Al::Mid, rgb(0x2c3136), "Moved by");
 }
 
 /// A socket with its name below. The dark ones give, the light ones take.
 fn socket(pn: &Panel, x: f32, y: f32, name: &str, gives: bool, lit: Option<Color32>) {
     if gives {
-        pn.fill(x - 21.0, y - 14.0, 42.0, 41.0, 3.0, rgb(0x2a2c31));
+        let r = pn.rect(x - 24.0, y - 14.0, 48.0, 41.0);
+        light::shadow(&pn.p, r, 3.0, 3.0, 0.35);
+        light::lit_box(&pn.p, r, 3.0, rgb(0x2b2d32), 0.10);
     }
-    pn.circle(x, y + 1.0, 11.0, clear(Color32::BLACK, 0.3));
-    pn.circle(x, y, 10.0, rgb(0xb9bdc1));
-    pn.ring(x, y, 10.0, 1.0, rgb(0x6c7176));
-    pn.ring(x, y, 7.6, 1.2, rgb(0xeef0f1));
-    pn.circle(x, y, 5.4, rgb(0x0b0c0e));
+    let c = pn.at(x, y);
+    light::shadow_round(&pn.p, c, 10.0, 4.0, 0.5);
+    pn.circle(x, y, 10.0, rgb(0xb3b8bc));
+    light::rim_round(&pn.p, c, 10.0, 2.6, 0.9);
+    pn.ring(x, y, 7.4, 1.2, rgb(0xf4f6f7));
+    pn.circle(x, y, 5.8, rgb(0x0b0c0e));
     if let Some(c) = lit {
         pn.circle(x, y, 3.4, c);
     }
-    pn.text(x, y + 19.0, 10.0, Al::Mid, if gives { SILVER } else { INK }, name);
+    pn.text(x, y + 19.0, 11.0, Al::Mid, if gives { SILVER } else { INK }, name);
 }
 
 fn flat(pn: &mut Panel, name: &str, x: f32, y: f32, w: f32, lit: bool, color: Color32) -> bool {
@@ -89,10 +107,16 @@ fn flat(pn: &mut Panel, name: &str, x: f32, y: f32, w: f32, lit: bool, color: Co
     } else {
         rgb(0xe9ebeb)
     };
-    pn.fill(x, y, w, 19.0, 2.0, base);
+    let area = pn.rect(x, y, w, 19.0);
+    if lit {
+        light::hollow(&pn.p, area, 2.0, base, 5.0);
+    } else {
+        light::shadow(&pn.p, area, 2.0, 2.0, 0.35);
+        light::lit_box(&pn.p, area, 2.0, base, 0.06);
+    }
     pn.frame(x, y, w, 19.0, 2.0, 1.0, rgb(0x7b8085));
     let ink = if lit && light(color) < 0.55 { Color32::WHITE } else { INK };
-    pn.text(x + w / 2.0, y + 9.5, 10.5, Al::Mid, ink, name);
+    pn.text(x + w / 2.0, y + 9.5, 11.0, Al::Mid, ink, name);
     r.clicked()
 }
 
@@ -106,8 +130,11 @@ fn filter(pn: &mut Panel, j: usize, x: f32, y: f32, to: &mut [(f32, f32); 13]) {
     if r.clicked() {
         pn.set_norm(base, !on as u8 as f32);
     }
-    pn.fill(x + w - 62.0, y + 5.0, 40.0, 19.0, 9.5, if on { color } else { rgb(0x9a9ea2) });
-    pn.circle(x + w - if on { 32.0 } else { 52.0 }, y + 14.5, 7.5, Color32::WHITE);
+    light::hollow(&pn.p, pn.rect(x + w - 62.0, y + 5.0, 40.0, 19.0), 9.5, if on { color } else { rgb(0x9a9ea2) }, 6.0);
+    let slide = pn.smooth(("on", j), on as u8 as f32, 0.15);
+    let knob = pn.at(x + w - 52.0 + 20.0 * slide, y + 14.5);
+    light::shadow_round(&pn.p, knob, 7.5, 4.0, 0.5);
+    light::ball(&pn.p, knob, 7.5, rgb(0xf2f3f4), 0.2);
     pn.pick_bare(base + 1, x + 14.0, y + 36.0, w - 28.0);
     pn.knob(base + 2, x + w / 2.0, y + 112.0, 37.0);
     pn.knob(base + 3, x + 32.0, y + 100.0, 17.0);
@@ -115,8 +142,7 @@ fn filter(pn: &mut Panel, j: usize, x: f32, y: f32, to: &mut [(f32, f32); 13]) {
     for (k, p) in [5, 6, 7].into_iter().enumerate() {
         pn.knob(base + p, x + 38.0 + 66.0 * k as f32, y + 203.0, 15.0);
     }
-    pn.fill(x + 10.0, y + 252.0, w - 20.0, 62.0, 3.0, rgb(0xb4b8bb));
-    pn.text(x + w / 2.0, y + 263.0, 9.5, Al::Mid, rgb(0x3c4146), "MOVED BY");
+    milled(pn, x + 10.0, y + 252.0, w - 20.0, 62.0);
     for (k, name) in ["Freq", "Peak", "Drive", "Level", "Place"].into_iter().enumerate() {
         let (sx, sy) = (x + 28.0 + 38.0 * k as f32, y + 285.0);
         socket(pn, sx, sy, name, false, None);
@@ -133,6 +159,8 @@ fn screen(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, to: &mut [(f32, f32); 
         library(pn, shop - 1, gx, gy, gw, gh);
     } else {
         picture(pn, gx, gy, gw, gh);
+        light::inner_shadow(&pn.p, pn.rect(gx, gy, gw, gh), 3.0, 9.0, 0.7);
+        light::gloss(&pn.p, pn.rect(gx, gy, gw, gh), 3.0, 0.09);
     }
     let by = y + 254.0;
     let route = pn.pick_of(ROUTE);
@@ -165,7 +193,7 @@ fn screen(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, to: &mut [(f32, f32); 
     if route == 5 {
         pn.knob(SPLIT, kx, by + 20.0, 15.0);
     } else {
-        pn.text(kx, by + 15.0, 10.0, Al::Mid, pn.th.dim, "Cables");
+        pn.text(kx, by + 15.0, 11.0, Al::Mid, rgb(0x3c4146), "Cables");
         for (k, name) in ["all", "thin", "off"].into_iter().enumerate() {
             if flat(pn, name, kx - 38.0 + 26.0 * k as f32, by + 24.0, 25.0, pn.num("cords") as usize == k, INK) {
                 pn.set_num("cords", k as f32);
@@ -178,8 +206,7 @@ fn screen(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, to: &mut [(f32, f32); 
     if flat(pn, "B follows A", kx + 24.0 - 62.0, by + 54.0, 76.0, link, PAIR[1]) {
         pn.set_norm(LINK as usize, !link as u8 as f32);
     }
-    pn.fill(x + w - 142.0, by - 2.0, 128.0, 62.0, 3.0, rgb(0xb4b8bb));
-    pn.text(x + w - 78.0, by + 9.0, 9.5, Al::Mid, rgb(0x3c4146), "MOVED BY");
+    milled(pn, x + w - 142.0, by - 2.0, 128.0, 62.0);
     for (k, (name, t)) in [("A and B", 11), ("Mix", 12)].into_iter().enumerate() {
         let (sx, sy) = (x + w - 108.0 + 60.0 * k as f32, by + 31.0);
         socket(pn, sx, sy, name, false, None);
@@ -228,26 +255,35 @@ fn way(pn: &Panel, k: usize, x: f32, y: f32, w: f32, h: f32, ink: Color32) {
     b(c, down);
 }
 
-/// The spectrum and both filters; their points can be dragged.
+/// Points across the landscape, and rows of the past behind the one of now.
+const WIDE: usize = 61;
+const ROWS: usize = 26;
+/// Seconds between two rows.
+const EACH: f32 = 0.07;
+/// Points of a curve; every fourth one belongs to the landscape.
+const N: usize = 4 * (WIDE - 1) + 1;
+
+/// One row: the height of the ground from 0 to 1, how much of it is the work of filter A, and the
+/// sound that comes through there.
+type Row = [[f32; 3]; WIDE];
+
+/// The filters as a landscape, whose front edge is now. The points at the edge can be dragged.
 fn picture(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     let old = pn.p.clone();
     pn.p = old.with_clip_rect(pn.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0));
-    pn.freq_grid(x, y, w, h);
-    pn.spectrum(SHOW_IN, x, y, w, h, rgb(0x4a5a50), true);
-    pn.spectrum(SHOW_OUT, x, y, w, h, rgb(0xb9d8bd), false);
     let (top, bottom) = (24.0f32, -48.0f32);
-    let height = |db: f32| y + h * (1.0 - (db - bottom) / (top - bottom)).clamp(-0.1, 1.1);
-    pn.line((x, height(0.0)), (x + w, height(0.0)), 1.0, clear(CREAM, 0.3));
-    for db in [12.0, -12.0, -24.0, -36.0] {
-        pn.text(x + w - 5.0, height(db), 9.0, Al::Right, clear(CREAM, 0.45), &format!("{db:.0}"));
-    }
-    const N: usize = 300;
+    // The front edge has a scale; what lies behind it is higher up in the picture.
+    let (fy, fh) = (y + 50.0, h - 50.0);
+    let part = |db: f32| (db - bottom) / (top - bottom);
+    let height = |db: f32| fy + fh * (1.0 - part(db)).clamp(-0.1, 1.1);
     let rate = 192_000.0;
-    let mut sum = [0f32; N];
+    let mut each = [[0f32; N]; 2];
     let mut dots = [(0.0, 0.0); 2];
+    let on = [pn.on(A_ON), pn.on(B_ON)];
+    let mut cuts = [0f32; 2];
     for j in 0..2 {
         let base = FILTER[j] as usize;
-        if !pn.on(base) {
+        if !on[j] {
             continue;
         }
         let kind = pn.pick_of(base + 1).min(KINDS.len() - 1);
@@ -256,25 +292,130 @@ fn picture(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
         let (cut, res) = if live > 1.0 { (live, pn.probe(SHOW_CUT + 2 * j + 1)) } else { (pn.v(base + 2), pn.v(base + 3)) };
         let c = Coef::new(kind, cut, res, rate);
         let level = pn.v(base + 5);
-        let mut line = Vec::with_capacity(N);
-        for (k, sum) in sum.iter_mut().enumerate() {
-            let f = 20.0 * 1000f32.powf(k as f32 / (N - 1) as f32);
-            let db = cell::response(kind, &c, f, rate) + level;
-            *sum += db;
-            line.push((x + w * k as f32 / (N - 1) as f32, height(db)));
+        for (k, db) in each[j].iter_mut().enumerate() {
+            *db = cell::response(kind, &c, 20.0 * 1000f32.powf(k as f32 / (N - 1) as f32), rate) + level;
         }
-        let points: Vec<_> = line.iter().map(|q| pn.at(q.0, q.1)).collect();
-        draw::under(&pn.p, &points, pn.at(0.0, y + h).y, clear(PAIR[j], 0.28), clear(PAIR[j], 0.02));
-        pn.path(&line, 2.2, shade(PAIR[j], 0.25));
-        let cx = x + w * Panel::freq_place(cut).clamp(0.0, 1.0);
-        pn.line((cx, y), (cx, y + h), 1.0, clear(PAIR[j], 0.55));
+        cuts[j] = cut;
         let still = Coef::new(kind, pn.v(base + 2), pn.v(base + 3), rate);
         let at = cell::response(kind, &still, pn.v(base + 2), rate) + level;
         dots[j] = (x + w * Panel::freq_place(pn.v(base + 2)).clamp(0.0, 1.0), height(at.clamp(-42.0, 21.0)));
     }
-    if pn.pick_of(ROUTE) == 0 && pn.on(A_ON) && pn.on(B_ON) {
-        let line: Vec<_> = (0..N).map(|k| (x + w * k as f32 / (N - 1) as f32, height(sum[k]))).collect();
-        pn.path(&line, 1.4, clear(CREAM, 0.9));
+    // Both together, as the way through them says.
+    let route = pn.pick_of(ROUTE);
+    let split = Panel::freq_place(pn.v(SPLIT));
+    let both = |k: usize| {
+        let (a, b) = (each[0][k], each[1][k]);
+        match (on[0], on[1]) {
+            (true, false) => a,
+            (false, true) => b,
+            (false, false) => 0.0,
+            _ => match route {
+                0 => a + b,
+                5 if k as f32 / ((N - 1) as f32) < split => a,
+                5 => b,
+                _ => a.max(b),
+            },
+        }
+    };
+    let whose = |k: usize| match (on[0], on[1]) {
+        (true, false) => 1.0,
+        (false, true) => 0.0,
+        (false, false) => 0.5,
+        // What is lower with one than with the other is the work of that one.
+        _ => (0.5 + (each[1][k] - each[0][k]) * if route == 0 { 0.05 } else { -0.05 }).clamp(0.0, 1.0),
+    };
+    let bands = wright_dsp::analyse::BANDS;
+    let mut now: Row = [[0.0; 3]; WIDE];
+    for (i, q) in now.iter_mut().enumerate() {
+        let band = i * (bands - 1) / (WIDE - 1);
+        let sound = (band.saturating_sub(1)..=(band + 1).min(bands - 1)).map(|k| pn.probe(SHOW_OUT + k)).fold(0f32, f32::max);
+        *q = [part(both(4 * i)).clamp(0.0, 1.06), whose(4 * i), sound.clamp(0.0, 1.0)];
+    }
+    // The rows of the past. They move only while the clock of the window does.
+    let slot = pn.ui.scope_id().with("landscape");
+    let step = pn.dt() / EACH;
+    let (rows, between_rows) = pn.ui.data_mut(|d| {
+        let (rows, part) = d.get_temp_mut_or_insert_with(slot, || (vec![now; ROWS], 0f32));
+        *part += step;
+        while *part >= 1.0 {
+            *part -= 1.0;
+            rows.rotate_right(1);
+            rows[0] = now;
+        }
+        (rows.clone(), *part)
+    });
+    let sway = pn.sway(pn.rect(x, y, w, h));
+    let middle = x + w / 2.0;
+    // Place in the window of a point `far` back, 0 to 1.
+    let place = |q: f32, up: f32, far: f32| {
+        let far = far * 1.35 / (1.0 + 0.35 * far);
+        let small = 1.0 - 0.27 * far;
+        (middle + (q - 0.5) * w * small + 16.0 * sway.x * far, fy + fh - (72.0 - 8.0 * sway.y) * far - up * fh * small)
+    };
+    let night = rgb(0x0b1211);
+    let ground = |rows: [&Row; 2], i: usize, far: f32, behind: f32| {
+        let [up, a, sound] = rows[0][i];
+        let hue = between(PAIR[1], PAIR[0], a);
+        // The light comes from the left: slopes that rise to the right catch it.
+        let across = rows[0][(i + 1).min(WIDE - 1)][0] - rows[0][i.saturating_sub(1)][0];
+        let along = rows[0][i][0] - rows[1][i][0];
+        let light = (across * 3.4 - along * 1.6).clamp(-0.42, 0.40);
+        let c = shade(between(rgb(0x18201e), hue, 0.16 + 0.70 * up.min(1.0)), light);
+        let heat = (sound * 1.5 - 0.25).clamp(0.0, 1.0) * (up * 2.2).min(1.0);
+        between(between(c, rgb(0xffe9c4), 0.72 * heat * (1.0 - 0.45 * far)), night, (0.80 * behind).min(1.0))
+    };
+    let mut shape = Shape::Mesh(Arc::default());
+    if let Shape::Mesh(m) = &mut shape {
+        let m = Arc::make_mut(m);
+        // From the back to the front, so that hills hide what lies behind them.
+        for r in (0..=ROWS).rev() {
+            let far = if r == 0 { 0.0 } else { ((r - 1) as f32 + between_rows) / ROWS as f32 };
+            let here = if r == 0 { &now } else { &rows[r - 1] };
+            let next = &rows[r.min(ROWS - 1)];
+            for i in 0..WIDE {
+                let (px, py) = place(i as f32 / (WIDE - 1) as f32, here[i][0], far);
+                m.colored_vertex(pn.at(px, py), ground([here, next], i, far, far * far));
+            }
+            if r < ROWS {
+                let b = m.vertices.len() as u32 - WIDE as u32;
+                let a = b - WIDE as u32;
+                for i in 0..WIDE as u32 - 1 {
+                    m.add_triangle(a + i, a + i + 1, b + i);
+                    m.add_triangle(b + i, a + i + 1, b + i + 1);
+                }
+            }
+        }
+    }
+    pn.p.add(shape);
+    // The cut through the ground at the front edge.
+    let line = |f: &dyn Fn(usize) -> f32| -> Vec<Pos2> { (0..N).map(|k| pn.at(x + w * k as f32 / (N - 1) as f32, height(f(k)))).collect() };
+    let edge = line(&both);
+    let hue = match on {
+        [true, false] => PAIR[0],
+        [false, true] => PAIR[1],
+        _ => rgb(0xd8c9a4),
+    };
+    draw::under(&pn.p, &edge, pn.at(0.0, y + h).y, between(hue, night, 0.62), rgb(0x0d100f));
+    for (f, name) in [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1e3, "1k"), (2e3, "2k"), (5e3, "5k"), (1e4, "10k")] {
+        let gx = x + w * Panel::freq_place(f);
+        pn.line((gx, y + h - 20.0), (gx, y + h), 1.0, clear(CREAM, 0.25));
+        pn.text(gx + 4.0, y + h - 9.0, 11.0, Al::Left, clear(CREAM, 0.80), name);
+    }
+    pn.spectrum(SHOW_IN, x, fy, w, fh, clear(CREAM, 0.30), false);
+    pn.spectrum(SHOW_OUT, x, fy, w, fh, rgb(0xffe9c4), true);
+    for db in [12.0, 0.0, -12.0, -24.0, -36.0] {
+        pn.line((x, height(db)), (x + if db == 0.0 { w } else { 8.0 }, height(db)), 1.0, clear(CREAM, 0.30));
+        pn.text(x + w - 5.0, height(db) - if db == 0.0 { 8.0 } else { 0.0 }, 11.0, Al::Right, clear(CREAM, 0.80), &format!("{db:.0}"));
+    }
+    if on[0] && on[1] {
+        for j in 0..2 {
+            pn.p.add(Shape::line(line(&|k| each[j][k]), light::Stroke::new(1.8, shade(PAIR[j], 0.3))));
+        }
+    }
+    light::neon(&pn.p, &edge, 2.4, 10.0, shade(hue, 0.18));
+    for j in (0..2).filter(|j| on[*j]) {
+        let cx = x + w * Panel::freq_place(cuts[j]).clamp(0.0, 1.0);
+        pn.line((cx, fy - 20.0), (cx, y + h), 1.0, clear(shade(PAIR[j], 0.4), 0.7));
     }
     pn.p = old;
     for j in 0..2 {
@@ -290,9 +431,11 @@ fn picture(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
             pn.set_norm(base + 3, (pn.norm(base + 3) - d.y / 130.0).clamp(0.0, 1.0));
         }
         let near = r.hovered() || r.dragged();
-        pn.circle(cx, cy, if near { 10.0 } else { 8.5 }, Color32::WHITE);
-        pn.circle(cx, cy, if near { 8.0 } else { 7.0 }, PAIR[j]);
-        pn.text(cx, cy, 10.0, Al::Mid, Color32::WHITE, ["A", "B"][j]);
+        let size = if near { 12.0 } else { 10.5 };
+        light::shadow_round(&pn.p, pn.at(cx, cy), size, 8.0, 0.7);
+        pn.circle(cx, cy, size, Color32::WHITE);
+        light::ball(&pn.p, pn.at(cx, cy), size - 1.8, shade(PAIR[j], -0.12), 0.3);
+        pn.text(cx, cy, 11.0, Al::Mid, Color32::WHITE, ["A", "B"][j]);
         if near {
             let f = pn.v(base + 2);
             let text = format!(
@@ -302,7 +445,7 @@ fn picture(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
             );
             let (tx, ty) = (cx.clamp(x + 70.0, x + w - 70.0), if cy < y + 34.0 { cy + 22.0 } else { cy - 22.0 });
             pn.fill(tx - 64.0, ty - 9.0, 128.0, 18.0, 3.0, INK);
-            pn.text(tx, ty, 10.5, Al::Mid, CREAM, &text);
+            pn.text(tx, ty, 11.0, Al::Mid, CREAM, &text);
         }
     }
 }
@@ -522,6 +665,7 @@ fn hand(pn: &mut Panel, x: f32, y: f32, w: f32, out: &mut [(f32, f32); 11]) {
     module(pn, x, y, w, LOW, "Hand", CORD[9]);
     pn.fill(x + 14.0, y + 36.0, w - 28.0, 148.0, 3.0, rgb(0xb4b8bb));
     pn.frame(x + 14.0, y + 36.0, w - 28.0, 148.0, 3.0, 1.0, rgb(0x7b8085));
+    light::inner_shadow(&pn.p, pn.rect(x + 14.0, y + 36.0, w - 28.0, 148.0), 3.0, 14.0, 0.4);
     pn.xy(X, Y, x + 14.0, y + 36.0, w - 28.0, 148.0);
     pn.knob(X, x + 50.0, y + 214.0, 13.0);
     pn.knob(Y, x + w - 50.0, y + 214.0, 13.0);
@@ -550,19 +694,51 @@ fn cord(pn: &Panel, a: (f32, f32), b: (f32, f32), color: Color32, thin: bool) {
         pn.path(&way, 1.6, clear(color, 0.75));
         return;
     }
-    let shadow: Vec<_> = way.iter().map(|q| (q.0 + 3.0, q.1 + 5.0)).collect();
-    pn.path(&shadow, 6.0, clear(Color32::BLACK, 0.22));
-    pn.path(&way, 5.4, shade(color, -0.35));
-    pn.path(&way, 4.0, color);
-    let shine: Vec<_> = way.iter().map(|q| (q.0 - 0.6, q.1 - 1.0)).collect();
-    pn.path(&shine, 1.0, clear(Color32::WHITE, 0.35));
+    // It hangs in front of the modules: the lower, the further its shadow falls.
+    for (wide, k) in [(9.0, 0.10), (5.5, 0.16)] {
+        let shadow: Vec<_> = way
+            .iter()
+            .enumerate()
+            .map(|(i, q)| {
+                let off = (i as f32 / 40.0 * std::f32::consts::PI).sin();
+                (q.0 + 2.0 + 5.0 * off, q.1 + 3.0 + 9.0 * off)
+            })
+            .collect();
+        pn.path(&shadow, wide, clear(Color32::BLACK, k));
+    }
+    // A round cord: dark at its edges, with a line of light on the side of the lamp.
+    let mut shape = Shape::Mesh(Arc::default());
+    if let Shape::Mesh(m) = &mut shape {
+        let m = Arc::make_mut(m);
+        const ACROSS: [f32; 7] = [-3.8, -3.1, -1.6, 0.0, 1.6, 3.1, 3.8];
+        for (k, q) in way.iter().enumerate() {
+            let (a, b) = (way[k.saturating_sub(1)], way[(k + 1).min(way.len() - 1)]);
+            let side = vec2(b.0 - a.0, b.1 - a.1).normalized().rot90();
+            for (i, d) in ACROSS.into_iter().enumerate() {
+                let look = side * (d / 3.4);
+                let up = (1.0 - look.length_sq()).max(0.0).sqrt();
+                let lamp = look.dot(light::FROM) * 0.75 + up * 0.66;
+                let c = shade(color, 0.62 * lamp - 0.42);
+                let c = between(c, Color32::WHITE, 0.75 * lamp.clamp(0.0, 1.0).powi(14));
+                m.colored_vertex(pn.at(q.0, q.1) + side * d, if i == 0 || i == 6 { Color32::TRANSPARENT } else { c });
+            }
+            if k > 0 {
+                let b = 7 * k as u32;
+                for i in 0..6 {
+                    m.add_triangle(b - 7 + i, b - 6 + i, b + i);
+                    m.add_triangle(b + i, b - 6 + i, b + 1 + i);
+                }
+            }
+        }
+    }
+    pn.p.add(shape);
 }
 
 fn plug(pn: &Panel, at: (f32, f32), color: Color32) {
-    pn.circle(at.0 + 1.0, at.1 + 2.0, 8.0, clear(Color32::BLACK, 0.3));
-    pn.circle(at.0, at.1, 7.4, shade(color, -0.35));
-    pn.circle(at.0, at.1, 6.0, color);
-    pn.circle(at.0, at.1, 2.4, rgb(0xd7dadc));
+    let c = pn.at(at.0, at.1);
+    light::shadow_round(&pn.p, c, 8.0, 7.0, 0.6);
+    light::ball(&pn.p, c, 8.2, color, 0.7);
+    light::ball(&pn.p, c, 3.4, rgb(0xd7dadc), 0.8);
 }
 
 fn cables(pn: &mut Panel, out: &[(f32, f32); 11], to: &[(f32, f32); 13]) {
@@ -601,7 +777,7 @@ fn cables(pn: &mut Panel, out: &[(f32, f32); 11], to: &[(f32, f32); 13]) {
             let busy = r.hovered() || r.dragged();
             pn.fill(tx - 19.0, ty - 9.0, 38.0, 18.0, 9.0, if busy { INK } else { Color32::WHITE });
             pn.frame(tx - 19.0, ty - 9.0, 38.0, 18.0, 9.0, 1.4, CORD[*from]);
-            pn.text(tx, ty, 10.0, Al::Mid, if busy { Color32::WHITE } else { INK }, &format!("{:+.0}", pn.v(i) * 100.0));
+            pn.text(tx, ty, 11.0, Al::Mid, if busy { Color32::WHITE } else { INK }, &format!("{:+.0}", pn.v(i) * 100.0));
             r.on_hover_text(format!("{} moves {}: drag up or down, double click takes the cable away", SOURCES[*from], TARGETS[*end]));
         }
     }
