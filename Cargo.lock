@@ -4309,14 +4309,17 @@ dependencies = [
  "wright-core",
  "wright-drums",
  "wright-dsp",
+ "wright-haze",
  "wright-keys",
  "wright-mix",
+ "wright-moves",
  "wright-plucked",
  "wright-polish",
  "wright-rhythm",
  "wright-space",
  "wright-synths",
  "wright-voice",
+ "wright-voices",
  "wright-wasapi",
 ]
 
@@ -4458,8 +4461,10 @@ dependencies = [
  "wright-bows",
  "wright-core",
  "wright-drums",
+ "wright-haze",
  "wright-keys",
  "wright-mix",
+ "wright-moves",
  "wright-plucked",
  "wright-polish",
  "wright-rhythm",
@@ -4467,6 +4472,7 @@ dependencies = [
  "wright-space",
  "wright-synths",
  "wright-voice",
+ "wright-voices",
 ]
 
 [[package]]

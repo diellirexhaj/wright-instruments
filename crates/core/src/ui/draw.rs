@@ -3,7 +3,8 @@
 use super::theme::{Surface, between, clear, shade};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{
-    Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, TextureWrapMode, Vec2, pos2, vec2,
+    Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureId, TextureOptions, TextureWrapMode, Vec2,
+    pos2, vec2,
 };
 use std::f32::consts::TAU;
 use wright_dsp::Rng;
@@ -71,26 +72,29 @@ pub fn soft_box(p: &Painter, r: Rect, round: f32, top: Color32, bottom: Color32)
 /// A disc whose colour depends on the angle (0 to 1, clockwise from the right) and on the way
 /// from the centre (0) to the edge (1).
 pub fn disc(p: &Painter, c: Pos2, r: f32, color: impl Fn(f32, f32) -> Color32) {
-    const N: u32 = 48;
+    // Enough that nobody sees the corners.
+    let n: u32 = if r <= 22.0 { 32 } else { 48 };
     let rings = [0.35, 0.7, 1.0];
     let mut m = Mesh::default();
+    m.vertices.reserve(1 + 4 * n as usize);
+    m.indices.reserve(21 * n as usize);
     put(&mut m, c, color(0.0, 0.0));
     for (k, t) in rings.into_iter().enumerate() {
-        for i in 0..N {
-            let a = i as f32 / N as f32;
+        for i in 0..n {
+            let a = i as f32 / n as f32;
             let edge = if k == 2 { r - 0.5 } else { r * t };
             put(&mut m, around(c, edge, a * TAU), color(a, t));
         }
     }
-    for i in 0..N {
-        put(&mut m, around(c, r + 0.5, i as f32 / N as f32 * TAU), Color32::TRANSPARENT);
+    for i in 0..n {
+        put(&mut m, around(c, r + 0.5, i as f32 / n as f32 * TAU), Color32::TRANSPARENT);
     }
-    for i in 0..N {
-        let j = (i + 1) % N;
+    for i in 0..n {
+        let j = (i + 1) % n;
         m.indices.extend([0, 1 + i, 1 + j]);
         for k in 0..3 {
-            let (a, b) = (1 + k * N + i, 1 + k * N + j);
-            m.indices.extend([a, a + N, b, b, a + N, b + N]);
+            let (a, b) = (1 + k * n + i, 1 + k * n + j);
+            m.indices.extend([a, a + n, b, b, a + n, b + n]);
         }
     }
     p.add(Shape::mesh(m));
@@ -119,10 +123,7 @@ pub fn glow(p: &Painter, c: Pos2, r: f32, color: Color32) {
 
 /// Shadow around a rectangle.
 pub fn shadow(p: &Painter, r: Rect, round: f32, spread: f32, color: Color32) {
-    for k in 0..6 {
-        let t = k as f32 / 6.0;
-        p.rect_filled(r.expand(spread * (1.0 - t)), round + spread * (1.0 - t), clear(color, 0.16));
-    }
+    super::light::haze(p, r, round, spread, clear(color, 0.65));
 }
 
 /// Part of a circle; angles in turns, 0 is right, clockwise.
@@ -150,7 +151,7 @@ pub fn under(p: &Painter, points: &[Pos2], base: f32, top: Color32, bottom: Colo
     p.add(Shape::mesh(m));
 }
 
-const TILE: usize = 256;
+pub(super) const TILE: usize = 256;
 
 /// Smooth noise that repeats after `cells`.
 struct Noise {
@@ -261,6 +262,11 @@ fn material(kind: Surface) -> Vec<f32> {
         }
     }
     out
+}
+
+/// The picture of a material, if it has one.
+pub(super) fn material_texture(ctx: &Context, kind: Surface) -> Option<TextureId> {
+    (!matches!(kind, Surface::Flat | Surface::Sheen)).then(|| texture(ctx, kind).id())
 }
 
 fn texture(ctx: &Context, kind: Surface) -> TextureHandle {

@@ -155,6 +155,18 @@ impl Theme {
     pub fn is_dark(&self) -> bool {
         light(self.back) < 0.45
     }
+
+    /// The same with quiet letters that one can still read: at least 4.5 to 1 on the panels.
+    pub(super) fn readable(mut self) -> Self {
+        let clear_on_back = contrast(self.ink, self.back) > 4.5;
+        for _ in 0..12 {
+            if contrast(self.dim, self.panel) >= 4.5 || !clear_on_back || contrast(self.ink, self.panel) < 5.0 {
+                break;
+            }
+            self.dim = between(self.dim, self.ink, 0.12);
+        }
+        self
+    }
 }
 
 const fn blend(a: u32, b: u32, part: u32) -> Color32 {
@@ -172,6 +184,17 @@ const fn third(a: u32, b: u32) -> Color32 {
 
 pub fn light(c: Color32) -> f32 {
     (0.3 * c.r() as f32 + 0.59 * c.g() as f32 + 0.11 * c.b() as f32) / 255.0
+}
+
+/// How well one can read letters of this colour on the other one: 1 is not at all, 21 is black on
+/// white. Small letters need 4.5.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let bright = |c: Color32| {
+        let [r, g, b] = [c.r(), c.g(), c.b()].map(|x| (x as f32 / 255.0).powf(2.2));
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    };
+    let (a, b) = (bright(a), bright(b));
+    a.max(b) / a.min(b)
 }
 
 /// Between two colours.
