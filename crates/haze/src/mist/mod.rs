@@ -555,10 +555,7 @@ impl Haze {
                     let x = if g.step.abs() > 1.15 {
                         // Rounder than the other one: what would fold back from above is taken away.
                         let e = 1.0 - f;
-                        (e * e * e * a
-                            + (4.0 + f * f * (3.0 * f - 6.0)) * b
-                            + (4.0 + e * e * (3.0 * e - 6.0)) * c
-                            + f * f * f * d)
+                        (e * e * e * a + (4.0 + f * f * (3.0 * f - 6.0)) * b + (4.0 + e * e * (3.0 * e - 6.0)) * c + f * f * f * d)
                             * (1.0 / 6.0)
                     } else {
                         let c1 = 0.5 * (c - a);
