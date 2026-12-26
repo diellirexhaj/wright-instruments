@@ -1,11 +1,13 @@
-//! The window of the mastering chain: a broadcast instrument with green screens.
+//! The window of the mastering chain: a broadcast instrument with green screens. The large one
+//! shows the music as a glowing trace, and in colour where it has more or less than the model.
 
 use super::{BANDS, D, P, PARTS, SPEC, T, assist, borders, cell, law, part, plan, reference, tone};
 use crate::band::Law;
-use crate::kit::hand::{begin, end, fine, hz_text, inside, slide, switch, wheel};
+use crate::kit::hand::{begin, end, fine, hz_text, inside, slide, switch, weave, wheel};
 use crate::kit::scope::{DOTS, dot_hz};
 use crate::kit::targets::{TARGETS, smooth};
 use crate::limit::TARGETS as GOALS;
+use wright_core::face::light;
 use wright_core::face::*;
 
 const GREEN: u32 = 0x74f5a2;
@@ -23,7 +25,11 @@ const CHECKS: f32 = 8.0;
 
 pub fn draw(pn: &mut Panel) {
     let (w, h) = (SPEC.size.0, SPEC.size.1);
-    pn.grad(0.0, 0.0, w, h, 0.0, rgb(0x39423d), rgb(0x262c29));
+    // Painted steel under a lamp.
+    light::field(&pn.p, pn.rect(0.0, 0.0, w, h), 0.0, 9, 9, |u, v| {
+        let near = (-((u - 0.5) * 1.5).powi(2) - (v * 1.3).powi(2)).exp();
+        between(rgb(0x222826), rgb(0x4a5650), near)
+    });
     pn.fill(0.0, 0.0, w, 1.0, 0.0, clear(Color32::WHITE, 0.12));
     pn.fill(0.0, 428.0, w, 1.0, 0.0, clear(Color32::BLACK, 0.45));
     pn.fill(0.0, 429.0, w, 1.0, 0.0, clear(Color32::WHITE, 0.08));
@@ -46,25 +52,57 @@ pub fn draw(pn: &mut Panel) {
 
 /// A tube behind glass.
 fn screen(pn: &Panel, x: f32, y: f32, w: f32, h: f32) {
-    pn.fill(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 5.0, rgb(0x171c19));
-    pn.fill(x, y, w, h, 3.0, rgb(0x06110b));
-    pn.glow(x + w * 0.5, y + h * 0.55, w.min(h) * 0.75, clear(rgb(GREEN), 0.035));
+    let r = pn.rect(x, y, w, h);
+    light::rim(&pn.p, r.expand(5.0), 7.0, 2.5, -0.35);
+    pn.fill(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 5.0, rgb(0x121614));
+    light::field(&pn.p, r, 3.0, 9, 9, |u, v| {
+        let near = (-((u - 0.5) * 1.9).powi(2) - ((v - 0.55) * 1.9).powi(2)).exp();
+        between(rgb(0x030a06), rgb(0x0d2a1a), near)
+    });
+    lines(pn, x, y, w, h);
+    light::inner_shadow(&pn.p, r, 3.0, 14.0, 0.6);
+}
+
+/// The lines of the tube.
+fn lines(pn: &Panel, x: f32, y: f32, w: f32, h: f32) {
+    let rows = (h / 2.0) as usize;
+    weave(&pn.p, 2, rows, |k, j| {
+        (pn.at(x + w * k as f32, y + h * j as f32 / (rows - 1) as f32), Color32::from_black_alpha(if j % 2 == 0 { 0 } else { 46 }))
+    });
+}
+
+/// The glass in front of a picture.
+fn glass(pn: &Panel, x: f32, y: f32, w: f32, h: f32) {
+    lines(pn, x, y, w, h);
+    light::gloss(&pn.p, pn.rect(x, y, w, h), 3.0, 0.07);
 }
 
 /// A key with a lamp in it.
 #[allow(clippy::too_many_arguments)]
 fn key(pn: &mut Panel, id: (&str, usize), x: f32, y: f32, w: f32, h: f32, name: &str, on: bool) -> bool {
     let r = pn.touch(id, pn.rect(x, y, w, h), Sense::click());
-    pn.fill(x, y, w, h, 3.0, rgb(0x1a201d));
     let c = if on {
-        rgb(0x235c3d)
+        rgb(0x2a7a4e)
     } else if r.hovered() {
-        rgb(0x525f58)
+        rgb(0x59675f)
     } else {
-        rgb(0x465049)
+        rgb(0x4a554e)
     };
-    pn.fill(x + 1.0, y + 1.0, w - 2.0, h - 2.0, 2.0, c);
-    pn.fill(x + 2.0, y + 1.0, w - 4.0, 1.0, 0.0, clear(Color32::WHITE, 0.14));
+    // A cap that stands out of its frame, and lies deeper while it is on.
+    let cap = pn.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0);
+    if on {
+        light::haze(&pn.p, pn.rect(x, y, w, h), 3.0, 9.0, clear(rgb(GREEN), 0.30));
+    } else {
+        pn.fill(x, y + 1.5, w, h, 3.0, Color32::from_black_alpha(90));
+    }
+    pn.fill(x, y, w, h, 3.0, rgb(0x141917));
+    light::lit_box(&pn.p, cap, 2.5, c, if on { -0.06 } else { 0.10 });
+    if on {
+        weave(&pn.p, 9, 2, |k, j| {
+            let t = k as f32 / 4.0 - 1.0;
+            (pn.at(x + 1.0 + (w - 2.0) * (0.5 + 0.5 * t), y + 1.0 + (h - 2.0) * j as f32), clear(rgb(GREEN), 0.30 * (1.0 - t * t)))
+        });
+    }
     pn.text(x + w / 2.0, y + h / 2.0, 11.5, Al::Mid, if on { rgb(0xd6ffe6) } else { pn.th.ink }, name);
     r.clicked()
 }
@@ -99,7 +137,14 @@ fn numbers(pn: &mut Panel) {
     } else {
         rgb(AMBER)
     };
-    pn.write(Face::Mono, x + 12.0, y + 56.0, 50.0, Al::Left, c, &number(whole));
+    let text = number(whole);
+    let half = 0.5 * 0.6 * 50.0 * text.len() as f32;
+    weave(&pn.p, 9, 7, |k, j| {
+        let (u, v) = (k as f32 / 4.0 - 1.0, j as f32 / 3.0 - 1.0);
+        let a = 0.20 * (1.0 - u * u) * (1.0 - v * v);
+        (pn.at(x + 12.0 + half + u * (half + 10.0), y + 56.0 + v * 34.0), clear(c, a))
+    });
+    pn.write(Face::Mono, x + 12.0, y + 56.0, 50.0, Al::Left, c, &text);
     let words = if whole <= -69.9 {
         "waits for sound".into()
     } else if away.abs() < 0.5 {
@@ -109,7 +154,7 @@ fn numbers(pn: &mut Panel) {
     };
     pn.text(x + 14.0, y + 94.0, 11.5, Al::Left, c, &words);
     pn.pick_bare(P::GOAL, x + 14.0, y + 108.0, 140.0);
-    pn.text(x + 14.0, y + 146.0, 10.5, Al::Left, dim, &format!("{aim:.0} LUFS, {top:.1} dBTP"));
+    pn.text(x + 14.0, y + 146.0, 11.0, Al::Left, dim, &format!("{aim:.0} LUFS, {top:.1} dBTP"));
     let peak = pn.probe(cell::TOP);
     let rows = [
         ("Momentary", number(pn.probe(cell::MOMENT)), false),
@@ -126,7 +171,7 @@ fn numbers(pn: &mut Panel) {
         pn.line((x + 14.0, ry + 12.0), (x + 168.0, ry + 12.0), 1.0, clear(green, 0.10));
     }
     let t = pn.probe(cell::TIME) as i32;
-    pn.text(x + 14.0, y + 339.0, 10.5, Al::Left, dim, &format!("heard for {}:{:02}", t / 60, t % 60));
+    pn.text(x + 14.0, y + 339.0, 11.0, Al::Left, dim, &format!("heard for {}:{:02}", t / 60, t % 60));
     if key(pn, ("again", 0), x + 14.0, y + 356.0, 154.0, 24.0, "Start again", false) {
         again(pn);
     }
@@ -137,19 +182,31 @@ fn numbers(pn: &mut Panel) {
     for (k, i) in [cell::MOMENT, cell::SHORT].into_iter().enumerate() {
         let from = at(pn.probe(i));
         let cx = bx + k as f32 * 14.0;
+        shine(pn, cx, 11.0, from, by + bh, green);
         for s in 0..(bh / 4.0) as usize {
             let sy = by + s as f32 * 4.0;
             let l = hi - (hi - lo) * (s as f32 * 4.0) / bh;
             let c = if l > aim + 1.0 { rgb(AMBER) } else { green };
             pn.fill(cx, sy, 11.0, 3.0, 0.0, clear(c, if sy >= from { if l > aim - 1.0 { 1.0 } else { 0.72 } } else { 0.09 }));
         }
-        pn.text(cx + 5.5, by + bh + 14.0, 10.5, Al::Mid, dim, ["M", "S"][k]);
+        pn.text(cx + 5.5, by + bh + 14.0, 11.0, Al::Mid, dim, ["M", "S"][k]);
     }
     let gy = at(aim);
     pn.line((bx - 5.0, gy), (bx + 30.0, gy), 1.5, rgb(0xeafff2));
     for d in [6.0, -6.0, -12.0] {
-        pn.text(bx - 4.0, at(aim + d), 9.0, Al::Right, clear(green, 0.5), &format!("{d:+.0}"));
+        pn.text(bx - 4.0, at(aim + d), 11.0, Al::Right, clear(green, 0.62), &format!("{d:+.0}"));
     }
+}
+
+/// The light that a column throws on the glass around it.
+fn shine(pn: &Panel, x: f32, w: f32, from: f32, to: f32, color: Color32) {
+    if to - from < 2.0 {
+        return;
+    }
+    weave(&pn.p, 4, 4, |k, j| {
+        let a = [0.0, 0.26, 0.26, 0.0][k] * [0.0, 1.0, 1.0, 0.0][j];
+        (pn.at([x - 13.0, x, x + w, x + w + 13.0][k], [from - 14.0, from, to, to + 8.0][j]), clear(color, a))
+    });
 }
 
 // ---------------------------------------------------------------- the screen in the middle
@@ -163,11 +220,11 @@ fn middle(pn: &mut Panel) {
     }
     match now {
         0 => {
-            pn.text(SX + 496.0, 28.0, 10.5, Al::Right, pn.th.dim, "Compared with");
+            pn.text(SX + 496.0, 28.0, 11.0, Al::Right, pn.th.dim, "Compared with");
             pn.pick_bare(P::COMPARE, SX + 505.0, 17.0, 158.0);
         }
         1 | 3 => {
-            pn.text(SX + 580.0, 28.0, 10.5, Al::Right, pn.th.dim, "Shows");
+            pn.text(SX + 580.0, 28.0, 11.0, Al::Right, pn.th.dim, "Shows");
             pn.pick_bare(P::SPEED, SX + 589.0, 17.0, 74.0);
         }
         _ => {}
@@ -179,6 +236,7 @@ fn middle(pn: &mut Panel) {
         3 => dynamics(pn),
         _ => inside(pn, SX, SY, SW, SH, spectrum),
     }
+    glass(pn, SX, SY, SW, SH);
 }
 
 fn x_of(f: f32) -> f32 {
@@ -221,14 +279,16 @@ fn spectrum(pn: &mut Panel) {
     for d in [-12.0f32, -6.0, 0.0, 6.0, 12.0] {
         let y = ZERO - d * STEP;
         pn.line((SX, y), (SX + SW, y), 1.0, if d == 0.0 { clear(green, 0.22) } else { grid });
-        pn.text(SX + SW - 6.0, y - 7.0, 9.5, Al::Right, clear(rgb(AMBER), 0.7), &if d == 0.0 { "0".into() } else { format!("{d:+.0}") });
     }
     let own: Vec<f32> = (0..DOTS).map(|k| pn.probe(cell::OUT + k)).collect();
+    // Which dots are on the screen, where they stand, and how far each is lifted.
+    let seen: Vec<(usize, f32, f32)> = (0..DOTS)
+        .map(|k| (k, dot_hz(k as f32)))
+        .filter(|(_, f)| (18.0..21_000.0).contains(f))
+        .map(|(k, f)| (k, x_of(f), tilted(0.0, f)))
+        .collect();
     let line = |v: &[f32], more: f32| -> Vec<(f32, f32)> {
-        (0..DOTS)
-            .filter(|k| (18.0..21_000.0).contains(&dot_hz(*k as f32)))
-            .map(|k| (x_of(dot_hz(k as f32)), y_of(tilted(v[k] + more, dot_hz(k as f32))).min(SY + SH + 4.0)))
-            .collect()
+        seen.iter().map(|(k, x, lift)| (*x, y_of(v[*k] + more + lift).min(SY + SH + 4.0))).collect()
     };
     // The wanted balance is moved to where the music is, slowly, so that it does not jump.
     if let Some(want) = wanted(pn) {
@@ -241,17 +301,38 @@ fn spectrum(pn: &mut Panel) {
         }
         let lift = pn.num("lift");
         if lift != 0.0 {
-            let (high, low) = (line(&want, lift + 4.0), line(&want, lift - 4.0));
-            for (a, b) in high.windows(2).zip(low.windows(2)) {
-                pn.shape(&[a[0], a[1], b[1], b[0]], clear(rgb(0xbfe8ff), 0.07));
+            let ice = rgb(0xbfe8ff);
+            let (high, middle, low) = (line(&want, lift + 4.0), line(&want, lift), line(&want, lift - 4.0));
+            weave(&pn.p, middle.len(), 5, |k, j| {
+                let y = [high[k].1 - 10.0, high[k].1, middle[k].1, low[k].1, low[k].1 + 10.0][j];
+                (pn.at(middle[k].0, y), clear(ice, [0.0, 0.08, 0.17, 0.08, 0.0][j]))
+            });
+            // Where the music has more than the model, and where it has less.
+            let is = line(&smooth(&own, 4), 0.0);
+            let awake = if heard.len() > 40 { 0.55 } else { 0.0 };
+            weave(&pn.p, middle.len(), 2, |k, j| {
+                let more = middle[k].1 - is[k].1;
+                let a = ((more.abs() - 9.0) / 40.0).clamp(0.0, 1.0) * awake;
+                let y = if j == 0 { middle[k].1 } else { middle[k].1 - more.clamp(-90.0, 90.0) };
+                (pn.at(middle[k].0, y), clear(if more > 0.0 { rgb(AMBER) } else { rgb(0x62b8ff) }, a * [0.35, 1.0][j]))
+            });
+            pn.path(&middle, 1.5, clear(ice, 0.9));
+            for (k, (c, text)) in [(rgb(AMBER), "more than the model"), (rgb(0x8fccff), "less than the model")].into_iter().enumerate() {
+                let y = SY + 42.0 + 15.0 * k as f32;
+                pn.circle(SX + 16.0, y, 3.5, c);
+                pn.text(SX + 25.0, y, 11.0, Al::Left, clear(c, 0.9), text);
             }
-            pn.path(&line(&want, lift), 1.2, clear(rgb(0xbfe8ff), 0.75));
         }
     }
     let points = line(&own, 0.0);
-    let under: Vec<_> = points.iter().map(|q| pn.at(q.0, q.1)).collect();
-    draw::under(&pn.p, &under, pn.at(0.0, SY + SH).y, clear(green, 0.30), clear(green, 0.03));
-    pn.path(&points, 1.4, green);
+    let base = SY + SH;
+    weave(&pn.p, points.len(), 4, |k, j| {
+        let (x, y) = points[k];
+        let tall = (base - y).max(0.0);
+        (pn.at(x, y + [0.0, 12f32.min(tall), tall * 0.5 + 6f32.min(tall * 0.5), tall][j]), clear(green, [0.55, 0.34, 0.17, 0.05][j]))
+    });
+    let trace: Vec<_> = points.iter().map(|q| pn.at(q.0, q.1)).collect();
+    light::neon(&pn.p, &trace, 1.5, 11.0, green);
     crossings(pn);
     // The numbers lie on a dark strip, so that no line runs through them.
     pn.fill(SX, SY + SH - 17.0, SW, 17.0, 0.0, clear(rgb(0x06110b), 0.82));
@@ -259,11 +340,17 @@ fn spectrum(pn: &mut Panel) {
         pn.text(
             x_of(f) + 4.0,
             SY + SH - 9.0,
-            9.5,
+            11.0,
             Al::Left,
             clear(green, 0.7),
             &if f < 1000.0 { format!("{f:.0}") } else { format!("{:.0}k", f / 1000.0) },
         );
+    }
+    for d in [-12.0f32, -6.0, 0.0, 6.0, 12.0] {
+        let text = if d == 0.0 { "0".into() } else { format!("{d:+.0}") };
+        let (y, w) = (ZERO - d * STEP - 9.0, 6.0 + 6.8 * text.len() as f32);
+        pn.fill(SX + SW - 3.0 - w, y - 7.5, w, 15.0, 2.0, clear(rgb(0x06110b), 0.80));
+        pn.text(SX + SW - 6.0, y, 11.0, Al::Right, rgb(AMBER), &text);
     }
     equaliser(pn);
 }
@@ -303,7 +390,7 @@ fn crossings(pn: &mut Panel) {
         }
         pn.fill(x - 4.0, SY + SH - 38.0, 8.0, 20.0, 2.0, c);
         if r.hovered() || r.dragged() {
-            pn.text(x + 9.0, SY + SH - 28.0, 10.5, Al::Left, green, &hz_text(cuts[k]));
+            pn.text(x + 9.0, SY + SH - 28.0, 11.0, Al::Left, green, &hz_text(cuts[k]));
         }
     }
     for k in 0..PARTS {
@@ -313,9 +400,9 @@ fn crossings(pn: &mut Panel) {
         pn.text(
             m,
             SY + 12.0,
-            10.0,
+            11.0,
             Al::Mid,
-            clear(green, if on { 0.75 } else { 0.35 }),
+            clear(green, if on { 0.85 } else { 0.60 }),
             &if moved.abs() > 0.05 { format!("{moved:+.1}") } else { NAMES[k].to_string() },
         );
         let w = (b - a - 20.0).min(90.0);
@@ -351,8 +438,13 @@ fn equaliser(pn: &mut Panel) {
                 (x, ZERO - db.clamp(-20.0, 20.0) as f32 * STEP)
             })
             .collect();
-        pn.path(&curve, 5.0, clear(amber, 0.14));
-        pn.path(&curve, 1.8, amber);
+        weave(&pn.p, curve.len(), 3, |k, j| {
+            let (x, y) = curve[k];
+            let far = ((y - ZERO).abs() / 14.0).min(1.0);
+            (pn.at(x, y + (ZERO - y) * [0.0, 0.4, 1.0][j]), clear(amber, far * [0.42, 0.18, 0.03][j]))
+        });
+        let wire: Vec<_> = curve.iter().step_by(2).map(|q| pn.at(q.0, q.1)).collect();
+        light::neon(&pn.p, &wire, 2.0, 12.0, amber);
     }
     for k in 0..BANDS {
         if !pn.on(tone(k, T::ON)) {
@@ -395,8 +487,11 @@ fn equaliser(pn: &mut Panel) {
         if chosen || r.hovered() {
             pn.glow(x, y, 24.0, clear(amber, 0.30));
         }
-        pn.circle(x, y, 8.5, if on { if chosen { rgb(0xffe2b0) } else { amber } } else { rgb(0x7a6640) });
-        pn.text(x, y, 10.5, Al::Mid, rgb(0x241703), &format!("{}", k + 1));
+        let body = if on { if chosen { rgb(0xffd693) } else { amber } } else { rgb(0x8f7a50) };
+        let big = if chosen { 11.0 } else { 9.0 };
+        light::shadow_round(&pn.p, pn.at(x, y), big, 6.0, 0.6);
+        light::lit_box(&pn.p, Rect::from_center_size(pn.at(x, y), Vec2::splat(2.0 * big)), big, body, 0.14);
+        pn.text(x, y, 11.0, Al::Mid, rgb(0x241703), &format!("{}", k + 1));
         if r.hovered() || r.dragged() {
             let text = if cut { hz_text(f) } else { format!("{}  {g:+.1} dB", hz_text(f)) };
             let left = x > SX + SW - 160.0;
@@ -456,7 +551,7 @@ fn waterfall(pn: &mut Panel) {
     for f in [50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0] {
         let gy = y_at(f);
         pn.line((x - 5.0, gy), (x, gy), 1.0, dim);
-        pn.text(x - 8.0, gy, 9.5, Al::Right, dim, &if f < 1000.0 { format!("{f:.0}") } else { format!("{:.0}k", f / 1000.0) });
+        pn.text(x - 8.0, gy, 11.0, Al::Right, dim, &if f < 1000.0 { format!("{f:.0}") } else { format!("{:.0}k", f / 1000.0) });
     }
     let seconds = [10.0, 30.0, 60.0, 180.0][pn.pick_of(P::SPEED).min(3)];
     for k in 0..=5 {
@@ -464,7 +559,7 @@ fn waterfall(pn: &mut Panel) {
         pn.text(
             x + w * t,
             y + h + 13.0,
-            9.5,
+            11.0,
             if k == 0 {
                 Al::Left
             } else if k == 5 {
@@ -490,9 +585,9 @@ fn stereo(pn: &mut Panel) {
     {
         pn.line((cx + r * a.0, cy + r * a.1), (cx + r * b.0, cy + r * b.1), 1.0, clear(green, 0.09));
     }
-    pn.text(cx, cy - r - 12.0, 10.5, Al::Mid, dim, "Middle");
-    pn.text(cx - 0.707 * r - 8.0, cy - 0.707 * r - 6.0, 10.5, Al::Right, dim, "L");
-    pn.text(cx + 0.707 * r + 8.0, cy - 0.707 * r - 6.0, 10.5, Al::Left, dim, "R");
+    pn.text(cx, cy - r - 12.0, 11.0, Al::Mid, dim, "Middle");
+    pn.text(cx - 0.707 * r - 8.0, cy - 0.707 * r - 6.0, 11.0, Al::Right, dim, "L");
+    pn.text(cx + 0.707 * r + 8.0, cy - 0.707 * r - 6.0, 11.0, Al::Left, dim, "R");
     let points: Vec<(f32, f32)> = (0..cell::XY_COUNT)
         .map(|k| {
             let v = pn.probe(cell::XY + k) as u32;
@@ -509,10 +604,10 @@ fn stereo(pn: &mut Panel) {
         let (m, s) = points[(head + k) % points.len()];
         let age = k as f32 / points.len() as f32;
         let (px, py) = (cx - s / zoom * r * 0.96, cy - m / zoom * r * 0.96);
-        pn.circle(px, py, 3.2, clear(green, 0.06 + 0.10 * age));
+        pn.circle(px, py, 4.0, clear(green, 0.05 + 0.12 * age));
         pn.circle(px, py, 1.3, clear(rgb(0xdcffe9), 0.25 + 0.75 * age));
     }
-    pn.text(SX + 14.0, SY + SH - 14.0, 10.0, Al::Left, dim, &format!("circle is {:.0} dB", 20.0 * zoom.max(1e-4).log10()));
+    pn.text(SX + 14.0, SY + SH - 14.0, 11.0, Al::Left, dim, &format!("circle is {:.0} dB", 20.0 * zoom.max(1e-4).log10()));
     // Right: how much both sides have in common.
     let (x, w) = (SX + 396.0, 236.0);
     pn.text(x, SY + 20.0, 11.0, Al::Left, dim, "What left and right have in common");
@@ -529,7 +624,7 @@ fn stereo(pn: &mut Panel) {
         pn.text(
             x + w * t,
             SY + 68.0,
-            9.5,
+            11.0,
             if t == 0.0 {
                 Al::Left
             } else if t == 1.0 {
@@ -564,8 +659,8 @@ fn stereo(pn: &mut Panel) {
             pn.set(i, 1.0);
         }
         let wide = pn.v(i);
-        pn.text(x, y + 29.0, 10.0, Al::Left, clear(rgb(AMBER), 0.85), "Width");
-        pn.text(x + w, y + 29.0, 10.0, Al::Right, rgb(AMBER), &format!("{:.0} %", 100.0 * wide));
+        pn.text(x, y + 29.0, 11.0, Al::Left, clear(rgb(AMBER), 0.85), "Width");
+        pn.text(x + w, y + 29.0, 11.0, Al::Right, rgb(AMBER), &format!("{:.0} %", 100.0 * wide));
         pn.line((x + 44.0, y + 29.0), (x + 190.0, y + 29.0), 1.0, clear(rgb(AMBER), 0.35));
         pn.fill(x + 44.0 + 146.0 * wide / 2.0 - 3.0, y + 23.0, 6.0, 12.0, 1.0, rgb(AMBER));
     }
@@ -592,7 +687,7 @@ fn dynamics(pn: &mut Panel) {
     let at = |l: f32| y + h * (-l / 48.0).clamp(0.0, 1.0);
     for l in [-6.0, -12.0, -18.0, -24.0, -36.0] {
         pn.line((x, at(l)), (x + w, at(l)), 1.0, clear(green, 0.09));
-        pn.text(x - 6.0, at(l), 9.5, Al::Right, dim, &format!("{l:.0}"));
+        pn.text(x - 6.0, at(l), 11.0, Al::Right, dim, &format!("{l:.0}"));
     }
     let head = pn.probe(cell::PAST_HEAD) as usize;
     let n = cell::PAST_COUNT;
@@ -605,14 +700,18 @@ fn dynamics(pn: &mut Panel) {
     let px = |k: usize| x + w * k as f32 / (n - 1) as f32;
     let row = |c: usize| -> Vec<(f32, f32)> { past.iter().enumerate().map(|(k, p)| (px(k), at(p[c]))).collect() };
     let moment = row(0);
-    let under: Vec<_> = moment.iter().map(|q| pn.at(q.0, q.1)).collect();
-    draw::under(&pn.p, &under, pn.at(0.0, y + h).y, clear(green, 0.32), clear(green, 0.05));
-    pn.path(&moment, 1.0, clear(green, 0.7));
-    pn.path(&row(1), 2.0, rgb(0xdcffe9));
+    weave(&pn.p, moment.len(), 3, |k, j| {
+        let (mx, my) = moment[k];
+        (pn.at(mx, my + (y + h - my) * [0.0, 0.35, 1.0][j]), clear(green, [0.55, 0.24, 0.06][j]))
+    });
+    pn.path(&moment, 1.0, clear(green, 0.8));
+    let short: Vec<_> = row(1).iter().step_by(2).map(|q| pn.at(q.0, q.1)).collect();
+    light::neon(&pn.p, &short, 2.0, 10.0, rgb(0xb8ffd4));
+    // The limiter pushes down from above.
     let less: Vec<(f32, f32)> = past.iter().enumerate().map(|(k, p)| (px(k), y + h * p[2] / 48.0)).collect();
-    for p in less.windows(2) {
-        pn.fill(p[0].0, y, p[1].0 - p[0].0 + 0.2, p[0].1 - y, 0.0, clear(rgb(AMBER), 0.45));
-    }
+    weave(&pn.p, less.len(), 2, |k, j| {
+        (pn.at(less[k].0, if j == 0 { y } else { less[k].1 }), clear(rgb(AMBER), if less[k].1 > y + 0.3 { [0.30, 0.95][j] } else { 0.0 }))
+    });
     let aim = goal(pn).1;
     for k in 0..(w / 10.0) as usize {
         pn.line((x + k as f32 * 10.0, at(aim)), (x + k as f32 * 10.0 + 5.0, at(aim)), 1.0, rgb(0xbfe8ff));
@@ -624,7 +723,7 @@ fn dynamics(pn: &mut Panel) {
         (150.0, rgb(AMBER), "limiter takes"),
         (268.0, rgb(0xbfe8ff), "goal"),
     ] {
-        pn.text(x + dx, ly, 10.0, Al::Left, c, name);
+        pn.text(x + dx, ly, 11.0, Al::Left, c, name);
     }
     // The four parts: level, both lines, and what is done.
     for k in 0..PARTS {
@@ -662,7 +761,7 @@ fn dynamics(pn: &mut Panel) {
         pn.text(
             bx + bw + 8.0,
             ry + 6.0,
-            10.0,
+            11.0,
             Al::Left,
             dim,
             &if law.above.abs() < 0.004 { "still".into() } else { Law::ratio(law.above) },
@@ -714,41 +813,48 @@ fn right(pn: &mut Panel) {
             };
             pn.fill(bx, ly, 28.0, 3.0, 0.0, clear(c, if ly >= from - 1.0 { 0.9 } else { 0.08 }));
         }
+        shine(pn, bx, 28.0, from, top + h, green);
         pn.text(bx + 14.0, sy + sh - 14.0, 11.0, Al::Mid, dim, ["L", "R"][k]);
-        pn.text(bx + 14.0, sy + 18.0, 10.5, Al::Mid, green, &number(pn.probe(i)));
+        pn.text(bx + 14.0, sy + 18.0, 11.0, Al::Mid, green, &number(pn.probe(i)));
     }
     for d in [0.0, -6.0, -12.0, -24.0, -36.0] {
-        pn.text(x + 38.0, at(d), 9.5, Al::Right, dim, &format!("{d:.0}"));
+        pn.text(x + 38.0, at(d), 11.0, Al::Right, dim, &format!("{d:.0}"));
     }
     if pn.on(P::LIMIT_ON) {
         pn.line((x + 42.0, at(ceiling)), (x + 112.0, at(ceiling)), 1.5, rgb(0xeafff2));
     }
     let bx = x + 142.0;
     let less = pn.probe(cell::LESS).max(0.0);
-    pn.text(bx + 14.0, sy + 18.0, 10.5, Al::Mid, rgb(AMBER), &format!("{less:.1}"));
+    pn.text(bx + 14.0, sy + 18.0, 11.0, Al::Mid, rgb(AMBER), &format!("{less:.1}"));
     for s in 0..(h / 4.0) as usize {
         let ly = top + s as f32 * 4.0;
         let on = less > 0.05 && 12.0 * s as f32 * 4.0 / h < less;
         pn.fill(bx, ly, 28.0, 3.0, 0.0, clear(rgb(AMBER), if on { 0.95 } else { 0.08 }));
     }
     for d in [0.0, 3.0, 6.0, 9.0, 12.0] {
-        pn.text(bx + 34.0, top + h * d / 12.0, 9.5, Al::Left, clear(rgb(AMBER), 0.7), &format!("{d:.0}"));
+        pn.text(bx + 34.0, top + h * d / 12.0, 11.0, Al::Left, clear(rgb(AMBER), 0.7), &format!("{d:.0}"));
     }
     pn.text(bx + 14.0, sy + sh - 14.0, 11.0, Al::Mid, clear(rgb(AMBER), 0.8), "taken");
+    shine(pn, bx, 28.0, top, top + h * (less / 12.0).min(1.0), rgb(AMBER));
+    light::gloss(&pn.p, pn.rect(x, sy, w, sh), 3.0, 0.07);
 }
 
 // ---------------------------------------------------------------- below: the chain
 
 fn dial(pn: &mut Panel, i: usize, x: f32, y: f32, r: f32, name: &str, text: Option<String>) {
     pn.bare_knob(Knob::Metal, rgb(0xaab4ae), i, x, y, r);
-    pn.text(x, y + r + 13.0, 10.5, Al::Mid, pn.th.dim, name);
+    pn.text(x, y + r + 13.0, 11.0, Al::Mid, pn.th.dim, name);
     let text = text.unwrap_or_else(|| pn.defs[i].text(pn.v(i), pn.defs));
     pn.text(x, y + r + 27.0, 11.0, Al::Mid, pn.th.ink, &text);
 }
 
 fn module(pn: &Panel, x: f32, w: f32) {
-    pn.fill(x, 474.0, w, 206.0, 4.0, clear(Color32::BLACK, 0.20));
-    pn.frame(x, 474.0, w, 206.0, 4.0, 1.0, clear(Color32::WHITE, 0.07));
+    let r = pn.rect(x, 474.0, w, 206.0);
+    light::shadow(&pn.p, r, 5.0, 8.0, 0.5);
+    light::lit_box(&pn.p, r, 5.0, rgb(0x2f3733), 0.07);
+    for (sx, sy) in [(x + 8.0, 673.0), (x + w - 8.0, 673.0)] {
+        light::ball(&pn.p, pn.at(sx, sy), 3.0, rgb(0x6d7a73), 0.4);
+    }
 }
 
 fn chain(pn: &mut Panel) {
@@ -768,11 +874,11 @@ fn chain(pn: &mut Panel) {
     switch(pn, tone(k, T::ON), 238.0, 545.0, &format!("Band {}", k + 1));
     let cut = matches!(pn.pick_of(tone(k, T::SHAPE)), 2 | 4);
     let f = hz_text(pn.v(tone(k, T::FREQ)));
-    dial(pn, tone(k, T::FREQ), 82.0, 594.0, 24.0, "Frequency", Some(f));
-    dial(pn, tone(k, T::GAIN), 184.0, 594.0, 24.0, "Gain", cut.then(|| "none".into()));
+    dial(pn, tone(k, T::FREQ), 82.0, 594.0, 27.0, "Frequency", Some(f));
+    dial(pn, tone(k, T::GAIN), 184.0, 594.0, 27.0, "Gain", cut.then(|| "none".into()));
     let q = format!("{:.2}", pn.v(tone(k, T::Q)));
-    dial(pn, tone(k, T::Q), 286.0, 594.0, 24.0, "Q", Some(q));
-    pn.text(184.0, 664.0, 10.0, Al::Mid, th.dim, "or double click on the spectrum");
+    dial(pn, tone(k, T::Q), 286.0, 594.0, 27.0, "Q", Some(q));
+    pn.text(184.0, 664.0, 11.0, Al::Mid, th.dim, "or double click on the spectrum");
 
     // ---- four bands ----
     module(pn, 354.0, 446.0);
@@ -812,14 +918,14 @@ fn chain(pn: &mut Panel) {
     module(pn, 810.0, 150.0);
     pn.text(822.0, 492.0, 12.0, Al::Left, th.ink, "Colour");
     pn.pick_bare(P::KIND, 872.0, 481.0, 78.0);
-    dial(pn, P::HEAT as usize, 885.0, 540.0, 21.0, "Heat", None);
+    dial(pn, P::HEAT as usize, 885.0, 540.0, 25.0, "Heat", None);
     dial(pn, P::COLOR_MIX as usize, 885.0, 624.0, 17.0, "Mix", None);
 
     // ---- limiter ----
     module(pn, 970.0, 206.0);
     switch(pn, P::LIMIT_ON, 982.0, 492.0, "Limiter");
     pn.pick_bare(P::STYLE, 1088.0, 481.0, 78.0);
-    dial(pn, P::GAIN as usize, 1073.0, 546.0, 27.0, "Gain", None);
+    dial(pn, P::GAIN as usize, 1073.0, 546.0, 35.0, "Gain", None);
     dial(pn, P::CEILING as usize, 1020.0, 624.0, 17.0, "Ceiling", None);
     dial(pn, P::LET_GO as usize, 1126.0, 624.0, 17.0, "Release", None);
 }
@@ -861,7 +967,7 @@ fn references(pn: &mut Panel) {
                 .enumerate()
                 {
                     let ry = y + 46.0 + n as f32 * 18.0;
-                    pn.text(x + 16.0, ry, 10.5, Al::Left, dim, name);
+                    pn.text(x + 16.0, ry, 11.0, Al::Left, dim, name);
                     pn.text(x + w - 16.0, ry, 11.5, Al::Right, green, &value);
                 }
                 // Its balance in small.
@@ -888,7 +994,7 @@ fn references(pn: &mut Panel) {
                 .into_iter()
                 .enumerate()
                 {
-                    pn.text(x + 16.0, y + 46.0 + n as f32 * 18.0, 10.5, Al::Left, dim, text);
+                    pn.text(x + 16.0, y + 46.0 + n as f32 * 18.0, 11.0, Al::Left, dim, text);
                 }
             }
         }
@@ -913,7 +1019,7 @@ fn references(pn: &mut Panel) {
     if pn.probe(cell::REF_ON) > 0.5 {
         pn.fill(x + 280.0 * pn.probe(cell::REF_AT) - 2.0, 638.0, 4.0, 10.0, 0.0, green);
     }
-    pn.text(x, 664.0, 10.5, Al::Left, pn.th.dim, "Hear it with the key at the top right.");
+    pn.text(x, 664.0, 11.0, Al::Left, pn.th.dim, "Hear it with the key at the top right.");
 }
 
 // ---------------------------------------------------------------- below: the assistant
@@ -1030,15 +1136,22 @@ fn assistant(pn: &mut Panel) {
     };
     for f in [50.0, 200.0, 1000.0, 5000.0] {
         pn.line((px(f), y), (px(f), y + h), 1.0, clear(green, 0.09));
-        pn.text(px(f) + 4.0, y + h - 10.0, 9.5, Al::Left, dim, &if f < 1000.0 { format!("{f:.0}") } else { format!("{:.0}k", f / 1000.0) });
+        pn.text(
+            px(f) + 4.0,
+            y + h - 10.0,
+            11.0,
+            Al::Left,
+            dim,
+            &if f < 1000.0 { format!("{f:.0}") } else { format!("{:.0}k", f / 1000.0) },
+        );
     }
     pn.path(&line(&want), 1.4, rgb(0xbfe8ff));
-    pn.text(x + 12.0, y + 14.0, 10.5, Al::Left, rgb(0xbfe8ff), "wanted");
+    pn.text(x + 12.0, y + 14.0, 11.0, Al::Left, rgb(0xbfe8ff), "wanted");
     if heard.len() > 40 {
         pn.path(&line(&own), 1.6, green);
-        pn.text(x + 66.0, y + 14.0, 10.5, Al::Left, green, "heard before the chain");
+        pn.text(x + 66.0, y + 14.0, 11.0, Al::Left, green, "heard before the chain");
     } else {
-        pn.text(x + 66.0, y + 14.0, 10.5, Al::Left, dim, "nothing heard yet");
+        pn.text(x + 66.0, y + 14.0, 11.0, Al::Left, dim, "nothing heard yet");
     }
     if step == LISTENING {
         let t = (pn.probe(cell::ASKED) / LISTENS).clamp(0.0, 1.0);
