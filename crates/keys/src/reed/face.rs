@@ -1,10 +1,12 @@
-//! The face of Squeezewright: red lacquer, mother of pearl, and in the middle the instrument
-//! itself, whose bellows open and close with the wind it needs.
+//! The face of Squeezewright: red lacquer, mother of pearl, and on a small stage the instrument
+//! itself, in space: its bellows open like a fan with the wind it needs, and light comes out
+//! between the folds as the pressure rises.
 
 use super::P::*;
 use super::hands::{CHORDS, Hit, RHYTHMS};
 use super::reeds::{BUILDS, Shape};
 use super::{CLOSED, DRAWN, FOUND, LONG, MODELS, PAST, PAST_AT, PLACE, RANKS, REGISTERS, SHAKES, SOUNDING, STROKES, WAY, WIND};
+use wright_core::face::light::{self, Camera, P3, Scene, p3};
 use wright_core::face::*;
 
 const PEARL: Color32 = rgb(0xf4ead8);
@@ -17,7 +19,7 @@ const NOTES: [&str; 12] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A",
 
 pub fn draw(pn: &mut Panel) {
     let shape = BUILDS[pn.pick_of(MODEL).min(15)].shape;
-    pn.grad(16.0, 10.0, 1168.0, 206.0, 14.0, rgb(0x2a0810), rgb(0x12030a));
+    stage(pn, 16.0, 10.0, 1168.0, 206.0);
     match shape {
         Shape::Box | Shape::Hand => squeezebox(pn, 30.0, 18.0, 860.0, 190.0, shape == Shape::Hand),
         Shape::Mouth => mouth(pn, 30.0, 18.0, 860.0, 190.0),
@@ -46,6 +48,20 @@ pub fn draw(pn: &mut Panel) {
     }
 }
 
+/// A dark stage with a lamp above it and a floor of lacquer.
+fn stage(pn: &Panel, x: f32, y: f32, w: f32, h: f32) {
+    let wind = pn.probe(WIND).clamp(0.0, 1.0);
+    let area = pn.rect(x, y, w, h);
+    pn.grad(x, y, w, h, 14.0, rgb(0x2a0810), rgb(0x12030a));
+    light::field(&pn.p, area.shrink(1.0), 13.0, 28, 18, |u, v| {
+        let (dx, dy) = ((u - 0.38) / 0.46, (v - 0.45) / 0.75);
+        let lamp = (1.0 - dx * dx - dy * dy).max(0.0);
+        let back = between(rgb(0x1b050b), rgb(0x7c2130), lamp * (0.62 + 0.38 * wind));
+        if v < 0.80 { back } else { between(back, rgb(0x0c0206), 0.40 + 0.35 * (v - 0.80) / 0.20) }
+    });
+    light::inner_shadow(&pn.p, area, 14.0, 12.0, 0.55);
+}
+
 /// Pearl: patches of light that slide into each other, always at the same places.
 fn pearl(pn: &Panel, x: f32, y: f32, w: f32, h: f32, c: Color32) {
     pn.grad(x, y, w, h, 8.0, shade(c, 0.22), shade(c, -0.22));
@@ -71,21 +87,150 @@ fn heard(pn: &Panel, from: usize, to: usize) -> f32 {
     (from..to.min(128)).map(|k| pn.probe(SOUNDING + k)).fold(0.0, f32::max)
 }
 
-/// The folds between two sides, wide at the bottom when they are open.
-fn folds(pn: &Panel, x0: f32, x1: f32, y: f32, h: f32, bow: f32, wind: f32) {
-    let n = 18;
-    let c = between(rgb(0x2b1214), rgb(0x5a1b20), 0.4 + 0.6 * wind);
-    for k in 0..n {
-        let (a, b) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
-        let at = |t: f32| (x0 + (x1 - x0) * t, bow * (4.0 * t * (1.0 - t)));
-        let ((ax, ay), (bx, by)) = (at(a), at(b));
-        let mid = (ax + bx) / 2.0;
-        let (tip, my) = (4.0, (ay + by) / 2.0);
-        pn.shape(&[(ax, y + ay + tip), (mid, y + my), (mid, y + h + my), (ax, y + h + ay - tip)], shade(c, 0.16));
-        pn.shape(&[(mid, y + my), (bx, y + by + tip), (bx, y + h + by - tip), (mid, y + h + my)], shade(c, -0.40));
-        // Metal corners at the outer edges of the folds.
-        pn.line((mid, y + my), (mid, y + my + 9.0), 2.2, GOLD);
-        pn.line((mid, y + h + my - 9.0), (mid, y + h + my), 2.2, GOLD);
+/// One wooden side of the instrument in space: `at` is where the bellows meet it, and it leans.
+struct Side {
+    cam: Camera,
+    origin: Pos2,
+    at: P3,
+    lean: f32,
+    /// How far it reaches to the left and to the right of `at`.
+    from: f32,
+    to: f32,
+}
+
+const HIGH: f32 = 128.0;
+const DEEP: f32 = 88.0;
+
+impl Side {
+    fn put(&self, u: f32, v: f32, z: f32) -> P3 {
+        let (s, c) = self.lean.sin_cos();
+        self.at + p3(u * c - v * s, u * s + v * c, z)
+    }
+
+    /// A place on the front in the window: from 0 to 1 to the right and downwards.
+    fn front(&self, u: f32, v: f32) -> (f32, f32) {
+        let q = self.cam.see(self.put(self.from + (self.to - self.from) * u, HIGH * (0.5 - v), DEEP * 0.5)).0 - self.origin;
+        (q.x, q.y)
+    }
+
+    /// The outline with round corners, clockwise from the upper left, smaller by `less`.
+    fn outline(&self, less: f32) -> Vec<(f32, f32)> {
+        let round = 13.0 - less * 0.6;
+        let (l, r, b, t) = (self.from + less, self.to - less, -HIGH * 0.5 + less, HIGH * 0.5 - less);
+        let corners =
+            [(l + round, t - round, 0.5), (r - round, t - round, 0.25), (r - round, b + round, 0.0), (l + round, b + round, -0.25)];
+        corners
+            .iter()
+            .flat_map(|(x, y, turn)| {
+                (0..5).map(move |k| ((turn - k as f32 / 16.0) * TAU).sin_cos()).map(move |(s, c)| (x + round * c, y + round * s))
+            })
+            .collect()
+    }
+
+    fn body(&self, s: &mut Scene, color: Color32) {
+        let (rim, face) = (self.outline(0.0), self.outline(5.0));
+        let n = rim.len();
+        let z = DEEP * 0.5;
+        let tint = |q: (f32, f32)| {
+            // Lacquer: light at the upper left, deep red at the lower right.
+            let u = (q.0 - self.from) / (self.to - self.from);
+            let v = 0.5 - q.1 / HIGH;
+            shade(color, 0.26 - 0.22 * u - 0.36 * v)
+        };
+        for k in 0..n {
+            let (a, b) = (rim[k], rim[(k + 1) % n]);
+            let (c, d) = (face[k], face[(k + 1) % n]);
+            s.solid(&[[self.put(b.0, b.1, z - 5.0), self.put(b.0, b.1, -z), self.put(a.0, a.1, -z), self.put(a.0, a.1, z - 5.0)]], color);
+            s.bias = -12.0;
+            // A soft edge between the side and the front, which catches the light.
+            s.quad(
+                [self.put(a.0, a.1, z - 5.0), self.put(b.0, b.1, z - 5.0), self.put(d.0, d.1, z), self.put(c.0, c.1, z)],
+                shade(color, 0.30),
+            );
+            let mid = ((self.from + self.to) * 0.5, 0.0);
+            s.bias = -14.0;
+            s.plain(
+                [self.put(mid.0, mid.1, z), self.put(c.0, c.1, z), self.put(d.0, d.1, z), self.put(d.0, d.1, z)],
+                [tint(mid), tint(c), tint(d), tint(d)],
+            );
+            s.bias = 0.0;
+        }
+    }
+
+    fn quad(&self, pn: &Panel, u: f32, v: f32, w: f32, h: f32, c: Color32) {
+        pn.shape(&[self.front(u, v), self.front(u + w, v), self.front(u + w, v + h), self.front(u, v + h)], c);
+    }
+
+    /// Pearl in the lacquer and a line of gold.
+    fn finish(&self, pn: &Panel, color: Color32) {
+        let mut s = 7u32;
+        let mut next = || {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (s >> 8) as f32 / 16_777_216.0
+        };
+        let wide = self.to - self.from;
+        for _ in 0..(wide * HIGH / 330.0) as usize {
+            let (u, v, r) = (0.06 + next() * 0.88, 0.07 + next() * 0.86, 3.0 + 9.0 * next());
+            let (a, t) = (next() * TAU, next());
+            let far = |q: f32, d: f32| {
+                self.front((u + q * (a + d).cos() / wide).clamp(0.04, 0.96), (v + q * (a + d).sin() / HIGH).clamp(0.05, 0.95))
+            };
+            pn.shape(
+                &[far(r, 0.0), far(r * 0.6, 1.4), far(r, 2.9), far(r * 0.5, 4.4)],
+                clear(shade(color, if t > 0.5 { 0.50 } else { -0.35 }), 0.17),
+            );
+        }
+        let line = |less: f32| -> Vec<(f32, f32)> {
+            let mut all = self.outline(less);
+            all.push(all[0]);
+            all.into_iter().map(|q| self.front((q.0 - self.from) / wide, 0.5 - q.1 / HIGH)).collect()
+        };
+        pn.path(&line(9.5), 2.2, clear(DARK, 0.45));
+        pn.path(&line(9.0), 1.4, GOLD);
+    }
+}
+
+/// The folds between the two sides. `ends` are the middles of the first and the last ring.
+fn folds(s: &mut Scene, from: P3, to: P3, bend: f32, wind: f32, color: Color32) {
+    const N: usize = 34;
+    let cloth = between(shade(color, -0.25), rgb(0x3a1216), 0.45);
+    // Light from inside, where the cloth is thin.
+    let warm = between(cloth, rgb(0xff8a3a), 0.38 * wind.min(1.0));
+    let ring = |k: usize| -> [P3; 8] {
+        let t = k as f32 / N as f32;
+        let tip = k % 2 == 1;
+        let lean = bend * (1.0 - 2.0 * t);
+        let (sn, cs) = lean.sin_cos();
+        // The middle hangs higher than the ends, like a fan that opens downwards.
+        let mid = from + (to - from) * t + p3(0.0, (to.x - from.x) * bend * 0.5 * 2.0 * t * (1.0 - t), 0.0);
+        let (h, d) = if tip { (HIGH * 0.5 + 3.0, DEEP * 0.5 + 3.0) } else { (HIGH * 0.5 - 9.0, DEEP * 0.5 - 9.0) };
+        let c = 11.0;
+        [(h, d - c), (h - c, d), (c - h, d), (-h, d - c), (-h, c - d), (c - h, -d), (h - c, -d), (h, c - d)]
+            .map(|(y, z)| mid + p3(-y * sn, y * cs, z))
+    };
+    let mut last = ring(0);
+    for k in 1..=N {
+        let next = ring(k);
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            // The corners are of metal.
+            let c = if i % 2 == 0 {
+                GOLD
+            } else if k % 2 == 1 {
+                cloth
+            } else {
+                warm
+            };
+            s.solid(&[[last[i], last[j], next[j], next[i]]], c);
+        }
+        if k % 2 == 1 {
+            // Tape along the outer edge of each fold.
+            s.bias = -5.0;
+            s.path(&[next[1], next[2]], 1.6, shade(color, 0.28));
+            s.path(&[next[0], next[7]], 1.4, shade(color, 0.40));
+            s.bias = 0.0;
+        }
+        last = next;
     }
 }
 
@@ -94,30 +239,48 @@ fn squeezebox(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, small: bool) {
     let wind = pn.probe(WIND).clamp(0.0, 1.2);
     let open = 0.30 + 0.70 * place;
     let (sw, lw) = if small { (150.0, 150.0) } else { (230.0, 176.0) };
-    let middle = (w - sw - lw) * open;
-    let left = x + (w - sw - lw - middle) / 2.0;
-    let (rx0, rx1) = (left + lw, left + lw + middle);
-    let bow = 3.0 + 9.0 * place;
-    folds(pn, rx0 - 2.0, rx1 + 2.0, y + 14.0, h - 34.0, bow, wind);
+    let middle = (w - sw - lw - 40.0) * open;
     let color = [LACQUER, rgb(0x20242c), rgb(0x1f5f8c), rgb(0x2f7a4a)][pn.pick_of(MODEL).min(3)];
     let color = if pn.pick_of(MODEL) == 15 {
         rgb(0xe08a1c)
     } else if small {
-        rgb(0x4a2a16)
+        rgb(0x6a3c20)
     } else {
         color
     };
-    // The bass side with its buttons.
-    pearl(pn, left, y + 4.0, lw, h - 12.0, color);
-    pn.frame(left + 4.0, y + 8.0, lw - 8.0, h - 20.0, 7.0, 1.3, GOLD);
+
+    // It leans to and fro with the hands and follows the mouse a little.
+    let area = pn.rect(x - 14.0, y - 8.0, w + 28.0, h + 16.0);
+    let sway = pn.sway(area);
+    let cam = Camera::new(pn.at(x + w * 0.5, y + 88.0), 1.0).away(1150.0).turn(0.10 * (place - 0.5) + 0.12 * sway.x, 0.27 + 0.10 * sway.y);
+    let bend = 0.05 + 0.20 * place;
+    let edge = (sw - lw) * 0.5;
+    let (rx0, rx1) = (-middle * 0.5 - edge, middle * 0.5 - edge);
+    let low = -4.0 - 10.0 * place;
+    let bass = Side { cam, origin: pn.origin, at: p3(rx0, low, 0.0), lean: bend * 0.8, from: -lw, to: 0.0 };
+    let treble = Side { cam, origin: pn.origin, at: p3(rx1, low, 0.0), lean: -bend * 0.8, from: 0.0, to: sw };
+    let mut s = Scene::new(cam);
+    s.gloss = 0.55;
+    s.ambient = 0.34;
+    let floor = -HIGH * 0.5 - 24.0;
+    s.shadow(p3(0.0, floor, 0.0), (middle + sw + lw) * 1.15, DEEP * 2.6, 0.75);
+    folds(&mut s, p3(rx0 - 1.0, low, 0.0), p3(rx1 + 1.0, low, 0.0), bend, wind, color);
+    bass.body(&mut s, color);
+    treble.body(&mut s, color);
+    s.mirror(floor, 60.0, 0.20);
+    s.show(&pn.p.with_clip_rect(area));
+    bass.finish(pn, color);
+    treble.finish(pn, color);
     let found = pn.probe(FOUND);
     if small {
-        end_plate(pn, left + lw / 2.0, y + h / 2.0 - 2.0, 62.0, 36, 60);
-        end_plate(pn, rx1 + sw / 2.0 + 0.0, y + h / 2.0 - 2.0, 0.0, 0, 0);
+        for (side, from, to) in [(&bass, 36, 60), (&treble, 60, 100)] {
+            let (px, py) = side.front(0.5, 0.5);
+            end_plate(pn, px, py, 50.0, from, to);
+        }
     } else {
         for col in 0..12 {
             for row in 0..5 {
-                let (bx, by) = (left + 22.0 + col as f32 * 11.6 + row as f32 * 2.0, y + 40.0 + row as f32 * 21.0);
+                let (bx, by) = bass.front(0.13 + col as f32 * 0.0645 + row as f32 * 0.010, 0.20 + row as f32 * 0.135);
                 // The columns go in fifths, as on the real thing.
                 let class = (col * 7 + 3) % 12;
                 let lit = if row < 2 {
@@ -127,69 +290,83 @@ fn squeezebox(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, small: bool) {
                 } else {
                     0.0
                 };
-                pn.circle(bx, by + 1.5, 4.6, Color32::from_black_alpha(120));
-                pn.circle(bx, by, 4.2, between(PEARL, TEAL, lit.min(1.0)));
+                pn.circle(bx + 1.4, by + 2.2, 4.8, Color32::from_black_alpha(130));
+                light::ball(&pn.p, pn.at(bx, by), 4.4, between(PEARL, TEAL, lit.min(1.0)), 0.7);
                 if lit > 0.05 {
-                    pn.glow(bx, by, 12.0, clear(TEAL, 0.7 * lit.min(1.0)));
+                    pn.glow(bx, by, 13.0, clear(TEAL, 0.7 * lit.min(1.0)));
                 }
             }
         }
-        pn.write(Face::Poster, left + lw / 2.0, y + h - 24.0, 11.0, Al::Mid, GOLD, "BASS");
+        let (bx, by) = bass.front(0.5, 0.875);
+        pn.write(Face::Poster, bx, by, 11.5, Al::Mid, GOLD, "BASS");
+        treble_side(pn, &treble);
     }
-    // The other side.
-    let rx = rx1;
-    pearl(pn, rx, y + 4.0, sw, h - 12.0, color);
-    pn.frame(rx + 4.0, y + 8.0, sw - 8.0, h - 20.0, 7.0, 1.3, GOLD);
-    if small {
-        end_plate(pn, rx + sw / 2.0, y + h / 2.0 - 2.0, 62.0, 60, 100);
-        return;
-    }
+    arrow(pn, x + w * 0.5 - edge, y + h + 1.0);
+}
+
+/// Grille and keys on the side of the right hand.
+fn treble_side(pn: &Panel, side: &Side) {
     // Grille with sound behind it.
     let loud = heard(pn, 40, 110).min(1.0);
-    pn.fill(rx + 14.0, y + 18.0, 104.0, h - 42.0, 7.0, rgb(0x0e0306));
-    pn.glow(rx + 66.0, y + h / 2.0, 80.0, clear(rgb(0xff9a3c), 0.40 * loud));
+    let at = |u: f32, v: f32| side.front(0.065 + 0.44 * u, 0.115 + 0.77 * v);
+    pn.shape(
+        &[at(0.05, 0.0), at(0.95, 0.0), at(1.0, 0.06), at(1.0, 0.94), at(0.95, 1.0), at(0.05, 1.0), at(0.0, 0.94), at(0.0, 0.06)],
+        rgb(0x0e0306),
+    );
+    let (mx, my) = at(0.5, 0.5);
+    pn.glow(mx, my, 62.0, clear(rgb(0xff9a3c), 0.16 + 0.50 * loud));
     for k in 0..6 {
-        let gy = y + 32.0 + k as f32 * 22.0;
-        let wave: Vec<(f32, f32)> =
-            (0..=20).map(|i| (rx + 16.0 + i as f32 * 5.0, gy + 7.0 * (i as f32 * 0.63 + k as f32 * 1.1).sin())).collect();
-        pn.path(&wave, 3.4, shade(GOLD, -0.25));
-        pn.path(&wave, 1.4, shade(GOLD, 0.25));
+        let wave = |dy: f32| -> Vec<(f32, f32)> {
+            (0..=24)
+                .map(|i| i as f32 / 24.0)
+                .map(|u| at(0.02 + 0.96 * u, 0.13 + 0.148 * k as f32 + 0.050 * (u * 12.6 + k as f32 * 1.1).sin()))
+                .map(|q| (q.0 + 0.4 * dy, q.1 + dy))
+                .collect()
+        };
+        pn.path(&wave(2.0), 4.2, Color32::from_black_alpha(150));
+        pn.path(&wave(0.0), 3.6, shade(GOLD, -0.28));
+        pn.path(&wave(-0.8), 1.5, shade(GOLD, 0.35));
     }
     // The keyboard, seen as the player holds it.
     let build = &BUILDS[pn.pick_of(MODEL).min(15)];
     let (low, high) = build.keys;
-    let kx = rx + 128.0;
-    let buttons = matches!(pn.pick_of(MODEL), 2 | 3);
-    let long = h - 34.0;
-    if buttons {
+    let (kx, kw, ky, long) = (0.555, 0.385, 0.075, 0.85);
+    let black = |k: u8| matches!(k % 12, 1 | 3 | 6 | 8 | 10);
+    if matches!(pn.pick_of(MODEL), 2 | 3) {
         for k in low..=high {
             let i = (k - low) as usize;
-            let (bx, by) = (kx + 16.0 + (i % 3) as f32 * 27.0, y + 20.0 + (i as f32 / (high - low) as f32) * (long - 10.0));
+            let (bx, by) = side.front(kx + 0.065 + (i % 3) as f32 * 0.118, ky + 0.045 + i as f32 / (high - low) as f32 * (long - 0.09));
             let on = pn.probe(SOUNDING + k as usize).min(1.0);
-            pn.circle(bx, by + 1.0, 6.2, Color32::from_black_alpha(130));
-            pn.circle(bx, by, 5.8, between(if matches!(k % 12, 1 | 3 | 6 | 8 | 10) { rgb(0x2a2024) } else { PEARL }, TEAL, on));
-        }
-    } else {
-        let black = |k: u8| matches!(k % 12, 1 | 3 | 6 | 8 | 10);
-        let whites = (low..=high).filter(|k| !black(*k)).count() as f32;
-        let step = long / whites;
-        let mut at = 0.0;
-        for k in (low..=high).filter(|k| !black(*k)) {
-            let on = pn.probe(SOUNDING + k as usize).min(1.0);
-            pn.fill(kx, y + 13.0 + at * step, 88.0, step - 0.8, 1.0, between(PEARL, TEAL, on));
-            at += 1.0;
-        }
-        at = 0.0;
-        for k in low..=high {
-            if black(k) {
-                let on = pn.probe(SOUNDING + k as usize).min(1.0);
-                pn.fill(kx, y + 13.0 + at * step - step * 0.32, 54.0, step * 0.62, 1.0, between(rgb(0x160a0c), TEAL, on));
-            } else {
-                at += 1.0;
+            pn.circle(bx + 1.5, by + 2.4, 6.4, Color32::from_black_alpha(140));
+            light::ball(&pn.p, pn.at(bx, by), 6.0, between(if black(k) { rgb(0x2a2024) } else { PEARL }, TEAL, on), 0.8);
+            if on > 0.05 {
+                pn.glow(bx, by, 15.0, clear(TEAL, 0.6 * on));
             }
         }
+        return;
     }
-    arrow(pn, (rx0 + rx1) / 2.0, y + h - 8.0);
+    side.quad(pn, kx - 0.012, ky - 0.012, kw + 0.024, long + 0.024, rgb(0x12050a));
+    let whites = (low..=high).filter(|k| !black(*k)).count() as f32;
+    let step = long / whites;
+    for (at, k) in (low..=high).filter(|k| !black(*k)).enumerate() {
+        let on = pn.probe(SOUNDING + k as usize).min(1.0);
+        let v = ky + at as f32 * step;
+        side.quad(pn, kx, v, kw, step * 0.90, between(PEARL, TEAL, on));
+        // The front edge of the key, which goes down when it is played.
+        side.quad(pn, kx + kw - 0.022 * (1.0 - 0.7 * on), v, 0.022 * (1.0 - 0.7 * on), step * 0.90, Color32::from_black_alpha(60));
+    }
+    let mut at = 0.0;
+    for k in low..=high {
+        if black(k) {
+            let on = pn.probe(SOUNDING + k as usize).min(1.0);
+            let v = ky + at * step - step * 0.32;
+            side.quad(pn, kx, v + step * 0.18, kw * 0.63, step * 0.62, Color32::from_black_alpha(90));
+            side.quad(pn, kx, v, kw * 0.60, step * 0.62, between(rgb(0x160a0c), TEAL, on));
+            side.quad(pn, kx, v + step * 0.08, kw * 0.55, step * 0.14, Color32::from_white_alpha(60));
+        } else {
+            at += 1.0;
+        }
+    }
 }
 
 /// Which way the bellows go.
@@ -237,129 +414,299 @@ fn end_plate(pn: &Panel, x: f32, y: f32, r: f32, from: usize, to: usize) {
     }
 }
 
+/// A scene on the stage that follows the mouse a little.
+fn on_stage(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, down: f32, pitch: f32) -> (Scene, Rect) {
+    let area = pn.rect(x - 14.0, y - 8.0, w + 28.0, h + 16.0);
+    let sway = pn.sway(area);
+    let cam = Camera::new(pn.at(x + w * 0.5, y + down), 1.0).away(1150.0).turn(0.14 * sway.x, pitch + 0.10 * sway.y);
+    let mut s = Scene::new(cam);
+    s.gloss = 0.5;
+    s.ambient = 0.34;
+    (s, area)
+}
+
+/// Keys as blocks on a level: white ones in front of `back`, black ones on top of them.
+fn keyboard(pn: &Panel, s: &mut Scene, keys: (u8, u8), (x0, x1): (f32, f32), y: f32, (back, front): (f32, f32)) {
+    let black = |k: u8| matches!(k % 12, 1 | 3 | 6 | 8 | 10);
+    let whites = (keys.0..=keys.1).filter(|k| !black(*k)).count() as f32;
+    let step = (x1 - x0) / whites;
+    let mut at = 0.0;
+    for k in keys.0..=keys.1 {
+        let on = pn.probe(SOUNDING + k as usize).min(1.0);
+        let kx = x0 + at * step;
+        if black(k) {
+            let c = between(rgb(0x2a1a1e), TEAL, on);
+            s.bias = -16.0;
+            s.block(p3(kx - step * 0.30, y + 6.0, back), p3(kx + step * 0.30, y + 15.0 - 6.0 * on, back + (front - back) * 0.60), c);
+            s.bias = 0.0;
+        } else {
+            s.block(p3(kx + 0.6, y, back), p3(kx + step - 0.6, y + 8.0 - 4.0 * on, front), between(PEARL, TEAL, on));
+            if on > 0.05 {
+                s.glow(p3(kx + step * 0.5, y + 12.0, front - 8.0), step * 1.6, clear(TEAL, 0.4 * on));
+            }
+            at += 1.0;
+        }
+    }
+}
+
 /// A mouth organ, or whatever else is blown, between two hands that open and close.
 fn mouth(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
-    let build = &BUILDS[pn.pick_of(MODEL).min(15)];
+    let model = pn.pick_of(MODEL).min(15);
+    let build = &BUILDS[model];
     let wind = pn.probe(WIND).clamp(0.0, 1.2);
     let closed = pn.probe(CLOSED).clamp(0.0, 1.0);
     let (low, high) = (build.keys.0 as usize, build.keys.1 as usize);
-    let (bx, by, bw, bh) = (x + 150.0, y + 46.0, w - 300.0, 92.0);
-    pn.glow(bx + bw / 2.0, by + bh / 2.0, 330.0, clear(rgb(0xffa24a), 0.10 + 0.22 * wind));
-    if pn.pick_of(MODEL) == 14 {
-        // Bamboo pipes in a round bowl.
-        for k in 0..17 {
-            let px = bx + 90.0 + k as f32 * (bw - 180.0) / 16.0;
-            let tall = 100.0 + 46.0 * (1.0 - ((k as f32 - 8.0) / 8.0).abs());
-            let on = heard(pn, low + k * (high - low) / 17, low + (k + 1) * (high - low) / 17).min(1.0);
-            pn.grad(px - 8.0, y + 150.0 - tall, 16.0, tall, 3.0, between(rgb(0xc9a25a), rgb(0xffe9a8), on), rgb(0x7a5a26));
-            pn.fill(px - 8.0, y + 150.0 - tall * 0.62, 16.0, 3.0, 0.0, rgb(0x4a3414));
-            pn.fill(px - 2.0, y + 138.0 - tall * 0.40, 4.0, 13.0, 2.0, if on > 0.05 { TEAL } else { rgb(0x1a0f06) });
-        }
-        pn.grad(bx + 66.0, y + 130.0, bw - 132.0, 46.0, 20.0, rgb(0x6a2a1a), rgb(0x2a0c08));
-        pn.frame(bx + 66.0, y + 130.0, bw - 132.0, 46.0, 20.0, 1.5, GOLD);
+    pn.glow(x + w * 0.5, y + h * 0.5, 300.0, clear(rgb(0xffa24a), 0.05 + 0.16 * wind));
+    if model == 14 {
+        return bamboo(pn, x, y, w, h, low, high);
+    }
+    let (mut s, area) = on_stage(pn, x, y, w, h, 86.0, 0.44);
+    let floor = -72.0;
+    if model == 11 {
+        // A melodica: a box with keys and a mouthpiece.
+        s.shadow(p3(0.0, floor, 0.0), 700.0, 190.0, 0.7);
+        s.block(p3(-270.0, -30.0, -44.0), p3(270.0, 6.0, 44.0), rgb(0x1f6f8f));
+        s.block(p3(-270.0, 6.0, -44.0), p3(270.0, 15.0, -12.0), rgb(0x2b8bb0));
+        s.lathe(
+            p3(-270.0, -10.0, -16.0),
+            &[(0.0, 13.0), (10.0, 12.0), (14.0, 7.0), (54.0, 6.0), (62.0, 8.0), (80.0, 7.0), (80.0, 0.0)],
+            18,
+            PEARL,
+            |q| p3(-q.y, q.x, q.z),
+        );
+        keyboard(pn, &mut s, build.keys, (-258.0, 258.0), 6.0, (-10.0, 46.0));
+        s.mirror(floor + 14.0, 70.0, 0.18);
+        s.show(&pn.p.with_clip_rect(area));
         return;
     }
-    // The covers, with light running over the metal.
-    pn.grad(bx, by, bw, bh, 12.0, rgb(0xf2f4f6), rgb(0x8d949c));
-    pn.fill(bx + 6.0, by + 5.0, bw - 12.0, 9.0, 5.0, clear(rgb(0xffffff), 0.6));
-    pn.frame(bx, by, bw, bh, 12.0, 1.5, rgb(0x5a6068));
-    pn.fill(bx - 6.0, by + 34.0, bw + 12.0, 30.0, 3.0, DARK);
-    let holes = match pn.pick_of(MODEL) {
+    const HALF: f32 = 270.0;
+    const DEEP: f32 = 36.0;
+    s.shadow(p3(0.0, floor, 10.0), 860.0, 210.0, 0.75);
+    s.block(p3(-HALF - 6.0, -13.0, -DEEP), p3(HALF + 6.0, 13.0, DEEP), rgb(0x3a1512));
+    // The covers, with the room running over the metal.
+    s.gloss = 0.9;
+    let ends = [(0.0, 0.0), (0.012, 0.62), (0.04, 1.0), (0.25, 1.0), (0.5, 1.0), (0.75, 1.0), (0.96, 1.0), (0.988, 0.62), (1.0, 0.0f32)];
+    let shine = [0x8f979f, 0xe9edf0, 0xfdfefe, 0xaab2ba, 0xd3d9de, 0xf4f6f8, 0x9aa2aa, 0x737b84, 0x5c636b].map(rgb);
+    for up in [-1.0f32, 1.0] {
+        s.sheet(
+            ends.len(),
+            shine.len(),
+            |i, j| {
+                let (sn, c) = (j as f32 / (shine.len() - 1) as f32 * std::f32::consts::PI).sin_cos();
+                p3(-HALF + 2.0 * HALF * ends[i].0, up * (13.0 + 27.0 * ends[i].1 * sn.powf(0.75)), (DEEP - 3.0) * c)
+            },
+            |_, j| if up > 0.0 { shine[j] } else { shade(shine[j], -0.30) },
+        );
+    }
+    s.gloss = 0.5;
+    let holes = match model {
         7 => 10,
         8 => 12,
         9 => 20,
         10 => 14,
         _ => 18,
     };
-    let step = (bw - 24.0) / holes as f32;
+    let step = (2.0 * HALF - 16.0) / holes as f32;
+    s.bias = -8.0;
     for k in 0..holes {
-        let hx = bx + 12.0 + k as f32 * step;
+        let hx = -HALF + 8.0 + k as f32 * step;
         let on = heard(pn, low + k * (high + 1 - low) / holes, low + (k + 1) * (high + 1 - low) / holes).min(1.0);
-        pn.fill(hx + 2.0, by + 37.0, step - 4.0, 24.0, 2.0, rgb(0x050102));
+        let q = |dx: f32, y: f32| p3(hx + dx, y, DEEP + 0.5);
+        let (up, down) = (between(rgb(0x050102), TEAL, on), between(rgb(0x1c0a0a), shade(TEAL, 0.35), on));
+        s.plain([q(2.5, 9.5), q(step - 2.5, 9.5), q(step - 2.5, -9.5), q(2.5, -9.5)], [up, up, down, down]);
         if on > 0.02 {
-            pn.fill(hx + 2.0, by + 37.0, step - 4.0, 24.0, 2.0, clear(TEAL, 0.25 + 0.7 * on));
-            pn.glow(hx + step / 2.0, by + 49.0, 24.0, clear(TEAL, 0.5 * on));
-        }
-        if holes <= 14 {
-            pn.text(hx + step / 2.0, by + 24.0, 11.0, Al::Mid, rgb(0x3a4048), &(k + 1).to_string());
+            // Breath that comes out of the hole.
+            s.glow(p3(hx + step * 0.5, 0.0, DEEP + 12.0), 28.0 + 12.0 * wind, clear(TEAL, 0.55 * on));
         }
     }
-    pn.write(Face::Serif, bx + bw / 2.0, by + 78.0, 13.0, Al::Mid, rgb(0x33383e), build.name);
-    // Two hands, drawn as rounded palms with four fingers.
+    s.bias = 0.0;
     for side in [-1.0f32, 1.0] {
-        let cx = bx + bw / 2.0 + side * (bw / 2.0 + 60.0 - 42.0 * closed);
-        let skin = rgb(0xc98d62);
-        for f in 0..4 {
-            let fy = y + 40.0 + f as f32 * 27.0;
-            let reach = 74.0 - 9.0 * (f as f32 - 1.3).abs();
-            let (x0, x1) = (cx, cx - side * reach);
-            pn.fill(x0.min(x1), fy, reach, 22.0, 11.0, shade(skin, 0.02 - 0.05 * f as f32));
-            pn.fill(x1 + if side > 0.0 { 3.0 } else { -15.0 }, fy + 5.0, 12.0, 12.0, 6.0, shade(skin, 0.28));
+        // A hand from each side: fingers over the upper cover, the thumb below, the palm outside.
+        let at = side * (HALF + 54.0 - 40.0 * closed);
+        let skin = rgb(0xe0a578);
+        s.gloss = 0.06;
+        s.ambient = 0.50;
+        // A finger is a round limb along a bow, thinner at its tip.
+        let limb = |s: &mut Scene, from: P3, over: P3, to: P3, r0: f32, r1: f32, c: Color32| {
+            let line = |t: f32| from * ((1.0 - t) * (1.0 - t)) + over * (2.0 * t * (1.0 - t)) + to * (t * t);
+            const N: usize = 13;
+            const M: usize = 15;
+            s.sheet(
+                M,
+                N,
+                |i, j| {
+                    let t = j as f32 / (N - 1) as f32;
+                    let mid = line(t);
+                    let along = (line((t + 0.02).min(1.0)) - line((t - 0.02).max(0.0))).unit();
+                    let a = along.cross(p3(0.0, 0.0, 1.0)).unit();
+                    let b = along.cross(a);
+                    // Round at the tip.
+                    let tip = ((1.0 - t) / 0.16).min(1.0);
+                    let r = (r0 + (r1 - r0) * t) * (1.0 - (1.0 - tip).powi(2)).max(0.0).sqrt();
+                    let (sn, cs) = (i as f32 / (M - 1) as f32 * TAU).sin_cos();
+                    mid + a * (r * cs) + b * (r * sn)
+                },
+                |_, j| between(shade(c, -0.10), rgb(0xf0b08c), (j as f32 / N as f32).powi(3)),
+            );
+        };
+        // The back of the hand and the arm in its sleeve.
+        limb(&mut s, p3(at + side * 150.0, -6.0, -8.0), p3(at + side * 70.0, 4.0, -8.0), p3(at - side * 6.0, 4.0, -4.0), 30.0, 43.0, skin);
+        for f in (0..4).rev() {
+            let q = f as f32;
+            let long = 92.0 - 8.0 * (q - 1.4).abs();
+            let z = 36.0 - 24.0 * q;
+            let knuckle = p3(at + side * 26.0, 24.0 + 4.0 * (q - 1.5).cos(), z * 0.9);
+            let tip = p3(at + side * 26.0 - side * long, 37.0 - 0.10 * z, z);
+            limb(&mut s, knuckle, p3(at - side * 24.0, 60.0, z), tip, 14.0, 10.5, shade(skin, 0.05 - 0.04 * q));
         }
-        let px = if side > 0.0 { cx - 12.0 } else { cx - 68.0 };
-        pn.fill(px, y + 34.0, 80.0, 122.0, 34.0, shade(skin, -0.10));
+        limb(
+            &mut s,
+            p3(at + side * 34.0, -18.0, 24.0),
+            p3(at - side * 8.0, -44.0, 42.0),
+            p3(at - side * 62.0, -24.0, 40.0),
+            18.0,
+            12.0,
+            skin,
+        );
     }
-    let _ = h;
+    let cam = s.cam;
+    s.show(&pn.p.with_clip_rect(area));
+    let put = |q: P3| {
+        let q = cam.see(q).0 - pn.origin;
+        (q.x, q.y)
+    };
+    if holes <= 14 {
+        for k in 0..holes {
+            let q = put(p3(-HALF + 8.0 + (k as f32 + 0.5) * step, 30.0, 26.0));
+            pn.text(q.0, q.1, 11.5, Al::Mid, rgb(0x22272d), &(k + 1).to_string());
+        }
+    }
 }
 
-/// A harmonium on the floor, its bellows behind the keys.
+/// Bamboo pipes that stand in a round bowl of lacquer.
+fn bamboo(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, low: usize, high: usize) {
+    const N: usize = 17;
+    let (mut s, area) = on_stage(pn, x, y, w, h, 128.0, 0.30);
+    s.shadow(p3(0.0, -46.0, 0.0), 330.0, 250.0, 0.75);
+    s.gloss = 0.85;
+    let bowl = [(-46.0, 0.0), (-46.0, 40.0), (-40.0, 44.0), (-32.0, 40.0), (-20.0, 74.0), (-4.0, 92.0), (8.0, 96.0), (12.0, 95.0)];
+    s.lathe(p3(0.0, 0.0, 0.0), &bowl, 40, rgb(0x8c1f1c), |q| q);
+    s.lathe(p3(0.0, 0.0, 0.0), &[(8.0, 98.0), (14.0, 98.0), (14.0, 0.0)], 40, GOLD, |q| q);
+    s.lathe(
+        p3(88.0, -8.0, 26.0),
+        &[(0.0, 13.0), (30.0, 9.0), (64.0, 8.0), (70.0, 10.0), (74.0, 9.0), (74.0, 0.0)],
+        18,
+        rgb(0x5a1512),
+        |q| p3(q.y, q.x + 0.22 * q.y, q.z + 0.3 * q.y),
+    );
+    s.gloss = 0.35;
+    for k in 0..N {
+        let a = (k as f32 + 0.5) / N as f32 * TAU;
+        let (sn, c) = a.sin_cos();
+        let (px, pz) = (78.0 * c, 78.0 * sn);
+        let tall = 58.0 + 36.0 * (0.5 - 0.5 * (a * 2.0 + 0.7).cos());
+        let on = heard(pn, low + k * (high - low) / N, low + (k + 1) * (high - low) / N).min(1.0);
+        let cane = between(rgb(0xd2a95c), rgb(0xfff0b8), on);
+        s.lathe(
+            p3(px, 14.0, pz),
+            &[(0.0, 10.0), (tall * 0.38, 9.4), (tall * 0.40, 10.6), (tall * 0.43, 9.4), (tall, 9.0), (tall, 5.6)],
+            12,
+            cane,
+            |q| q,
+        );
+        s.lathe(p3(px, 14.0, pz), &[(tall - 1.0, 5.6), (tall - 1.0, 0.0)], 12, rgb(0x2a1808), |q| q);
+        if sn > -0.35 {
+            // The hole for the finger.
+            s.bias = -14.0;
+            let out = p3(c, 0.0, sn);
+            let q = |u: f32, v: f32| p3(px, 14.0 + 15.0 + v, pz) + out * 9.8 + p3(-sn, 0.0, c) * u;
+            let ink = between(rgb(0x1a0f06), TEAL, on);
+            s.plain([q(-2.2, 6.0), q(2.2, 6.0), q(2.2, -6.0), q(-2.2, -6.0)], [ink; 4]);
+            s.bias = 0.0;
+        }
+        if on > 0.03 {
+            // The pipe breathes out at its upper end.
+            s.glow(p3(px, 18.0 + tall, pz), 26.0, clear(rgb(0xffd890), 0.55 * on));
+        }
+    }
+    s.mirror(-46.0, 50.0, 0.20);
+    s.show(&pn.p.with_clip_rect(area));
+}
+
+/// A harmonium, its bellows behind the keys: they stand open as far as there is wind in them.
 fn table(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     let wind = pn.probe(WIND).clamp(0.0, 1.2);
     let place = pn.probe(PLACE).clamp(0.0, 1.0);
-    let (bx, bw) = (x + 90.0, w - 180.0);
-    let wood = if pn.pick_of(MODEL) == 13 { rgb(0x4a2412) } else { rgb(0x8a4a20) };
-    // The flap opens at the back.
-    let rise = 10.0 + 40.0 * place;
-    for k in 0..7 {
-        let t = k as f32 / 6.0;
-        let fy = y + 58.0 - rise * t;
-        pn.shape(
-            &[
-                (bx + 30.0 - 8.0 * t, fy),
-                (bx + bw - 30.0 + 8.0 * t, fy),
-                (bx + bw - 30.0, fy + rise / 6.0 + 1.0),
-                (bx + 30.0, fy + rise / 6.0 + 1.0),
-            ],
-            if k % 2 == 0 { rgb(0x3a1416) } else { rgb(0x611f22) },
-        );
+    let wood = if pn.pick_of(MODEL) == 13 { rgb(0x6b3318) } else { rgb(0xa35a28) };
+    let (mut s, area) = on_stage(pn, x, y, w, h, 90.0, 0.50);
+    const HALF: f32 = 318.0;
+    let (low, top, back, front) = (-60.0, 0.0, -74.0, 74.0);
+    s.shadow(p3(0.0, low, 8.0), 860.0, 300.0, 0.75);
+    s.block(p3(-HALF, low, back), p3(HALF, top, front), wood);
+    // Side boards and the rail in front of the keys.
+    for side in [-1.0, 1.0] {
+        s.block(p3(side * HALF, top, -20.0), p3(side * (HALF - 18.0), top + 16.0, front), shade(wood, 0.10));
     }
-    pn.surface(bx + 18.0, y + 52.0 - rise, bw - 36.0, 9.0, Surface::Wood, shade(wood, 0.1));
-    pn.surface(bx, y + 56.0, bw, h - 66.0, Surface::Wood, wood);
-    pn.frame(bx, y + 56.0, bw, h - 66.0, 4.0, 1.5, shade(wood, 0.3));
-    for k in 0..7 {
-        let gx = bx + 60.0 + k as f32 * (bw - 120.0) / 6.0;
-        pn.circle(gx, y + 80.0, 11.0, rgb(0x140604));
-        pn.glow(gx, y + 80.0, 26.0, clear(rgb(0xff9a3c), 0.5 * wind));
-        for a in 0..6 {
-            let a = a as f32 / 6.0 * TAU;
-            pn.line((gx, y + 80.0), (gx + 11.0 * a.cos(), y + 80.0 + 11.0 * a.sin()), 2.0, shade(wood, 0.2));
+    s.block(p3(-HALF, top, -22.0), p3(HALF, top + 18.0, -10.0), shade(wood, 0.14));
+    keyboard(pn, &mut s, BUILDS[pn.pick_of(MODEL).min(15)].keys, (-HALF + 20.0, HALF - 20.0), top, (-8.0, 70.0));
+    // The bellows at the back.
+    let rise = 16.0 + 40.0 * place;
+    const FOLDS: usize = 5;
+    let warm = between(rgb(0x6e1f24), rgb(0xff8a3a), 0.35 * wind.min(1.0));
+    s.bias = 30.0;
+    for k in 0..FOLDS {
+        let at = |t: f32| top + rise * (k as f32 + t) / FOLDS as f32;
+        let ring = |y: f32, less: f32| {
+            let (hx, z0, z1) = (HALF - 26.0 - less, back + 2.0 + less, -26.0 - less);
+            [p3(-hx, y, z1), p3(hx, y, z1), p3(hx, y, z0), p3(-hx, y, z0)]
+        };
+        for (y0, l0, y1, l1, c) in [(at(0.0), 7.0, at(0.5), 0.0, warm), (at(0.5), 0.0, at(1.0), 7.0, rgb(0x8f2a30))] {
+            let (a, b) = (ring(y0, l0), ring(y1, l1));
+            let sides: [[P3; 4]; 4] = std::array::from_fn(|i| [a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]]);
+            s.solid(&sides, c);
         }
     }
-    let (low, high) = BUILDS[pn.pick_of(MODEL).min(15)].keys;
-    let black = |k: u8| matches!(k % 12, 1 | 3 | 6 | 8 | 10);
-    let whites = (low..=high).filter(|k| !black(*k)).count() as f32;
-    let step = (bw - 40.0) / whites;
-    let ky = y + 104.0;
-    let mut at = 0.0;
-    for k in (low..=high).filter(|k| !black(*k)) {
-        pn.fill(bx + 20.0 + at * step, ky, step - 1.0, 66.0, 1.0, between(PEARL, TEAL, pn.probe(SOUNDING + k as usize).min(1.0)));
-        at += 1.0;
+    s.block(p3(-HALF + 18.0, top + rise, back - 2.0), p3(HALF - 18.0, top + rise + 9.0, -22.0), shade(wood, 0.06));
+    s.bias = 0.0;
+    // Grain of the wood.
+    s.bias = -4.0;
+    for k in 0..9 {
+        let q = k as f32;
+        let gy = low + 5.0 + q * 6.2;
+        let from = -HALF + 6.0 + (q * 137.0) % 190.0;
+        let line: Vec<P3> = (0..=12)
+            .map(|i| i as f32 / 12.0)
+            .map(|u| p3(from + u * (430.0 - 30.0 * (q % 3.0)), gy + 1.6 * (u * 9.0 + q).sin(), front + 0.4))
+            .collect();
+        s.path(&line, 1.1, clear(shade(wood, -0.45), 0.55));
     }
-    at = 0.0;
-    for k in low..=high {
-        if black(k) {
-            pn.fill(
-                bx + 20.0 + at * step - step * 0.32,
-                ky,
-                step * 0.62,
-                40.0,
-                1.0,
-                between(rgb(0x160a0c), TEAL, pn.probe(SOUNDING + k as usize).min(1.0)),
+    // Sound holes, with the light of the tongues behind them.
+    for k in 0..7 {
+        let gx = -HALF + 54.0 + k as f32 * (2.0 * HALF - 108.0) / 6.0;
+        let at = |r: f32, a: f32, z: f32| p3(gx + r * a.cos(), low + 28.0 + r * a.sin(), front + z);
+        let ink = between(rgb(0x140604), rgb(0xffa040), 0.75 * wind.min(1.0));
+        for i in 0..12 {
+            let (a, b) = (i as f32 / 12.0 * TAU, (i + 1) as f32 / 12.0 * TAU);
+            s.plain(
+                [at(0.0, a, 0.6), at(15.0, a, 0.6), at(15.0, b, 0.6), at(15.0, b, 0.6)],
+                [ink, rgb(0x140604), rgb(0x140604), rgb(0x140604)],
             );
-        } else {
-            at += 1.0;
         }
+        s.bias = -8.0;
+        for i in 0..6 {
+            let a = i as f32 / 6.0 * TAU + 0.26;
+            s.path(&[at(0.0, a, 1.0), at(15.0, a, 1.0)], 2.6, shade(wood, 0.22));
+        }
+        let ring: Vec<P3> = (0..=20).map(|i| at(15.5, i as f32 / 20.0 * TAU, 1.0)).collect();
+        s.path(&ring, 1.8, GOLD);
+        if wind > 0.03 {
+            s.glow(at(0.0, 0.0, 6.0), 34.0, clear(rgb(0xff9a3c), 0.40 * wind));
+        }
+        s.bias = -4.0;
     }
+    s.bias = 0.0;
+    s.mirror(low, 60.0, 0.20);
+    s.show(&pn.p.with_clip_rect(area));
 }
 
 fn title(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
@@ -517,7 +864,7 @@ fn steel(pn: &mut Panel, y: f32) {
         pn.text(
             bx + 51.0,
             by + 52.0,
-            10.5,
+            11.0,
             Al::Mid,
             if on { DARK } else { PEARL },
             &format!("{}  {cents:+.0} c", ["16'", "8'", "8'", "8'", "4'"][k]),
@@ -525,24 +872,27 @@ fn steel(pn: &mut Panel, y: f32) {
         pn.knob(V1 as usize + k, bx + 51.0, y + 124.0, 17.0);
     }
     pn.line((30.0, y + 168.0), (574.0, y + 168.0), 1.0, clear(th.ink, 0.15));
+    // The beating of the tongues is what one hears first.
+    pn.knob(MUSETTE, 66.0, y + 209.0, 27.0);
     pn.knob_grid(
-        &[MUSETTE as usize, EVEN as usize, OCTAVE as usize, AGE as usize, SPEAK as usize, EDGE as usize, DROP as usize],
-        22.0,
+        &[EVEN as usize, OCTAVE as usize, AGE as usize, SPEAK as usize, EDGE as usize, DROP as usize],
+        108.0,
         y + 212.0,
-        560.0,
-        7,
-        20.0,
+        474.0,
+        6,
+        19.0,
         70.0,
     );
 
     pn.group(596.0, y, 588.0, 134.0, "Body and hands");
+    pn.knob(BODY, 648.0, y + 66.0, 27.0);
     pn.knob_grid(
-        &[BODY as usize, CHAMBER as usize, GRILLE as usize, HANDS as usize, FLUTTER as usize, FLUTTER_SPEED as usize, WIDTH as usize],
-        602.0,
-        y + 64.0,
-        576.0,
-        7,
-        20.0,
+        &[CHAMBER as usize, GRILLE as usize, HANDS as usize, FLUTTER as usize, FLUTTER_SPEED as usize, WIDTH as usize],
+        692.0,
+        y + 69.0,
+        486.0,
+        6,
+        19.0,
         70.0,
     );
     pn.group(596.0, y + 142.0, 210.0, 136.0, "Noises");
@@ -623,7 +973,7 @@ fn left(pn: &mut Panel, y: f32) {
     pn.glass(30.0, y + 160.0, 672.0, 104.0);
     let x = |beat: f32| 78.0 + beat / r.beats * 612.0;
     for (k, name) in ["Chord", "Fifth", "Third", "Root"].iter().enumerate() {
-        pn.text(38.0, y + 176.0 + k as f32 * 24.0, 10.5, Al::Left, th.dim, name);
+        pn.text(38.0, y + 176.0 + k as f32 * 24.0, 11.0, Al::Left, th.dim, name);
         pn.line((78.0, y + 188.0 + k as f32 * 24.0), (692.0, y + 188.0 + k as f32 * 24.0), 1.0, clear(th.ink, 0.07));
     }
     for k in 0..=(r.beats as usize) {

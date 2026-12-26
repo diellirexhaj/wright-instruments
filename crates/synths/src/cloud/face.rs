@@ -1,5 +1,7 @@
-//! The face of Cloudwright: a wide morning sky in which every grain is a drop of light, with
-//! panes of white glass below it.
+//! The face of Cloudwright: first light over a lake. The mountains at the horizon are the recorded
+//! sound itself, the sun stands over the place from which the grains come, and every grain is a
+//! drop of light that hangs near or far in the sky and shines in the water. Panes of white glass
+//! lie below it.
 
 use super::source::{self, NAMES, OWN};
 use super::{
@@ -11,6 +13,7 @@ use crate::kit::lfo::L;
 use crate::kit::synth::{show, src};
 use crate::kit::ui::{self, Links};
 use std::sync::atomic::Ordering::Relaxed;
+use wright_core::face::light::{self, Camera, Scene, p3};
 use wright_core::face::*;
 
 const LINKS: Links = Links { sources: SOURCES, at: MATRIX, slots: SLOTS };
@@ -85,9 +88,12 @@ fn puff(pn: &Panel, x: f32, y: f32, r: f32, strength: f32) {
 
 /// A pane of milky glass.
 fn pane(pn: &Panel, x: f32, y: f32, w: f32, h: f32, name: &str) {
-    pn.fill(x + 1.0, y + 3.0, w, h, 14.0, clear(rgb(0x3a4a7c), 0.10));
-    pn.fill(x, y, w, h, 14.0, Color32::from_white_alpha(168));
-    pn.frame(x, y, w, h, 14.0, 1.0, Color32::from_white_alpha(210));
+    let r = pn.rect(x, y, w, h);
+    light::haze(&pn.p, r.translate(vec2(3.0, 6.0)), 14.0, 10.0, clear(rgb(0x3a4a7c), 0.17));
+    pn.fill(x, y, w, h, 14.0, Color32::from_white_alpha(170));
+    // Thicker glass at the top, where the light falls in.
+    light::field(&pn.p, r.shrink(1.0), 13.0, 2, 6, |u, v| Color32::from_white_alpha((74.0 * (1.0 - v) * (1.0 - 0.4 * u)) as u8));
+    pn.frame(x, y, w, h, 14.0, 1.2, Color32::from_white_alpha(215));
     if !name.is_empty() {
         pn.write(Face::Round, x + 16.0, y + 17.0, 14.0, Al::Left, pn.th.ink, name);
     }
@@ -116,39 +122,154 @@ fn hills(pn: &Panel, k: usize) -> Option<[f32; 128]> {
     Some(o)
 }
 
+/// A cloud with a lit back and a shaded belly.
+fn cumulus(pn: &Panel, x: f32, y: f32, r: f32, strong: f32, lit: Color32, belly: Color32) {
+    for (dx, dy, s) in [(-1.3, 0.30, 0.8), (-0.3, 0.38, 1.1), (0.8, 0.36, 1.0), (1.7, 0.34, 0.7)] {
+        pn.glow(x + dx * r, y + dy * r, r * s, clear(belly, 0.75 * strong));
+    }
+    for (dx, dy, s) in [(-1.5, 0.22, 0.6), (-0.8, 0.0, 0.9), (0.1, -0.24, 1.1), (0.9, -0.02, 0.95), (1.6, 0.16, 0.7), (2.2, 0.28, 0.45)] {
+        pn.glow(x + (dx - 0.10) * r, y + (dy - 0.12) * r, r * s, clear(lit, strong));
+    }
+}
+
+/// How much of the picture is sky, the rest is water.
+const HORIZON: f32 = 0.72;
+
 fn sky(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
-    pn.fill(x, y + 2.0, w, h, 16.0, clear(rgb(0x3a4a7c), 0.14));
-    pn.grad(x, y, w, h * 0.62, 16.0, rgb(0x6f97da), rgb(0xc9cdee));
-    pn.grad(x, y + h * 0.60, w, h * 0.40, 16.0, rgb(0xc9cdee), rgb(0xffdccb));
+    let area = pn.rect(x, y, w, h);
+    let sway = pn.sway(area);
+    let time = pn.time as f32;
     let balance = pn.v(P::BALANCE);
     let loud = [((1.0 - balance) * 0.5).sqrt(), ((1.0 + balance) * 0.5).sqrt()];
     let (gx, gw) = (x + 14.0, w - 28.0);
+    let shore = y + h * HORIZON;
+    let level = pn.level();
+    // Where the suns stand: sideways the place, upwards the spray.
+    let suns: [(f32, f32, f32); 2] = std::array::from_fn(|k| {
+        let wind = 0.35 * pn.v(P::W_PLACE) * pn.probe(show::OWN + 2);
+        let here = (pn.v(at(k, Y::PLACE)) + pn.probe(show::OWN + k) + wind).rem_euclid(1.0);
+        let spray = pn.v(at(k, Y::SPRAY));
+        (gx + here * gw, shore - 96.0 - 92.0 * spray, spray.powf(1.5))
+    });
+
+    light::haze(&pn.p, area.translate(vec2(3.0, 6.0)), 16.0, 12.0, clear(rgb(0x3a4a7c), 0.28));
+    let steps = [(0.0, rgb(0x3557a8)), (0.30, rgb(0x6d8bd4)), (0.62, rgb(0xb9b2e6)), (0.86, rgb(0xf3c4d2)), (1.0, rgb(0xffdcbe))];
+    let air = |v: f32| {
+        let k = (1..steps.len() - 1).find(|k| v <= steps[*k].0).unwrap_or(steps.len() - 1);
+        let ((v0, a), (v1, b)) = (steps[k - 1], steps[k]);
+        between(a, b, ((v - v0) / (v1 - v0)).clamp(0.0, 1.0))
+    };
+    pn.grad(x, y, w, h, 16.0, steps[0].1, rgb(0x5672b4));
+    light::field(&pn.p, area.shrink(0.8), 15.5, 16, 26, |u, v| {
+        let mut c = if v <= HORIZON {
+            air(v / HORIZON)
+        } else {
+            // The water shows the sky upside down, darker towards us.
+            let deep = (v - HORIZON) / (1.0 - HORIZON);
+            shade(between(air(1.0 - 0.75 * deep), rgb(0x3f5fae), 0.18 + 0.42 * deep), -0.04)
+        };
+        for k in 0..2 {
+            let (sx, sy, _) = suns[k];
+            let (dx, dy) = ((x + u * w - sx) / 230.0, (y + v * h - sy) / 170.0);
+            let near = (1.0 - dx * dx - dy * dy).max(0.0);
+            c = between(c, [rgb(0xffe3c4), rgb(0xd6e6ff)][k], 0.62 * near * near * loud[k]);
+        }
+        c
+    });
+
+    let p = pn.p.clone();
+    pn.p = p.with_clip_rect(area.shrink(1.0));
+    // Clouds far away, slower than those in front.
+    for (k, (px, py, r, speed)) in
+        [(0.16, 0.36, 26.0, 1.6), (0.52, 0.22, 34.0, 2.2), (0.83, 0.42, 24.0, 1.4), (1.12, 0.18, 30.0, 2.0)].into_iter().enumerate()
+    {
+        let wide = w + 260.0;
+        let cx = x - 130.0 + (px * w + time * speed).rem_euclid(wide) - 5.0 * sway.x * (1.0 + k as f32 * 0.3);
+        cumulus(pn, cx, y + py * h - 3.0 * sway.y, r, 0.34, rgb(0xfff4ee), rgb(0x9c93d6));
+    }
     for k in [1usize, 0] {
-        let c = CLOUD[k];
-        let on = 0.25 + 0.75 * loud[k];
         if loud[k] < 0.02 {
             continue;
         }
-        // The sound as hills at the horizon.
-        if let Some(o) = hills(pn, k) {
-            pn.plot(gx, y + h - 78.0, gw, 74.0, 128, clear(c, 0.30 * on), true, |i| 0.08 + 0.82 * o[i.min(127)]);
+        let on = 0.25 + 0.75 * loud[k];
+        let (sx, sy, spray) = suns[k];
+        let light = [rgb(0xfff1d6), rgb(0xe4f0ff)][k];
+        // The light falls as wide as the grains may lie around the place, also over the edge.
+        for around in [-gw, 0.0, gw] {
+            let r = pn.rect(sx + around - spray * gw, y - 30.0, 2.0 * spray * gw, shore - y + 30.0);
+            if r.max.x > area.min.x - 40.0 && r.min.x < area.max.x + 40.0 {
+                light::haze(&pn.p, r, 4.0, 26.0, clear(light, 0.20 * on));
+            }
         }
-        let travel = pn.probe(show::OWN + k);
-        let wind = 0.35 * pn.v(P::W_PLACE) * pn.probe(show::OWN + 2);
-        let here = (pn.v(at(k, Y::PLACE)) + travel + wind).rem_euclid(1.0);
-        let spray = pn.v(at(k, Y::SPRAY)).powf(1.5);
-        // From where the grains may come: a band of light around the place.
-        for q in 0..24 {
-            let t = (q as f32 + 0.5) / 12.0 - 1.0;
-            let p = (here + t * spray).rem_euclid(1.0);
-            pn.fill(gx + p * gw - 1.5, y + 10.0, 3.0, h - 20.0, 1.5, clear(c, 0.05 * on * (1.2 - t.abs())));
-        }
-        pn.fill(gx + here * gw - 1.0, y + 8.0, 2.0, h - 16.0, 1.0, clear(c, 0.75 * on));
-        pn.circle(gx + here * gw, y + h - 12.0, 5.0, clear(c, on));
-        pn.circle(gx + here * gw, y + h - 12.0, 2.0, Color32::WHITE);
+        pn.glow(sx, sy, 78.0 + 34.0 * level, clear(light, 0.55 * on));
+        pn.glow(sx, sy, 34.0 + 10.0 * level, clear(CLOUD[k], 0.85 * on));
+        light::halo(&pn.p, pn.at(sx, sy), 11.0, 4.0, between(light, Color32::WHITE, 0.6));
+        pn.ring(sx, sy, 15.5, 1.6, clear(CLOUD[k], on));
     }
+
+    // The sound itself as mountains: the first ridge has its exact outline, those behind it are
+    // its echoes in the haze.
+    let cam = Camera::new(pn.at(x + w * 0.5, shore), 1.0).away(1000.0).turn(0.02 * sway.x, 0.09);
+    let mut s = Scene::new(cam);
+    s.gloss = 0.0;
+    s.ambient = 0.55;
+    s.sun = p3(if suns[0].0 < x + w * 0.5 { -0.60 } else { 0.60 }, 0.70, 0.39);
+    s.fog = Some((rgb(0xf3cfd6), 1000.0, 1560.0));
+    for k in [1usize, 0] {
+        if loud[k] < 0.02 {
+            continue;
+        }
+        let Some(o) = hills(pn, k) else { continue };
+        let back = if k == 1 && loud[0] > 0.02 { 150.0 } else { 0.0 };
+        let far = [30.0f32, 14.0, 0.0, -50.0, -120.0, -200.0, -290.0].map(|z| z - back);
+        let high = [0.0f32, 0.42, 1.0, 0.42, 1.10, 0.55, 1.35];
+        const N: usize = 73;
+        let c = [rgb(0xd97a86), rgb(0x5f7fcb)][k];
+        s.sheet(
+            N,
+            far.len(),
+            |i, j| {
+                let j = far.len() - 1 - j;
+                // Wider than the picture, so that the far ones reach its edges too.
+                let u = (i as f32 / (N - 1) as f32 - 0.5) * 1.4 + 0.5;
+                let q = (u + if j > 3 { 0.13 * j as f32 } else { 0.0 }).rem_euclid(1.0) * 127.0;
+                let l = o[q as usize] + (o[(q as usize + 1).min(127)] - o[q as usize]) * q.fract();
+                p3((u - 0.5) * gw, high[j] * (6.0 + 62.0 * l * (0.3 + 0.7 * loud[k])), far[j])
+            },
+            |_, j| between(c, rgb(0x6a5fae), 0.10 + 0.09 * j as f32),
+        );
+    }
+    s.mirror(0.0, 95.0, 0.42);
+    s.show(&pn.p);
+    // Mist where the land meets the water, and light on the waves.
+    light::haze(&pn.p, pn.rect(x - 20.0, shore - 2.0, w + 40.0, 4.0), 2.0, 13.0, clear(rgb(0xfff0e6), 0.55));
+    for j in 0..12 {
+        let q = j as f32;
+        let deep = ((q + 0.6) / 12.0).powf(1.35);
+        let ly = shore + 6.0 + deep * (y + h - shore - 8.0);
+        for (k, (sx, _, _)) in suns.iter().enumerate().filter(|(k, _)| loud[*k] > 0.02) {
+            let breath = (time * 0.7 + q * 1.9 + k as f32).sin();
+            let wide = (8.0 + 40.0 * deep) * (0.75 + 0.25 * breath);
+            let cx = sx + (2.0 + 7.0 * deep) * (time * 0.45 + q * 2.4).sin();
+            pn.fill(
+                cx - wide,
+                ly,
+                2.0 * wide,
+                1.2 + 1.4 * deep,
+                1.0,
+                clear([rgb(0xfff1d6), rgb(0xe4f0ff)][k], 0.46 * loud[k] * (1.0 - 0.45 * deep)),
+            );
+        }
+        let cx = x + (q * 0.377).fract() * w + 6.0 * (time * 0.3 + q).sin();
+        pn.fill(cx - 46.0 * deep - 12.0, ly + 2.0, 92.0 * deep + 24.0, 1.0, 0.5, Color32::from_white_alpha(46));
+    }
+
     // Every grain is a drop of light: from the left to the right its place, upwards its pitch.
+    // Those of one voice hang at the same distance and make a cloud of their own.
     for v in 0..VOICES_SHOWN {
+        let near = (v as f32 * 0.618 + 0.35).fract();
+        let size = 0.62 + 0.80 * near;
+        let (dx, dy) = (-(4.0 + 16.0 * near) * sway.x, -(2.0 + 7.0 * near) * sway.y);
         for g in 0..GRAINS_SHOWN {
             let i = show::MORE + (v * SEEN + g) * 3;
             let bright = pn.probe(i + 2);
@@ -157,14 +278,23 @@ fn sky(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
             }
             let (place, pitch) = (pn.probe(i), pn.probe(i + 1));
             let second = place >= 2.0;
-            let px = gx + (place - if second { 2.0 } else { 0.0 }).clamp(0.0, 1.0) * gw;
-            let py = y + h - 30.0 - ((pitch - 24.0) / 84.0).clamp(0.0, 1.0) * (h - 56.0);
+            let px = gx + (place - if second { 2.0 } else { 0.0 }).clamp(0.0, 1.0) * gw + dx;
+            let py = shore - 26.0 - ((pitch - 24.0) / 84.0).clamp(0.0, 1.0) * (shore - y - 56.0)
+                + dy
+                + 3.0 * (time * 0.8 + (v * 7 + g) as f32).sin();
             let c = if second { rgb(0xd8e8ff) } else { rgb(0xfff0dc) };
-            pn.glow(px, py, 10.0 + 22.0 * bright, clear(c, 0.55 * bright));
-            pn.glow(px, py, 5.0 + 5.0 * bright, clear(CLOUD[second as usize], 0.8 * bright));
-            pn.circle(px, py, 1.6 + 1.4 * bright, clear(Color32::WHITE, bright.sqrt()));
+            // Mist around it, then its light, and its picture in the water.
+            pn.glow(px, py + 3.0, (26.0 + 20.0 * bright) * size, clear(Color32::WHITE, 0.20 * bright.sqrt() * (0.5 + 0.5 * near)));
+            pn.glow(px, py, (7.0 + 12.0 * bright) * size, clear(between(CLOUD[second as usize], c, 0.45), 0.78 * bright));
+            pn.circle(px, py, (1.5 + 2.1 * bright) * size, clear(Color32::WHITE, bright.sqrt()));
+            pn.glow(px, shore + (shore - py) * 0.42, (5.0 + 9.0 * bright) * size, clear(c, 0.42 * bright));
         }
     }
+    // One cloud passes close to us.
+    let cx = x - 200.0 + (0.70 * w + time * 5.0).rem_euclid(w + 400.0) - 22.0 * sway.x;
+    cumulus(pn, cx, y + 0.60 * h - 8.0 * sway.y, 46.0, 0.22, rgb(0xfffaf6), rgb(0xc3a9dc));
+    pn.p = p;
+    pn.frame(x, y, w, h, 16.0, 1.4, Color32::from_white_alpha(150));
     // The hand takes the cloud that is nearer, or the one that is louder.
     let r = pn.touch("sky", pn.rect(x, y, w, h), Sense::click_and_drag()).on_hover_cursor(CursorIcon::Grab);
     if let Some(p) = r.interact_pointer_pos() {
@@ -193,6 +323,8 @@ fn sky(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
 fn clouds(pn: &mut Panel) {
     let th = pn.th;
     sky(pn, LEFT, 46.0, 808.0, 318.0);
+    // The light may stand right behind the words.
+    pn.fill(LEFT + 8.0, 52.0, 324.0, 20.0, 10.0, clear(rgb(0x2a4a92), 0.72));
     pn.text(LEFT + 16.0, 62.0, 12.0, Al::Left, Color32::WHITE, "Pull sideways for the place, up and down for the spray");
     for k in 0..2 {
         cloud(pn, k, LEFT + k as f32 * 408.0, 372.0, 400.0, 280.0);
@@ -297,7 +429,9 @@ fn cloud(pn: &mut Panel, k: usize, x: f32, y: f32, w: f32, h: f32) {
         [Y::JITTER, Y::REVERSE, Y::SPREAD, Y::DARK, Y::LEVEL],
     ];
     for (j, row) in rows.iter().enumerate() {
-        LINKS.knobs(pn, &row.map(|q| at(k, q)), x + 42.0, y + 62.0 + j as f32 * 60.0, 15.0, 79.0);
+        // The first row makes the cloud, the others colour it.
+        let (y, r) = if j == 0 { (y + 60.0, 20.0) } else { (y + 66.0 + j as f32 * 58.0, 14.5) };
+        LINKS.knobs(pn, &row.map(|q| at(k, q)), x + 42.0, y, r, 79.0);
     }
     // How a grain grows and fades.
     let kind = pn.pick_of(at(k, Y::SHAPE));
