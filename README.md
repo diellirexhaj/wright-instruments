@@ -4,7 +4,7 @@ Free instruments and effects for making music, all in one small file. For your m
 
 **[See every plugin on the website](https://diellirexhaj.github.io/wright-instruments/)** or **[download](https://github.com/diellirexhaj/wright-instruments/releases/latest)** the pack for Windows, macOS and Linux.
 
-![The windows of all 54 plugins, each drawn in its own style](docs/pictures/all.jpg)
+![The windows of all 55 plugins, each drawn in its own style](docs/pictures/all.jpg)
 
 Good music plugins often keep their best features for the most expensive edition, need a separate licence manager, or come as many gigabytes of recordings. These don't:
 
@@ -14,7 +14,7 @@ Good music plugins often keep their best features for the most expensive edition
 
 ## The plugins
 
-54 plugins with 5,524 ready sounds:
+55 plugins with 5,808 ready sounds:
 
 | Plugin | What it is | Sounds | Controls |
 | --- | --- | --- | --- |
@@ -34,14 +34,14 @@ Good music plugins often keep their best features for the most expensive edition
 | [Lowwright](docs/checklists/lowwright.md) | Electric and upright basses with calculated strings, and a player who knows the lines | 124 | 85 |
 | [Lutewright](docs/checklists/lutewright.md) | Plucked instruments of the world with calculated strings, their scales, ornaments and rhythms | 116 | 49 |
 | [Stringwright](docs/checklists/stringwright.md) | Bowed strings from one violin to a full string orchestra | 115 | 59 |
-| [Windwright](docs/checklists/windwright.md) | Twenty-three wind instruments that breathe | 180 | 48 |
+| [Windwright](docs/checklists/windwright.md) | Forty-three wind instruments that breathe | 314 | 48 |
 | [Brasswright](docs/checklists/brasswright.md) | Brass from one muted trumpet to a big band | 107 | 55 |
 | [Choirwright](docs/checklists/choirwright.md) | A choir that sings what you type | 153 | 55 |
 | [Drumwright](docs/checklists/drumwright.md) | An acoustic drum kit whose skins, shells, cymbals and wires are calculated | 115 | 347 |
 | [Beatwright](docs/checklists/beatwright.md) | A drum machine with sixteen pads that make their own sound, and steps with everything | 117 | 387 |
 | [Subwright](docs/checklists/subwright.md) | Long kicks and basses that stay in tune, felt on big speakers and heard on small ones | 189 | 61 |
 | [Malletwright](docs/checklists/malletwright.md) | Two bodies that touch, struck, blown or bowed | 130 | 64 |
-| [Palmwright](docs/checklists/palmwright.md) | Hand percussion from many places, and the grooves that belong to it | 88 | 99 |
+| [Palmwright](docs/checklists/palmwright.md) | Hand percussion from many places, and the grooves that belong to it | 168 | 99 |
 | [Basswright](docs/checklists/basswright.md) | Bass amplifier: a clean low end under its own distortions, tubes, loudspeakers and pedals | 80 | 83 |
 | [Woodwright](docs/checklists/woodwright.md) | Gives the pickup of an acoustic instrument the wood, the air and the microphone back | 74 | 40 |
 | [Voicewright](docs/checklists/voicewright.md) | Pitch correction from invisible to robotic, with notes you can move along the song | 91 | 49 |
@@ -72,6 +72,7 @@ Good music plugins often keep their best features for the most expensive edition
 | [Risewright](docs/checklists/risewright.md) | Risers, falls, sweeps and hits that land exactly on the bar | 73 | 66 |
 | [Chantwright](docs/checklists/chantwright.md) | Vocal chops, shouts and crowds from calculated mouths | 57 | 67 |
 | [Hazewright](docs/checklists/hazewright.md) | Grains, blur and frozen moments out of whatever plays | 53 | 38 |
+| [Scratchwright](docs/checklists/scratchwright.md) | A turntable on the keys: finished scratches in time with the song | 70 | 35 |
 
 Each name leads to a comparison with the best known paid plugin of its kind, including where ours falls short.
 
@@ -87,7 +88,7 @@ Each name leads to a comparison with the best known paid plugin of its kind, inc
 
 ## Download
 
-Get the latest version from [Releases](https://github.com/diellirexhaj/wright-instruments/releases). It is one big pack: all 54 plugins, the app, and [Ampwright](https://github.com/diellirexhaj/ampwright), the guitar amp with the tones of 487 songs, in a folder of its own.
+Get the latest version from [Releases](https://github.com/diellirexhaj/wright-instruments/releases). It is one big pack: all 55 plugins, the app, and [Ampwright](https://github.com/diellirexhaj/ampwright), the guitar amp with the tones of 487 songs, in a folder of its own.
 
 - **macOS, M chip or Intel:** open `Wright-Instruments-Mac.pkg`. It puts the plugins and the apps where they belong.
 - **Windows:** unpack the download and copy `Wright Instruments.vst3` to `C:\Program Files\Common Files\VST3`.
@@ -100,12 +101,12 @@ The files are not signed, so Windows and macOS warn you at the first start. [INS
 
 ## Status
 
-This is version 0.2.0. It brings three new plugins and twice as many sounds, and it needs a fifth of the memory: the 51 plugins of version 0.1.1 took 258 MB with one of each open, now they take 48 MB. The sounds of 0.1.1 are all still there and sound the same. What has been checked, and what has not:
+This is version 0.2.0. It brings four new plugins, drums and winds from many places, more than twice as many sounds, new pictures in half of the windows, and it needs a fifth of the memory: the 51 plugins of version 0.1.1 took 258 MB with one of each open, now they take 48 MB, and all 55 together 51 MB. The sounds of 0.1.1 are all still there and sound the same. What has been checked, and what has not:
 
 - **Checked by measurement:** more than 800 tests listen to the plugins: tuning, loudness, how long notes ring, how much an effect does. Every plugin is loaded in a small test host at three sample rates, its settings are saved and loaded again, it is closed in the middle of its work and played with settings that nobody would choose, and on Windows its window is opened, clicked and resized.
 - **Not tried yet:** a real music program, a real keyboard, and the CLAP file. The macOS and Linux versions are built and loaded by GitHub.
 - **Not compared by ear:** nobody has listened to the new sounds yet, they were measured. The comparisons are about features and measurements. How close an instrument comes to the real one is for you to judge.
-- **Load:** 51 of the 54 plugins need less than 8 % of one processor core with their heaviest sound. Stringwright and Bendwright need 10 to 11 %, and so do the largest crowds of Chantwright. Measured on a computer with six cores.
+- **Load:** 48 of the 55 plugins need less than 8 % of one processor core with the heaviest of their own sounds. Stringwright needs 13 %, Exciterwright, Bendwright and Analogwright 10 to 11 %, Wavewright 9 %, Harmonywright and Hammerwright 8 %. Measured on a computer with six cores.
 
 If something is wrong, please [open an issue](https://github.com/diellirexhaj/wright-instruments/issues).
 

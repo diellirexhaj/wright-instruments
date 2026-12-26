@@ -21,7 +21,7 @@ Compared with Serum 2 (Xfer Records) and Pigments (Arturia). What the paid ones 
 | Tuning | Serum 2: tuning files | temperaments and Scala files of the suite |
 | Sounds | Serum 2: over 600; Pigments: over 1700 | 235 |
 
-Processor load of the slowest sound (Paradise birds): 7.4 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 10 %.
+Processor load of the slowest sound (Hands in the air), eight held keys: 9.3 % of one core of a Ryzen 5 5500.
 
 Falls short: no samples, no grains and no spectral oscillator, far fewer tables and sounds, no clips, no effect busses and no splitting into bands, connections cannot be switched off one by one or put in another order.
 
