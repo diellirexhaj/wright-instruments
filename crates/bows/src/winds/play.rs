@@ -12,6 +12,37 @@ use wright_dsp::{Rng, corner, db, glide, mix, soft, span};
 pub const TONGUES: &[&str] = &["By touch", "Soft", "Firm", "Short", "Breath alone", "Slap", "Flutter", "Repeated", "Only air"];
 pub const ENDINGS: &[&str] = &["Just ends", "Falls", "Falls far", "Rises", "Drops"];
 
+/// Trills as in the other plugins of this crate, and behind them what fingers add by themselves.
+pub const TRILLS: &[&str] = &[
+    "Off",
+    "Half tone",
+    "Whole tone",
+    "Minor third",
+    "Major third",
+    "Fourth",
+    "Grace from above",
+    "Grace from below",
+    "Mordent",
+    "Turn",
+    "Roll",
+    "Wedding shake",
+    "Slow swing",
+];
+const SWING: usize = 12;
+
+/// Lengths and half tones of the little notes, before the tone stands on its own key.
+fn little(trill: usize) -> &'static [(f32, f32)] {
+    match trill {
+        6 => &[(1.0, 2.0)],
+        7 => &[(1.0, -2.0)],
+        8 => &[(1.0, 0.0), (1.0, 2.0)],
+        9 => &[(1.0, 2.0), (1.0, 0.0), (1.0, -1.0)],
+        10 => &[(2.6, 0.0), (0.6, 3.0), (2.6, 0.0), (0.6, -2.0)],
+        11 => &[(0.8, 1.0), (0.8, 0.0), (0.8, 1.0), (0.8, 0.0), (0.8, 1.0), (0.8, 0.0), (1.2, -2.0)],
+        _ => &[],
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tongue {
     Soft,
@@ -51,6 +82,8 @@ pub struct Style {
     pub end_time: f32,
     pub trill: usize,
     pub trill_rate: f32,
+    /// Whether there is time for little notes.
+    pub adorn: bool,
     pub range: f32,
     pub scatter: f32,
     pub near: f32,
@@ -85,6 +118,9 @@ pub struct Player {
     sway: Sway,
     upper: bool,
     trill_t: f32,
+    /// Little notes are played before this one, and how many of them have been.
+    adorn: bool,
+    step: u8,
     beat: f32,
     pub(super) growl: f32,
     pub rng: Rng,
@@ -114,8 +150,8 @@ impl Member for Player {
             };
         }
         same!(
-            aim, pipe, note, busy, down, wait, act, tongue, t, moved, vel, e, press, ending, slide, sway, upper, trill_t, beat, growl, rng,
-            own, form, out, wind, click, last, os, choose, at, cents, level, round
+            aim, pipe, note, busy, down, wait, act, tongue, t, moved, vel, e, press, ending, slide, sway, upper, trill_t, adorn, step,
+            beat, growl, rng, own, form, out, wind, click, last, os, choose, at, cents, level, round
         );
     }
 }
@@ -144,6 +180,8 @@ impl Player {
             sway: Sway::new(&mut rng),
             upper: false,
             trill_t: 0.0,
+            adorn: false,
+            step: 0,
             beat: 0.0,
             growl: 0.0,
             own,
@@ -209,6 +247,7 @@ impl Player {
                 self.ending = None;
                 self.upper = false;
                 self.trill_t = 0.0;
+                (self.adorn, self.step) = (st.adorn, 0);
                 self.press *= if self.level > 0.001 { 0.25 } else { 0.0 };
                 self.sway.restart(&mut self.rng);
                 self.down = true;
@@ -224,6 +263,7 @@ impl Player {
                 self.ending = None;
                 self.vel = vel;
                 self.upper = false;
+                (self.adorn, self.step) = (st.adorn, 0);
                 self.moved = 0.0;
                 self.pipe.forget();
                 self.slide.go(key, time);
@@ -275,7 +315,32 @@ impl Player {
         let e = self.e.clamp(0.0, 1.0);
 
         // Fingers.
-        if st.trill > 0 && self.down {
+        let mut above = 0.0;
+        // Whether the tone stands on its key, so that the player can hear if it is in tune.
+        let mut stands = st.trill == 0;
+        if st.trill >= TRILL_STEPS.len() {
+            let (mut left, mut step) = (self.moved * st.trill_rate / 0.42, 0);
+            if st.trill == SWING {
+                let t = self.moved - 0.25;
+                above = span(t, 0.0, 0.5, 0.0, 0.6) * (std::f32::consts::TAU * 0.32 * st.trill_rate * t.max(0.0)).sin();
+            } else if self.adorn {
+                for (long, half) in little(st.trill) {
+                    if left < *long {
+                        above = *half;
+                        break;
+                    }
+                    left -= long;
+                    step += 1;
+                }
+                stands = step as usize == little(st.trill).len() && left > 0.5;
+            } else {
+                stands = true;
+            }
+            if step != self.step {
+                self.step = step;
+                self.click.0 = self.click.0.max(0.18);
+            }
+        } else if st.trill > 0 && self.down {
             self.trill_t += dt * st.trill_rate;
             if self.trill_t >= 0.5 {
                 self.trill_t -= 0.5 * (1.0 + 0.10 * self.rng.both());
@@ -283,7 +348,9 @@ impl Player {
                 self.click.0 = self.click.0.max(0.18);
             }
         }
-        let above = if self.upper { TRILL_STEPS[st.trill.min(5)] } else { 0.0 };
+        if self.upper {
+            above = TRILL_STEPS[st.trill.min(5)];
+        }
         let shake = if !self.down {
             0.0
         } else {
@@ -380,8 +447,9 @@ impl Player {
         let up = (f / 440.0).max(0.05);
         let loud = db(-(1.0 - e) * st.range);
         let air = st.air * k.air;
-        let over = (st.over + if matches!(k.family, Family::Jet | Family::Closed) { 0.40 * chiff * (-t / 0.018).exp() } else { 0.0 })
-            .clamp(0.0, 1.0);
+        let over = (st.over
+            + if matches!(k.family, Family::Jet | Family::Closed) { 0.40 * chiff * (-t / 0.018).exp() * k.jump } else { 0.0 })
+        .clamp(0.0, 1.0);
         let only_air = self.tongue == Tongue::Air;
         let hissy = air * (1.0 + 2.5 * chiff * (-t / 0.03).exp());
         let hard = 2f32.powf(st.reed);
@@ -472,7 +540,7 @@ impl Player {
             wide: (low(5400.0, fast), low(14.0, fast)),
             listens: self.down
                 && !self.slide.moves()
-                && st.trill == 0
+                && stands
                 && st.growl < 0.05
                 && over < 0.05
                 && t > 0.12
@@ -489,6 +557,8 @@ impl Player {
             treble: corner((mix(k.gleam.0, k.gleam.1, e.powf(1.2)) * 2f32.powf(st.bright * 1.5) * up.powf(0.25)).min(rate * 0.45), rate),
             wind: Tuned::q((k.hiss / size).min(rate * 0.4), 0.8, rate),
             blown,
+            paper: k.paper,
+            moving: k.moving,
             click: Tuned::q((1500.0 / size * (1.0 + 0.2 * self.own[2])).min(rate * 0.4), 2.2, rate),
             keys: k.keys * st.keys * (0.3 + 0.9 * st.near) * 0.12 + if self.tongue == Tongue::Slap && t < 0.05 { 0.25 } else { 0.0 },
             fade: (-1.0 / (0.007 * rate)).exp(),

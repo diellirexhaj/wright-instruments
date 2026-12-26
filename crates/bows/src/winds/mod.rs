@@ -1,4 +1,4 @@
-//! Windwright: twenty-three instruments that are blown, from piccolo to duduk. The tubes are calculated;
+//! Windwright: forty-three instruments that are blown, from piccolo to zurna. The tubes are calculated;
 //! breath, tongue, lips and fingers belong to players who follow the music.
 
 mod bank;
@@ -9,13 +9,14 @@ mod play;
 mod sounds;
 #[cfg(test)]
 mod tests;
+mod world;
 
 use crate::line::Length;
 use crate::notes::{Manner, NOTES, Notes, Order, Orders, PEDALS, VOICES};
-use crate::player::{FROM, Hands, Mood, SWITCHES, Swell, TRILLS, intensity, place, slide_time, switch_base};
+use crate::player::{FROM, Hands, Mood, SWITCHES, Swell, intensity, place, slide_time, switch_base};
 use bank::Queue;
-use kinds::{BAGPIPE, KINDS, NAMES};
-use play::{Act, ENDINGS, Player, Style, TONGUES, Tongue};
+use kinds::{KINDS, Kind, NAMES};
+use play::{Act, ENDINGS, Player, Style, TONGUES, TRILLS, Tongue};
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Io, SLICE, Spec, Unit, Values, params};
 use wright_dsp::crew::Crew;
@@ -90,7 +91,7 @@ params! { P {
 pub const SPEC: Spec = Spec {
     name: "Windwright",
     id: "windwright",
-    tagline: "Twenty-three wind instruments that breathe",
+    tagline: "Forty-three wind instruments that breathe",
     size: (1160.0, 650.0),
     theme: Theme::new(0xe9efe8, 0xf6f7ef, 0x1d3a44, 0x1f8a8a)
         .second(0xc98a2b)
@@ -203,6 +204,7 @@ impl Winds {
             end_time: v[P::END_TIME],
             trill: self.switched[4].unwrap_or(v[P::TRILL]) as usize,
             trill_rate: v[P::TRILL_RATE],
+            adorn: self.mood.pace > 0.17,
             range: v[P::RANGE],
             scatter: if v[P::PLAYERS] > 1.5 { 16.0 * v[P::TUNE] * v[P::TUNE] } else { 0.0 } + 0.5,
             near: 1.0 - 0.75 * v[P::DISTANCE],
@@ -235,7 +237,7 @@ impl Winds {
     fn manner(&self, v: &Values) -> Manner {
         let tongue = self.tongue(v, 0.5);
         // The chanter of a bagpipe never stops, whatever the fingers do.
-        let pipes = v.pick(P::KIND) == BAGPIPE;
+        let pipes = kind_of(v).steady;
         Manner {
             voices: if pipes && v.pick(P::VOICES_) == 2 { 1 } else { v.pick(P::VOICES_) },
             sustain: self.hands.sustain,
@@ -293,7 +295,7 @@ impl Winds {
             }
         }
         // A new note of the line takes the place of the one that dies away.
-        let many = (v[P::PLAYERS] as usize).clamp(1, 6);
+        let many = crowd(v);
         let wide = v[P::WIDE];
         for m in 0..many {
             let Some(q) = self.free_player() else { break };
@@ -301,7 +303,11 @@ impl Winds {
             p.note = i;
             let spread = if many > 1 { (m as f32 + 0.5) / many as f32 * 2.0 - 1.0 } else { 0.0 };
             p.at = place(spread * wide, 0.0);
-            let late = if many > 1 { (0.5 + 0.5 * p.rng.bell()).clamp(0.0, 1.0) * v[P::TIMING] * v[P::TIMING] * 0.13 } else { 0.0 };
+            // The two pipes of a pair stand on both sides of the pitch, and one breath starts them.
+            let twin = KINDS[kind].twin;
+            p.cents = if twin > 0.0 { twin * (m % 2) as f32 - 0.5 * twin } else { 0.0 };
+            let late =
+                if v[P::PLAYERS] > 1.5 { (0.5 + 0.5 * p.rng.bell()).clamp(0.0, 1.0) * v[P::TIMING] * v[P::TIMING] * 0.13 } else { 0.0 };
             p.plan(Act::Start { key, vel, tongue }, late, &st, &mut self.learned[kind]);
         }
         let from = Self::start_level(v, vel);
@@ -329,8 +335,11 @@ impl Winds {
         let time = if v[P::GLIDE] < 0.02 { 0.007 } else { time };
         for p in self.players.iter_mut() {
             if p.busy && p.note == i {
-                let late =
-                    if n.players > 1 { (0.5 + 0.5 * p.rng.bell()).clamp(0.0, 1.0) * v[P::TIMING] * v[P::TIMING] * 0.09 } else { 0.0 };
+                let late = if n.players > 1 && !alone(v) {
+                    (0.5 + 0.5 * p.rng.bell()).clamp(0.0, 1.0) * v[P::TIMING] * v[P::TIMING] * 0.09
+                } else {
+                    0.0
+                };
                 p.plan(Act::Slide { key: n.key as f32, vel: n.vel, time }, late, &st, &mut self.learned[kind]);
             }
         }
@@ -342,7 +351,7 @@ impl Winds {
         let kind = v.pick(P::KIND).min(KINDS.len() - 1);
         for p in self.players.iter_mut() {
             if p.busy && p.note == i {
-                let late = if self.notes.all[i].players > 1 { p.rng.unit() * v[P::TIMING] * 0.05 } else { 0.0 };
+                let late = if self.notes.all[i].players > 1 && !alone(v) { p.rng.unit() * v[P::TIMING] * 0.05 } else { 0.0 };
                 p.plan(Act::Stop, late, &st, &mut self.learned[kind]);
             }
         }
@@ -369,6 +378,21 @@ impl Winds {
     }
 }
 
+fn kind_of(v: &Values) -> &'static Kind {
+    &KINDS[v.pick(P::KIND).min(KINDS.len() - 1)]
+}
+
+/// Tubes that one key needs.
+fn crowd(v: &Values) -> usize {
+    let pipes = if kind_of(v).twin > 0.0 { 2 } else { 1 };
+    ((v[P::PLAYERS] as usize).clamp(1, 6) * pipes).min(6)
+}
+
+/// One player with two pipes: the same fingers close the holes of both.
+fn alone(v: &Values) -> bool {
+    kind_of(v).twin > 0.0 && v[P::PLAYERS] < 1.5
+}
+
 /// The room everybody plays in.
 fn hall(v: &Values) -> Room {
     let size = v[P::ROOM_SIZE];
@@ -391,7 +415,7 @@ impl Engine for Winds {
         match *e {
             Event::On { key, .. } => {
                 let round = wave(self.rate, key as f32 + self.bent.min(0.0));
-                self.gather((v[P::PLAYERS] as usize).clamp(1, 6), round)
+                self.gather(crowd(v), round)
             }
             Event::Bend { semis, .. } if semis < self.bent => {
                 let deeper = ((self.bent - semis) / 12.0).exp2();
@@ -454,7 +478,7 @@ impl Engine for Winds {
         self.bent = self.hands.lowest_bend();
         // Enough for the next notes, so that they do not have to wait.
         let lowest = KINDS[v.pick(P::KIND).min(KINDS.len() - 1)].low as f32 + self.bent.min(0.0);
-        self.gather((v[P::PLAYERS] as usize).clamp(1, 6) + 4, wave(self.rate, lowest));
+        self.gather(crowd(v) + 4, wave(self.rate, lowest));
         if v[P::KIND] != self.kind {
             if !self.kind.is_nan() {
                 self.players.iter_mut().chain(self.drones.iter_mut()).for_each(Player::silence);
@@ -491,7 +515,7 @@ impl Engine for Winds {
             if by > 1 && self.hands.used[by - 2] {
                 e = (e + v[P::DYNAMICS] - 0.55).clamp(0.0, 1.0);
             }
-            if kind == BAGPIPE {
+            if k.steady {
                 // The bag keeps the pressure steady.
                 e = v[P::DYNAMICS].max(0.5);
             }
@@ -542,21 +566,21 @@ impl Engine for Winds {
         }
 
         // The drones of a bagpipe sound as long as anything is played.
-        if kind == BAGPIPE {
+        if !k.drones.is_empty() {
             let want = if self.notes.sounding() > 0 { v[P::DRONES] } else { 0.0 };
             if want > 0.0 && !self.drones[0].down {
-                for (j, p) in self.drones.iter_mut().enumerate() {
+                for (j, (p, (key, side))) in self.drones.iter_mut().zip(k.drones).enumerate() {
                     p.note = 0;
-                    p.at = place([-0.5, 0.5, 0.1][j] * v[P::WIDE], 0.0);
+                    p.at = place(side * v[P::WIDE], 0.0);
                     p.plan(
-                        Act::Start { key: [57.0, 57.0, 45.0][j] + v[P::DRONE_KEY], vel: 0.6, tongue: Tongue::Soft },
+                        Act::Start { key: key + v[P::DRONE_KEY], vel: 0.6, tongue: Tongue::Soft },
                         0.02 * j as f32,
                         &st,
                         &mut [1.0; 128],
                     );
                 }
             } else if want == 0.0 && self.drones[0].down {
-                for p in &mut self.drones {
+                for p in self.drones.iter_mut().filter(|p| p.busy) {
                     p.plan(Act::Stop, 0.0, &Style { ending: 0, ..st }, &mut [1.0; 128]);
                 }
             }

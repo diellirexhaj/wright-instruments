@@ -8,6 +8,8 @@ use wright_core::SLICE;
 use wright_dsp::Rng;
 
 pub const WIDE: usize = 8;
+/// How loud the reed paper of a flute is.
+const PAPER: f32 = 6.0;
 
 /// What breath, lips and fingers of one player do during a slice.
 #[derive(Clone, Copy, Debug, Default)]
@@ -33,6 +35,8 @@ pub struct Aim {
     pub treble: f32,
     pub wind: Tuned,
     pub blown: f32,
+    pub paper: f32,
+    pub moving: f32,
     pub click: Tuned,
     pub keys: f32,
     pub fade: f32,
@@ -140,7 +144,7 @@ fn play<const W: usize>(players: &mut [Option<&mut Player>], family: Family, gro
     let mut out: [Poles<W>; 3] = std::array::from_fn(|j| Poles {
         y: each(players, |p| p.out[j]),
         k: each(players, |p| match j {
-            0 if family == Family::Cone => p.aim.body,
+            0 if matches!(family, Family::Cone | Family::Reed) => p.aim.body,
             0 | 1 => p.aim.treble,
             _ => p.aim.treble.max(0.5),
         }),
@@ -152,13 +156,22 @@ fn play<const W: usize>(players: &mut [Option<&mut Player>], family: Family, gro
         (each(players, |p| p.aim.gain), each(players, |p| p.aim.blown), each(players, |p| p.aim.keys));
     let (left, right): ([f32; W], [f32; W]) = (each(players, |p| p.aim.left), each(players, |p| p.aim.right));
     let (clicks, fade) = (hit.iter().any(|x| *x > 1e-4), aims[0].fade);
+    let paper: [f32; W] = each(players, |p| p.aim.paper);
+    let moving: [f32; W] = each(players, |p| p.aim.moving);
+    let buzzes = paper.iter().any(|x| *x > 0.0);
     let mut top = [0f32; W];
     for (i, raw) in raw[..n].iter().enumerate() {
         let white = noises(&mut rng);
         let mut x = match family {
             // Radiation rises with the pitch until the corner of the open holes.
             Family::Cone => out[0].high(raw),
-            Family::Reed => *raw,
+            Family::Reed => {
+                let (high, mut x) = (out[0].high(raw), *raw);
+                for k in 0..W {
+                    x[k] += moving[k] * (high[k] - x[k]);
+                }
+                x
+            }
             _ => {
                 let high = out[0].high(raw);
                 let mut x = *raw;
@@ -168,7 +181,19 @@ fn play<const W: usize>(players: &mut [Option<&mut Player>], family: Family, gro
                 x
             }
         };
-        let dry = x;
+        let mut dry = x;
+        if buzzes {
+            // The paper is pressed out by one half of the wave and flutters while it is. Only its
+            // resonances sound: they let nothing steady through.
+            let mut out = [0f32; W];
+            for k in 0..W {
+                out[k] = less(more(x[k], 0.0) * 0.2, 1.2);
+            }
+            let flutter = sines(&out.map(|u| 1.5 * u));
+            for k in 0..W {
+                dry[k] += paper[k] * PAPER * out[k] * flutter[k];
+            }
+        }
         for (s, g) in form.iter_mut().zip(&form_gain) {
             let (_, band) = s.tick(&dry);
             for k in 0..W {
