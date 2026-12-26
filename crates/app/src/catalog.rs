@@ -20,6 +20,12 @@ const GROUPS: &[Group] = &[
     Group { name: "Bows, winds and voices", about: "Everything that is played with a bow or with breath", all: wright_bows::ALL },
     #[cfg(feature = "drums")]
     Group { name: "Drums", about: "Kits, machines and percussion", all: wright_drums::ALL },
+    #[cfg(feature = "moves")]
+    Group { name: "Moments", about: "What happens between the parts of a song", all: wright_moves::ALL },
+    #[cfg(feature = "voices")]
+    Group { name: "Chants", about: "Chops, shouts and crowds for beats", all: wright_voices::ALL },
+    #[cfg(feature = "haze")]
+    Group { name: "Haze", about: "Clouds made of what you play", all: wright_haze::ALL },
     #[cfg(feature = "rhythm")]
     Group { name: "Amps and rhythm", about: "Amplifiers, and effects that move with the beat", all: wright_rhythm::ALL },
     #[cfg(feature = "space")]
