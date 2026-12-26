@@ -119,6 +119,11 @@ impl Hands {
         self.bend + if ch > 0 { self.each[ch as usize & 15].bend } else { 0.0 }
     }
 
+    /// How far down anything is bent.
+    pub fn lowest_bend(&self) -> f32 {
+        self.bend + self.each.iter().fold(0f32, |a, f| a.min(f.bend))
+    }
+
     pub fn pressure_of(&self, ch: u8) -> f32 {
         self.pressure.max(if ch > 0 { self.each[ch as usize & 15].pressure } else { 0.0 })
     }

@@ -20,7 +20,7 @@ the pages at the end, not tried out. A question mark means that the pages do not
 | Effects | up to 4 in any order | drive, equalizer, compressor, phaser, chorus, tremolo, delay, reverb in a fixed order |
 | Movement | one oscillator to 2 places | 2 oscillators, 4 macros and playing to any knob |
 | Stretch of an 808 | yes, for samples | not needed: the decay is a knob |
-| Sounds | over 100, and packs to buy | 63 |
+| Sounds | over 100, and packs to buy | 189 |
 
 ## Where it falls short
 

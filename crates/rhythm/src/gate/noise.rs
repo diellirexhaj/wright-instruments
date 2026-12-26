@@ -5,7 +5,8 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 use wright_dsp::realfft::num_complex::Complex32;
-use wright_dsp::realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
+use wright_dsp::realfft::{ComplexToReal, RealToComplex};
+use wright_dsp::store::{back, forth};
 
 /// Bins of a noise that was learned.
 pub const BINS: usize = 512;
@@ -80,8 +81,7 @@ impl Quiet {
             4096
         };
         let taps = 384.min(size * 3 / 8);
-        let mut planner = RealFftPlanner::<f32>::new();
-        let (forward, back) = (planner.plan_fft_forward(size), planner.plan_fft_inverse(size));
+        let (forward, back) = (forth(size), back(size));
         let n = size / 2 + 1;
         let work = forward.get_scratch_len().max(back.get_scratch_len());
         let mut only = vec![0.0; taps];

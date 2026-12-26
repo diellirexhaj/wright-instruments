@@ -5,6 +5,7 @@ use super::parts::Kind;
 use super::string::{BowedString, Loss, Rosin, Touch, low};
 use crate::player::{Slide, Sway, TRILL_STEPS};
 use wright_core::SLICE;
+use wright_dsp::crew::Member;
 use wright_dsp::{Pole, Rng, corner, db, glide, mix, soft, span};
 
 pub const STROKES: &[&str] = &[
@@ -217,6 +218,30 @@ pub struct Player {
     pub cents: f32,
     /// For the window.
     pub level: f32,
+    /// The longest wave on its strings, in samples.
+    pub round: f32,
+}
+
+impl Member for Player {
+    fn follow(&mut self, old: &Self) {
+        for (new, old) in self.cords.iter_mut().zip(&old.cords) {
+            let Cord { s, loss, string, period, gain, gain_to, os, fade, last, awake, from, step, delay, gain_step } = old;
+            new.s.follow(s);
+            (new.loss, new.string, new.period, new.gain, new.gain_to, new.os) = (*loss, *string, *period, *gain, *gain_to, *os);
+            (new.fade, new.last, new.awake, new.from, new.step) = (*fade, *last, *awake, *from, *step);
+            (new.delay, new.gain_step) = (*delay, *gain_step);
+        }
+        macro_rules! same {
+            ($($name:ident),*) => {
+                let Self { cords: _, $($name),* } = old;
+                $(self.$name = *$name;)*
+            };
+        }
+        same!(
+            cur, note, part, busy, down, wait, act, stroke, t, vel, dir, speed, force, travel, turning, beat, stopping, e, slide, sway,
+            upper, trill_t, rng, own, voice, work, ahead, grain, body, hiss, dull, soft, click, at, cents, level, round
+        );
+    }
 }
 
 impl Player {
@@ -277,6 +302,7 @@ impl Player {
             at: (0.7, 0.7),
             cents: 0.0,
             level: 0.0,
+            round: 0.0,
             rng,
         }
     }
@@ -632,6 +658,7 @@ impl Player {
 
         // The bow makes a fast but thin string loud or not: only the ratio of speed and place counts.
         let loud = db(-(1.0 - e) * st.range) * place / speed_to;
+        self.round = 0.0;
         let sliding = self.slide.moves();
         for (j, c) in self.cords.iter_mut().enumerate() {
             if !c.awake {
@@ -686,7 +713,9 @@ impl Player {
             c.step = (wanted - c.from) / (n * c.os) as f32;
             c.period = wanted;
             c.gain_step = (c.gain_to - c.gain) * glide(0.02, per) / n as f32;
-            c.s.fit(1.05 * c.from.max(wanted), place);
+            let round = 1.05 * c.from.max(wanted);
+            c.s.fit(round, place);
+            self.round = self.round.max(round);
         }
 
         // The hair itself hisses, and every instrument has its own voice.

@@ -25,6 +25,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Io, ORDER, SLICE, Shared, Spec, Values};
 use wright_dsp::filters::Biquad;
+use wright_dsp::store::Later;
 use wright_dsp::{db, glide, to_db};
 
 /// Bands of the equaliser, and parts of the spectrum with their own level and width.
@@ -389,9 +390,9 @@ pub struct Master {
     peaks: [TruePeak; 2],
     top: f32,
     again: f32,
-    out: Scope,
+    out: Later<Scope>,
     heard: Box<Heard>,
-    own: Scope,
+    own: Later<Scope>,
     out_tree: Tree,
     together: [[f64; 3]; PARTS + 1],
     weigh: [[[Biquad; 2]; 2]; 2],
@@ -463,7 +464,7 @@ impl Master {
             peaks: [TruePeak::default(); 2],
             top: 0.0,
             again: 0.0,
-            out: Scope::new(rate, 0),
+            out: Later::new(move |_| Scope::new(rate, 0)),
             heard: Box::new(Heard {
                 on: false,
                 meter: Meter::new(rate),
@@ -474,7 +475,7 @@ impl Master {
                 counts: [[0; 100]; PARTS],
                 ways: [[0.0; 2]; PARTS],
             }),
-            own: Scope::new(rate, 1),
+            own: Later::new(move |_| Scope::new(rate, 1)),
             out_tree: Tree::new(rate),
             together: [[1e-9; 3]; PARTS + 1],
             weigh: [[make(), make()], [make(), make()]],
@@ -503,10 +504,15 @@ impl Master {
         if ask && !h.on {
             h.meter.reset();
             (h.top, h.power, h.counts, h.ways) = (0.0, [0.0; PARTS], [[0; 100]; PARTS], [[1e-12; 2]; PARTS]);
-            self.own.forget();
+            if let Some(own) = self.own.get() {
+                own.forget();
+            }
         }
         h.on = ask;
-        self.own.adding = ask;
+        self.own.show(ask);
+        if let Some(own) = self.own.get() {
+            own.adding = ask;
+        }
         if !ask {
             return;
         }
@@ -516,7 +522,7 @@ impl Master {
             for c in 0..2 {
                 h.top = h.top.max(h.peaks[c].push(x[c] as f32));
             }
-            news |= self.own.push(x[0] as f32, x[1] as f32);
+            news |= self.own.get().is_some_and(|s| s.push(x[0] as f32, x[1] as f32));
         }
         h.tree.set(cuts, 1);
         let mut parts = [[[0f64; 2]; SLICE]; MOST];
@@ -536,10 +542,10 @@ impl Master {
             let level = 4.342_945 * (2.0 * h.power[k]).max(1e-10).ln();
             h.counts[k][(-level).clamp(0.0, 99.0) as usize] += 1;
         }
-        if news {
+        if news && let Some(own) = self.own.peek() {
             let p = &ctx.shared.probe;
             for k in 0..DOTS {
-                p[cell::HEARD + k].set(self.own.mean(k).max(FLOOR));
+                p[cell::HEARD + k].set(own.mean(k).max(FLOOR));
             }
             for (i, x) in [(cell::ASKED, h.meter.seconds), (cell::H_LOUD, h.meter.integrated()), (cell::H_TOP, to_db(h.top.max(1e-5)))] {
                 p[i].set(x);
@@ -563,6 +569,7 @@ impl Master {
 
 impl Engine for Master {
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
+        self.out.show(ctx.watched());
         let n = io.l.len();
         let rate = self.rate;
         let slice = rate / n as f32;
@@ -789,7 +796,7 @@ impl Master {
         let mut peak = [0f32; 2];
         for x in x {
             news |= self.meter.push(x[0], x[1]);
-            seen |= self.out.push(x[0] as f32, x[1] as f32);
+            seen |= self.out.get().is_some_and(|s| s.push(x[0] as f32, x[1] as f32));
             for c in 0..2 {
                 peak[c] = peak[c].max(self.peaks[c].push(x[c] as f32));
             }
@@ -832,12 +839,12 @@ impl Master {
                 p[cell::BALANCE].set((4.342_945 * ((ll + 1e-9) / (rr + 1e-9)).ln()) as f32);
             }
         }
-        if seen {
-            for (k, l) in self.out.level.iter().enumerate() {
+        if seen && let Some(out) = self.out.peek() {
+            for (k, l) in out.level.iter().enumerate() {
                 p[cell::OUT + k].set(*l);
             }
             for (k, f) in self.fall.iter_mut().enumerate() {
-                let most = self.out.level[3 * k..3 * k + 3].iter().copied().fold(FLOOR, f32::max);
+                let most = out.level[3 * k..3 * k + 3].iter().copied().fold(FLOOR, f32::max);
                 // Steps of 3 dB from -78 dB on, tilted, so that music fills the height.
                 *f = f.max(((most + 3.5 * (dot_hz(3.0 * k as f32 + 1.0) / 1000.0).log2() + 80.0) / 3.0).clamp(0.0, 26.0).round());
             }

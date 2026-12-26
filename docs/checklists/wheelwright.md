@@ -15,7 +15,7 @@ B-3X by IK Multimedia is made with the maker of the real organ and costs $299.99
 | Second amp for guitar sounds | Yes, 2 amps, 4x12 | Eight fixed cabinets instead of the turning speaker or mixed with it |
 | Other organs | No | Two transistor combos and a house organ with five tabs |
 | Microtuning, MPE, undo, MIDI learn | MIDI learn | All |
-| Sounds | Not counted on the page | 62 |
+| Sounds | Not counted on the page | 99 |
 | Formats | VST2, VST3, AU, AAX, app | VST3, CLAP, app |
 
 ## Where it falls short

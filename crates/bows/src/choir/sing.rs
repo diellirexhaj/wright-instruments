@@ -2,7 +2,7 @@
 
 use super::kinds::Kind;
 use super::speech::{self, PARTS, Pose, Syllable, is_vowel, phone};
-use super::tract::{HOLLOW, POLES, Round, SAW, SHAPES, WIDE, Work, open_part, read, tables};
+use super::tract::{HOLLOW, POLES, Round, SAW, SHAPES, WIDE, Work, open_part, read, round, tables};
 use crate::lanes::{loud, nearer, noises, two_to};
 use crate::player::{Slide, Sway};
 use wright_dsp::osc::sine;
@@ -52,7 +52,8 @@ pub struct Style {
 /// What the folds of one singer do during a slice.
 #[derive(Clone, Copy, Debug)]
 struct Folds {
-    waves: [&'static Round; 2],
+    /// Numbers of two tables.
+    waves: [usize; 2],
     /// How much of the second wave.
     blend: f32,
     turn: f32,
@@ -597,7 +598,7 @@ pub fn lane_of(q: usize) -> (usize, usize) {
 }
 
 /// The folds of eight singers for `n` samples. Whoever is not busy stays as they are.
-pub fn breathe(eight: &mut [Singer], w: &mut Work, n: usize, st: &Style) {
+pub fn breathe(eight: &mut [Singer], w: &mut Work, n: usize, st: &Style, waves: &[f32]) {
     let Some((first, _)) = eight.split_first() else { return };
     let still = Folds { turn: 0.0, voiced: 0.0, air: 0.0, was: 0.0, step: 0.0, ..first.folds };
     let folds: [Folds; WIDE] = std::array::from_fn(|s| eight.get(s).filter(|p| p.busy).map_or(still, |p| p.folds));
@@ -610,7 +611,8 @@ pub fn breathe(eight: &mut [Singer], w: &mut Work, n: usize, st: &Style) {
     }
     state!(phase, shiver, amp, tilt);
     let mut rng: [Rng; WIDE] = std::array::from_fn(|s| eight.get(s).map_or(Rng::new(1), |p| p.rng));
-    let (first, second): ([&Round; WIDE], [&Round; WIDE]) = (folds.map(|f| f.waves[0]), folds.map(|f| f.waves[1]));
+    let (first, second): ([&Round; WIDE], [&Round; WIDE]) =
+        (folds.map(|f| round(waves, f.waves[0])), folds.map(|f| round(waves, f.waves[1])));
     let (rasp, blends) = (st.rasp, blend.iter().any(|q| *q > 0.0));
     for i in 0..n {
         let mut round = false;

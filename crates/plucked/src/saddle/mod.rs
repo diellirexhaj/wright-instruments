@@ -16,11 +16,11 @@ use std::sync::atomic::Ordering::Relaxed;
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Family, Io, SLICE, Shared, Spec, Unit, Values, params};
 use wright_dsp::analyse::Analyser;
-use wright_dsp::convolver::Convolver;
 use wright_dsp::delay::Line;
 use wright_dsp::dynamics::{Ballistics, squeeze};
 use wright_dsp::filters::{Biquad, Coeffs};
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::Later;
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{db, glide, mix, to_db};
 
@@ -148,7 +148,7 @@ fn build(o: &[f32; 12], shared: &Shared, rate: f32) -> Wood {
             Some(curve) => {
                 let ir = learn::filter(&curve, o[10], rate);
                 show(&ir, shared, rate);
-                Wood([Convolver::new(&ir), Convolver::new(&ir)])
+                Wood::of(&ir, &ir)
             }
             None => {
                 show(&[1.0], shared, rate);
@@ -168,13 +168,14 @@ fn build(o: &[f32; 12], shared: &Shared, rate: f32) -> Wood {
     };
     let [l, r] = wood::responses(&k.body, &place, rate);
     show(&l, shared, rate);
-    Wood([Convolver::new(&l), Convolver::new(&r)])
+    Wood::of(&l, &r)
 }
 
 struct Bench {
     rate: f32,
     wood: Wood,
-    shifter: Shifter,
+    /// Only there while somebody looks at the tuner.
+    tuner: Later<Shifter>,
     colour: [Biquad; 4],
     tone: [Biquad; 5],
     side_tone: [Biquad; 5],
@@ -187,8 +188,11 @@ struct Bench {
     down: f32,
     soft: (f32, f32),
     guard: Guard,
-    listener: learn::Listener,
+    /// Only there while the player teaches it something.
+    listener: Later<learn::Listener>,
     listening: bool,
+    /// Windows that the listener has heard.
+    frames: u32,
     take: f32,
     level: f32,
     gain: Ballistics,
@@ -196,8 +200,8 @@ struct Bench {
     wander: [(f32, f32); 2],
     rng: wright_dsp::Rng,
     space: Space,
-    before: Analyser,
-    after: Analyser,
+    /// Spectra before and after, for the window.
+    seen: Later<[Analyser; 2]>,
 }
 
 impl Bench {
@@ -206,7 +210,7 @@ impl Bench {
         Self {
             rate,
             wood: Wood::none(),
-            shifter: Shifter::new(rate),
+            tuner: Later::new(move |_| Shifter::new(rate)),
             colour: [flat; 4],
             tone: [flat; 5],
             side_tone: [flat; 5],
@@ -218,8 +222,9 @@ impl Bench {
             down: 0.0,
             soft: (0.0, 0.0),
             guard: Guard::new(rate),
-            listener: learn::Listener::new(rate),
+            listener: Later::new(move |_| learn::Listener::new(rate)),
             listening: false,
+            frames: 0,
             take: 0.0,
             level: 0.0,
             gain: Ballistics::default(),
@@ -227,8 +232,7 @@ impl Bench {
             wander: [(0.0, 0.0); 2],
             rng: wright_dsp::Rng::new(77),
             space: Space::new(rate),
-            before: Analyser::new(rate),
-            after: Analyser::new(rate),
+            seen: Later::new(move |_| [Analyser::new(rate), Analyser::new(rate)]),
         }
     }
 
@@ -310,34 +314,44 @@ impl Engine for Bench {
         let mut loudest = 0f32;
         for i in 0..n {
             let s = 0.5 * (io.l[i] + io.r[i]) * input;
-            heard = self.shifter.listen(s);
             loudest = loudest.max(s.abs());
             x[i] = s as f64;
+        }
+        if !ctx.watched() {
+            self.tuner.rest();
+        } else if let Some(tuner) = self.tuner.need(1) {
+            x[..n].iter().for_each(|s| heard = tuner.listen(*s as f32));
         }
         ctx.probe(0, loudest);
         ctx.probe(1, if heard.clarity > 0.8 && heard.level > 6e-4 { heard.freq } else { 0.0 });
 
         // Learning: the pickup comes in here, the microphone through the side input.
         let listen = v.on(P::LEARN);
-        if listen && !self.listening {
-            self.listener.clear();
-        }
         let mut news = false;
         let mut mic = 0f32;
         if listen {
-            if let Some((l, r)) = &io.side {
-                for i in 0..n {
-                    let m = 0.5 * (l[i] + r[i]);
-                    mic = mic.max(m.abs());
-                    news |= self.listener.tick(x[i] as f32, m);
+            if let Some(listener) = self.listener.need(1) {
+                if !self.listening {
+                    listener.clear();
                 }
+                self.listening = true;
+                if let Some((l, r)) = &io.side {
+                    for i in 0..n {
+                        let m = 0.5 * (l[i] + r[i]);
+                        mic = mic.max(m.abs());
+                        news |= listener.tick(x[i] as f32, m);
+                    }
+                }
+                self.frames = listener.frames;
             }
+        } else {
+            self.listener.rest();
         }
         ctx.probe(2, mic);
-        ctx.probe(3, self.listener.frames as f32 * 0.5 * self.listener_window());
-        let done = !listen && self.listening && self.listener.frames > 8;
-        if (news && self.listener.frames % 2 == 0) || done {
-            let h = self.listener.heard();
+        ctx.probe(3, self.frames as f32 * 0.5 * self.listener_window());
+        let done = !listen && self.listening && self.frames > 8;
+        if let Some(listener) = self.listener.peek().filter(|_| (news && self.frames % 2 == 0) || done) {
+            let h = listener.heard();
             for (j, part) in h.iter().enumerate() {
                 for (k, y) in part.iter().enumerate() {
                     ctx.probe(HEARD + j * learn::BANDS + k, *y);
@@ -348,14 +362,20 @@ impl Engine for Bench {
             self.take = (self.take + 1.0) % 1000.0 + if self.take >= 999.0 { 1.0 } else { 0.0 };
             ctx.probe(TAKE, self.take);
         }
-        self.listening = listen;
+        self.listening &= listen;
 
-        for s in &x[..n] {
-            if self.before.push(*s as f32) {
-                for (k, b) in self.before.bands.iter().enumerate() {
-                    ctx.probe(BEFORE + k, *b);
+        if ctx.watched() {
+            if let Some([before, _]) = self.seen.need(1) {
+                for s in &x[..n] {
+                    if before.push(*s as f32) {
+                        for (k, b) in before.bands.iter().enumerate() {
+                            ctx.probe(BEFORE + k, *b);
+                        }
+                    }
                 }
             }
+        } else {
+            self.seen.rest();
         }
 
         // Feedback is looked for in what comes in.
@@ -365,8 +385,11 @@ impl Engine for Bench {
             for s in &x[..n] {
                 self.guard.listen(*s as f32, &m);
             }
-        } else if self.guard.notches.iter().any(|n| n.depth < 0.0) {
-            self.guard.clear();
+        } else {
+            self.guard.rest();
+            if self.guard.notches.iter().any(|n| n.depth < 0.0) {
+                self.guard.clear();
+            }
         }
 
         let x = &mut x[..n];
@@ -413,12 +436,7 @@ impl Engine for Bench {
         l[..n].copy_from_slice(x);
         r[..n].copy_from_slice(x);
         if blend > 0.0 {
-            self.wood.0[0].process(&mut l[..n]);
-            if learned {
-                r = l
-            } else {
-                self.wood.0[1].process(&mut r[..n])
-            }
+            self.wood.process(&mut l[..n], &mut r[..n]);
             let (a, b) = ((1.0 - blend) as f64, blend as f64);
             for i in 0..n {
                 l[i] = a * x[i] + b * l[i];
@@ -501,14 +519,20 @@ impl Engine for Bench {
                 a[i] = dl[i] + room * a[i];
                 b[i] = dr[i] + room * b[i];
             }
+        } else {
+            self.space.rest();
         }
         let level = db(v[P::LEVEL]) * if v.on(P::MUTE) { 0.0 } else { 1.0 };
         for i in 0..n {
             io.l[i] = a[i] * level;
             io.r[i] = b[i] * level;
-            if self.after.push(0.5 * (io.l[i] + io.r[i])) {
-                for (k, y) in self.after.bands.iter().enumerate() {
-                    ctx.probe(AFTER + k, *y);
+        }
+        if let Some([_, after]) = self.seen.get().filter(|_| ctx.watched()) {
+            for i in 0..n {
+                if after.push(0.5 * (io.l[i] + io.r[i])) {
+                    for (k, y) in after.bands.iter().enumerate() {
+                        ctx.probe(AFTER + k, *y);
+                    }
                 }
             }
         }

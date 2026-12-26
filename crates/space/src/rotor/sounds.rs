@@ -203,5 +203,263 @@ fn plain() -> Vec<Preset> {
                 (PUSH, 10.0),
             ],
         ),
+        // Beats and basses.
+        p(
+            drums,
+            "Hats on a fast wheel",
+            &[FAST, cab("Two small horns"), (CROSS, 1.4), (H_FAST, 480.0), (SPREAD, 1.5), (LOW, 400.0), (MIX, 0.7)],
+        ),
+        p(
+            drums,
+            "808 stands still, the top turns",
+            &[SLOW, (H_SLOW, 90.0), (CROSS, 0.6), (LOW, 160.0), (SPREAD, 1.4), (PUSH, 7.0), (MIX, 0.75)],
+        ),
+        p(
+            drums,
+            "Loop chopped in sixteenths",
+            &[(LEVEL, -1.8), (ROTOR, 0.0), trem("Chopper"), (T_SYNC, 10.0), (T_DEPTH, 0.95), amp("Transistors"), (PUSH, 6.0)],
+        ),
+        p(
+            drums,
+            "Clap in a steel locker",
+            &[
+                (LEVEL, -3.5),
+                FAST,
+                cab("Steel locker"),
+                (WALLS, 1.8),
+                (ROOM, 0.5),
+                (ROOM_SIZE, 0.2),
+                amp("Loud stack"),
+                (PUSH, 8.0),
+                (MIX, 0.6),
+            ],
+        ),
+        // Keys and synths.
+        p(
+            keys,
+            "Trap keys, slow throb",
+            &[
+                (ROTOR, 0.0),
+                trem("Lamp and cell"),
+                (T_SYNC, 5.0),
+                (T_DEPTH, 0.7),
+                amp("Small valves"),
+                (PUSH, 7.0),
+                (HIGH, 5000.0),
+                mic("Ribbon"),
+            ],
+        ),
+        p(
+            keys,
+            "Neo-soul chords, side to side",
+            &[
+                (LEVEL, -1.8),
+                (ROTOR, 0.0),
+                trem("Side to side"),
+                (T_SYNC, 6.0),
+                (T_DEPTH, 0.9),
+                scan("V1"),
+                amp("Forty watts"),
+                (PUSH, 8.0),
+                (AMP_TONE, -0.2),
+            ],
+        ),
+        p(
+            keys,
+            "Pluck thrown around the room",
+            &[FAST, cab("Open back, studio"), (H1_A, -150.0), (H2_A, 150.0), (SPREAD, 1.5), (ROOM, 0.55), (ROOM_SIZE, 0.8), (BEAM, 1.8)],
+        ),
+        p(
+            keys,
+            "Synth brass on two motors",
+            &[FAST, (H_FAST, 330.0), (D_FAST, 210.0), (D_BACK, 1.0), amp("Forty hot watts"), (PUSH, 10.0), (SIDES, 0.5)],
+        ),
+        p(
+            keys,
+            "Dark pad, almost no motion",
+            &[
+                SLOW,
+                cab("Low walnut"),
+                (H_SLOW, 12.0),
+                (D_SLOW, 10.0),
+                (DOORS, 0.2),
+                mic("Ribbon"),
+                (HIGH, 3000.0),
+                (ROOM, 0.5),
+                (ROOM_SIZE, 0.9),
+            ],
+        ),
+        // Guitars.
+        p(
+            guitar,
+            "Indie chords, wobbling",
+            &[(LEVEL, -1.9), (ROTOR, 0.0), (VIBE, 1.0), (V_ONLY, 1.0), (V_RATE, 3.4), (V_DEPTH, 0.6), amp("Small valves"), (PUSH, 5.0)],
+        ),
+        p(
+            guitar,
+            "Drone in a stage box",
+            &[
+                SLOW,
+                cab("Large stage box"),
+                (H_SLOW, 60.0),
+                (D_SLOW, 26.0),
+                amp("Fuzz box"),
+                (PUSH, 9.0),
+                (ROOM, 0.6),
+                (ROOM_SIZE, 1.0),
+                mic("Stage"),
+            ],
+        ),
+        p(
+            guitar,
+            "Highlife line on a little horn",
+            &[(LEVEL, -0.5), FAST, cab("Two small horns"), (H_FAST, 300.0), (DOPPLER, 0.6), (SWELL, 1.4), amp("Clean"), (MIX, 0.75)],
+        ),
+        p(
+            guitar,
+            "Blues, valves and one drum",
+            &[SLOW, cab("Only the drum"), (D_SLOW, 48.0), amp("Forty hot watts"), (PUSH, 12.0), mic("Ribbon")],
+        ),
+        // Voices, strings, winds.
+        p(
+            voice,
+            "R&B voice, soft halo",
+            &[
+                (LEVEL, -3.4),
+                SLOW,
+                (H_SLOW, 52.0),
+                (D_SLOW, 44.0),
+                (SIDES, 0.9),
+                amp("Clean"),
+                (ROOM, 0.3),
+                (ROOM_SIZE, 0.7),
+                (LOW, 200.0),
+                (MIX, 0.45),
+            ],
+        ),
+        p(
+            voice,
+            "Ad-lib in a small horn",
+            &[
+                FAST,
+                cab("Two small horns"),
+                amp("Loud stack"),
+                (PUSH, 14.0),
+                mic("Old carbon"),
+                (LOW, 500.0),
+                (HIGH, 5000.0),
+                (LEVEL, -3.1),
+            ],
+        ),
+        p(
+            voice,
+            "Saxophone near the wheel",
+            &[
+                FAST,
+                cab("Tall walnut"),
+                (H_FAST, 370.0),
+                (BALANCE, 0.4),
+                (H1_D, 0.6),
+                (H2_D, 0.9),
+                amp("Forty watts"),
+                (PUSH, 6.0),
+                (MIX, 0.65),
+            ],
+        ),
+        p(
+            voice,
+            "Strings that breathe in bars",
+            &[SLOW, (BEAT, 1.0), (BEAT_SLOW, 3.0), (BEAT_FAST, 5.0), cab("Church chest"), (ROOM, 0.5), (ROOM_SIZE, 0.8), (MIX, 0.85)],
+        ),
+        // Organ.
+        p(
+            organ,
+            "House organ, wheel at speed",
+            &[FAST, cab("Low walnut"), scan("V3"), amp("Transistors"), (PUSH, 10.0), (H_FAST, 420.0), (LOW, 90.0)],
+        ),
+        p(organ, "Garage organ, no cabinet", &[(LEVEL, -2.7), (ROTOR, 0.0), scan("C3"), amp("Transistors"), (PUSH, 13.0), (AMP_TONE, 0.3)]),
+        p(
+            organ,
+            "Prayer in an empty room",
+            &[
+                SLOW,
+                cab("Tall walnut"),
+                (H1_D, 2.6),
+                (H2_D, 2.6),
+                (D1_D, 2.6),
+                (D2_D, 2.6),
+                scan("C1"),
+                (ROOM, 0.8),
+                (ROOM_SIZE, 1.0),
+                (LEVEL, -1.0),
+            ],
+        ),
+        // Lamps and scanners.
+        p(
+            lamps,
+            "Lamp in dotted eighths",
+            &[(ROTOR, 0.0), (VIBE, 1.0), (V_SYNC, 8.0), (V_DEPTH, 1.0), (V_BACK, 0.5), amp("Forty watts"), (PUSH, 4.0)],
+        ),
+        p(
+            lamps,
+            "Two lamps facing each other",
+            &[(ROTOR, 0.0), (VIBE, 1.0), (V_RATE, 0.25), (V_DEPTH, 1.0), (V_APART, 1.0), (SIDES, 1.0), (V_BACK, 0.6)],
+        ),
+        p(lamps, "Scanner in a hurry", &[(LEVEL, -1.8), (ROTOR, 0.0), scan("V3"), (SCAN_RATE, 11.5), amp("Iron only"), (PUSH, 8.0)]),
+        // In time.
+        p(
+            beat,
+            "Tremolo in triplets",
+            &[(ROTOR, 0.0), trem("Valve bias"), (T_SYNC, 9.0), (T_DEPTH, 0.9), amp("Small valves"), (PUSH, 4.0)],
+        ),
+        p(
+            beat,
+            "Halves left, halves right",
+            &[(LEVEL, -1.7), (ROTOR, 0.0), trem("Side to side"), (T_SYNC, 4.0), (T_DEPTH, 1.0), amp("Clean")],
+        ),
+        p(
+            beat,
+            "Wheel turns once a quarter",
+            &[SLOW, (BEAT, 1.0), (BEAT_SLOW, 5.0), (BEAT_FAST, 7.0), (SWELL, 2.0), (BEAM, 1.6), (SPREAD, 1.5), (PUSH, 4.0)],
+        ),
+        p(
+            beat,
+            "Bass left alone, treble in sixteenths",
+            &[(ROTOR, 0.0), trem("Two bands"), (T_SYNC, 10.0), (T_DEPTH, 1.0), amp("Iron only"), (PUSH, 6.0)],
+        ),
+        p(
+            beat,
+            "Winds up over four bars",
+            &[SLOW, (H_SLOW, 40.0), (H_UP, 0.05), (H_DOWN, 0.05), (SWELL, 1.6), (PUSH, 7.0), amp("Forty hot watts")],
+        )
+        .fx(n, &[(C::LFO1_SYNC, 1.0), (C::LFO1_SHAPE, 2.0)])
+        .moved(n, 0, 1, H_SLOW, 0.75),
+        // Odd ones.
+        p(
+            odd,
+            "Helicopter over the block",
+            &[
+                SLOW,
+                cab("Room fan"),
+                (D_SLOW, 150.0),
+                (H_SLOW, 150.0),
+                (SWELL, 2.0),
+                (BEAM, 2.0),
+                (MOTOR, -10.0),
+                (LOW, 120.0),
+                (HIGH, 3500.0),
+            ],
+        ),
+        p(
+            odd,
+            "Record player as a speaker",
+            &[SLOW, cab("Only the drum"), (D_SLOW, 33.0), (DOPPLER, 2.0), mic("Old carbon"), amp("Fuzz box"), (PUSH, 0.0), (HIGH, 4500.0)],
+        ),
+        p(
+            odd,
+            "Spins while you play hard",
+            &[(LEVEL, 1.4), SLOW, (H_SLOW, 20.0), (H_UP, 0.2), (H_DOWN, 0.6), (SWELL, 1.8), (DOPPLER, 1.6), (PUSH, 8.0)],
+        )
+        .moved(n, 0, 8, H_SLOW, 0.9),
     ]
 }

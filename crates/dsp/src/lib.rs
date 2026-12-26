@@ -3,6 +3,7 @@
 pub mod analyse;
 pub mod clip;
 pub mod convolver;
+pub mod crew;
 pub mod delay;
 pub mod dynamics;
 pub mod env;
@@ -12,10 +13,12 @@ pub mod modal;
 pub mod osc;
 pub mod oversample;
 pub mod pitch;
+pub mod shelf;
 pub mod smooth;
 pub mod space;
 pub mod spectrum;
 pub mod stft;
+pub mod store;
 pub mod svf;
 
 pub use realfft;

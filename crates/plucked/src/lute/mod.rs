@@ -17,6 +17,7 @@ use std::any::Any;
 use wright_core::face::*;
 use wright_core::{Ctx, Curve, Def, Engine, Event, Io, SLICE, Spec, Unit, Values, params};
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::Later;
 use wright_dsp::{Rng, db, mix};
 
 const KEYS: &[&str] = &["As built", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -194,6 +195,8 @@ struct Course {
 /// Thin strings under the others, which only answer to what the bridge does.
 struct Below {
     lines: [Vec<f32>; 13],
+    /// Scale, home and ring that the lengths were made for.
+    tuned: (usize, i32, f32),
     at: usize,
     lens: [f32; 13],
     lows: [f32; 13],
@@ -208,6 +211,7 @@ impl Below {
         let size = (rate / 55.0) as usize + 8;
         Self {
             lines: std::array::from_fn(|_| vec![0.0; size.next_power_of_two()]),
+            tuned: (usize::MAX, 0, 0.0),
             at: 0,
             lens: [100.0; 13],
             lows: [0.0; 13],
@@ -261,8 +265,8 @@ struct Player {
     gather: f32,
     touch: f32,
     running: bool,
-    below: Below,
-    below_for: (usize, i32, f32),
+    /// Only there while a lute that has them is played.
+    below: Later<Below>,
     wood: Wood,
     noises: Noises,
     space: Space,
@@ -277,7 +281,7 @@ impl Player {
     fn new(rate: f32) -> Self {
         let set = Set { freq: 220.0, low: 1.0, high: 0.5, stiff: 0.0, apart: 0.0, longer: 1.0 };
         let course = |s: u32| Course {
-            strands: [Strand::new(rate, 24.0, 200 + s), Strand::new(rate, 24.0, 230 + s)],
+            strands: [Strand::new(rate, 200.0, 200 + s), Strand::new(rate, 200.0, 230 + s)],
             finger: Finger::default(),
             set,
             state: State::Lifted,
@@ -295,7 +299,7 @@ impl Player {
             scale: 0,
             home: 60,
             courses: std::array::from_fn(|s| course(s as u32)),
-            drones: std::array::from_fn(|s| Strand::new(rate, 24.0, 260 + s as u32)),
+            drones: std::array::from_fn(|s| Strand::new(rate, 200.0, 260 + s as u32)),
             drone_at: 0,
             drone_clock: Clock::default(),
             keys: Vec::with_capacity(128),
@@ -310,8 +314,7 @@ impl Player {
             gather: -1.0,
             touch: 0.8,
             running: false,
-            below: Below::new(rate),
-            below_for: (usize::MAX, 0, 0.0),
+            below: Later::new(move |_| Below::new(rate)),
             wood: Wood::none(),
             noises: Noises::new(rate, 77),
             space: Space::new(rate),
@@ -344,6 +347,27 @@ impl Player {
                 self.lute.home + if up > 6 { up - 12 } else { up }
             }
         };
+    }
+
+    /// Makes room on all strings for their lowest notes, and on the ones of a harp for this key.
+    fn room(&mut self, key: u8, v: &Values, ctx: &Ctx) -> bool {
+        let (neck, lowest) = (self.neck(), self.hz_of(key, v, ctx));
+        let mut all = true;
+        for (s, c) in self.courses.iter_mut().enumerate() {
+            let open = self.lute.open.get(s).map_or(-1, |o| *o as i32);
+            let hz = match (neck, open >= 0) {
+                // Keys below the open string are played on it as well.
+                (true, true) => ctx.tuning.at(open as f32).min(53.0),
+                (true, false) => continue,
+                // Long enough for most notes, so that the one before can fade in it undisturbed.
+                _ => lowest.min(53.0),
+            };
+            all &= c.strands.iter_mut().fold(true, |all, x| x.room(hz) && all);
+        }
+        for (x, up) in self.drones.iter_mut().zip(self.lute.drones).filter(|d| d.1 < 99) {
+            all &= x.room(ctx.tuning.at(self.home as f32) * (up as f32 / 12.0).exp2());
+        }
+        all
     }
 
     fn neck(&self) -> bool {
@@ -813,7 +837,27 @@ impl Player {
     }
 }
 
+/// The room it stands in.
+fn hall(v: &Values) -> Room {
+    let size = v[P::ROOM_SIZE];
+    Room {
+        size: 0.12 + 0.9 * size,
+        decay: 0.25 * 9f32.powf(size),
+        predelay: 0.004 + 0.02 * size,
+        damp: 5400.0,
+        low: 140.0,
+        early: 0.6,
+        ..Room::default()
+    }
+}
+
 impl Engine for Player {
+    fn ready(&mut self, e: &Event, v: &Values, ctx: &Ctx) -> bool {
+        let Event::On { key, .. } = *e else { return true };
+        self.prepare(v);
+        self.room(key, v, ctx)
+    }
+
     fn event(&mut self, e: Event, v: &Values, ctx: &mut Ctx) {
         self.prepare(v);
         let rolls = v.pick(P::MODE) == 1;
@@ -890,7 +934,9 @@ impl Engine for Player {
                     c.state = State::Lifted;
                 }
                 self.drones.iter_mut().for_each(Strand::silence);
-                self.below.lines.iter_mut().for_each(|l| l.fill(0.0));
+                if let Some(below) = self.below.get() {
+                    below.lines.iter_mut().for_each(|l| l.fill(0.0));
+                }
                 self.keys.clear();
                 self.running = false;
                 self.pedal = false;
@@ -994,20 +1040,22 @@ impl Engine for Player {
         }
         self.noises.process(&mut wood[..n], &mut none[..n], 0.0);
         let taraf = v[P::TARAF];
-        if self.lute.taraf > 0 && taraf > 0.0 {
+        if self.lute.taraf == 0 || taraf <= 0.0 {
+            self.below.rest();
+        } else if let Some(below) = self.below.need(1) {
             let now = (self.scale, self.home, v[P::TARAF_RING]);
-            if now != self.below_for {
-                self.below_for = now;
+            if now != below.tuned {
+                below.tuned = now;
                 let home = ctx.tuning.at(self.home as f32);
                 for k in 0..13 {
                     let f = home * (scales::climb(self.scale, k as i32) / 1200.0).exp2();
                     // The low-pass in the loop takes time as well.
-                    self.below.lens[k] = (rate / f - (1.0 - self.below.soft) / self.below.soft).max(4.0);
-                    self.below.gain[k] = (-6.9 / (f * now.2)).exp();
+                    below.lens[k] = (rate / f - (1.0 - below.soft) / below.soft).max(4.0);
+                    below.gain[k] = (-6.9 / (f * now.2)).exp();
                 }
             }
             let x = wood;
-            self.below.process(n, &x[..n], &mut wood[..n], 0.75 * taraf);
+            below.process(n, &x[..n], &mut wood[..n], 0.75 * taraf);
         }
         let loud = wood[..n].iter().fold(0f32, |a, x| a.max(x.abs()));
         self.rest = if loud > 1e-5 { 0 } else { self.rest.saturating_add(n as u32) };
@@ -1017,6 +1065,12 @@ impl Engine for Player {
         ctx.probe(24, SWITCHED.iter().position(|a| *a == self.art).unwrap_or(0) as f32);
         ctx.probe(25, if self.running { 1.0 } else { 0.0 });
         if self.rest > (rate * 2.5) as u32 {
+            // The next note finds its room ready.
+            if v[P::ROOM] > 0.0 {
+                self.space.keep(&hall(v))
+            } else {
+                self.space.rest()
+            }
             return;
         }
         let (mut l, mut r) = ([0f64; SLICE], [0f64; SLICE]);
@@ -1026,8 +1080,7 @@ impl Engine for Player {
             l[i] = (wood[i] - self.middle) as f64;
             r[i] = l[i];
         }
-        self.wood.0[0].process(&mut l[..n]);
-        self.wood.0[1].process(&mut r[..n]);
+        self.wood.process(&mut l[..n], &mut r[..n]);
         let level = db(v[P::LEVEL]);
         let (mut a, mut b) = ([0f32; SLICE], [0f32; SLICE]);
         for i in 0..n {
@@ -1038,21 +1091,13 @@ impl Engine for Player {
         }
         let room = v[P::ROOM];
         if room > 0.0 {
-            let size = v[P::ROOM_SIZE];
-            let what = Room {
-                size: 0.12 + 0.9 * size,
-                decay: 0.25 * 9f32.powf(size),
-                predelay: 0.004 + 0.02 * size,
-                damp: 5400.0,
-                low: 140.0,
-                early: 0.6,
-                ..Room::default()
-            };
-            self.space.process(&mut a[..n], &mut b[..n], &what);
+            self.space.process(&mut a[..n], &mut b[..n], &hall(v));
             for i in 0..n {
                 io.l[i] += a[i] * room;
                 io.r[i] += b[i] * room;
             }
+        } else {
+            self.space.rest();
         }
     }
 

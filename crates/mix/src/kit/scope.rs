@@ -1,8 +1,9 @@
 //! A spectrum with the same detail at every sample rate, for displays and for comparing sounds.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use wright_dsp::realfft::RealToComplex;
 use wright_dsp::realfft::num_complex::Complex32;
-use wright_dsp::realfft::{RealFftPlanner, RealToComplex};
+use wright_dsp::store::{Pool, forth, is_live};
 
 /// Points from 10 Hz to 30 kHz, evenly spaced in octaves.
 pub const DOTS: usize = 240;
@@ -22,20 +23,62 @@ pub fn hz_at(place: f32) -> f32 {
     10.0 * 3000f32.powf(place)
 }
 
-pub struct Scope {
-    ring: Vec<[f32; 2]>,
-    at: usize,
-    since: usize,
-    every: usize,
-    window: Vec<f32>,
-    fft: Arc<dyn RealToComplex<f32>>,
+/// Where a spectrum is worked out.
+struct Desk {
     input: Vec<f32>,
     bins: Vec<Complex32>,
     /// Power of both channels.
     power: Vec<f32>,
     scratch: Vec<Complex32>,
+}
+
+/// Everything that is the same for all scopes at one sample rate. They also work on one desk:
+/// each needs it for a tenth of a millisecond, thirty times in a second.
+struct Kit {
+    window: Vec<f32>,
+    fft: Arc<dyn RealToComplex<f32>>,
     /// Bins that belong to each point and the place between two bins for the low ones.
     reach: Vec<(usize, usize, f32)>,
+    desk: Mutex<Desk>,
+}
+
+impl Kit {
+    fn new(rate: f32, size: usize) -> Self {
+        let fft = forth(size);
+        let per_bin = size as f32 / rate;
+        let last = size / 2;
+        let reach = (0..DOTS)
+            .map(|k| {
+                let f = dot_hz(k as f32) * per_bin;
+                let (a, b) = (f * 0.983, f * 1.017);
+                if b - a < 1.0 { ((f as usize).min(last - 1), 0, f.fract()) } else { ((a as usize).min(last), (b as usize).min(last), 0.0) }
+            })
+            .collect();
+        let desk = Mutex::new(Desk {
+            input: fft.make_input_vec(),
+            bins: fft.make_output_vec(),
+            power: vec![0.0; size / 2 + 1],
+            scratch: fft.make_scratch_vec(),
+        });
+        // On macOS a lock asks for memory when it is used for the first time.
+        drop(desk.lock());
+        Self {
+            window: (0..size).map(|i| (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / size as f32).cos()) * 4.0 / size as f32).collect(),
+            fft,
+            reach,
+            desk,
+        }
+    }
+}
+
+static KITS: Pool<u32, Kit> = Pool::new();
+
+pub struct Scope {
+    ring: Vec<[f32; 2]>,
+    at: usize,
+    since: usize,
+    every: usize,
+    kit: Arc<Kit>,
     /// Peaks in dB (a full sine is 0), falling at `fall` dB per update.
     pub level: [f32; DOTS],
     pub fall: f32,
@@ -49,29 +92,13 @@ impl Scope {
     /// `turn` out of three keeps several of them from working in the same block.
     pub fn new(rate: f32, turn: usize) -> Self {
         let size = ((8192.0 * rate / 48_000.0) as usize).next_power_of_two().max(8192);
-        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(size);
         let every = (rate / 30.0) as usize;
-        let per_bin = size as f32 / rate;
-        let last = size / 2;
-        let reach = (0..DOTS)
-            .map(|k| {
-                let f = dot_hz(k as f32) * per_bin;
-                let (a, b) = (f * 0.983, f * 1.017);
-                if b - a < 1.0 { ((f as usize).min(last - 1), 0, f.fract()) } else { ((a as usize).min(last), (b as usize).min(last), 0.0) }
-            })
-            .collect();
         Self {
-            power: vec![0.0; size / 2 + 1],
             ring: vec![[0.0; 2]; size],
             at: 0,
             since: every * (turn % 3) / 3,
             every,
-            input: fft.make_input_vec(),
-            bins: fft.make_output_vec(),
-            scratch: fft.make_scratch_vec(),
-            window: (0..size).map(|i| (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / size as f32).cos()) * 4.0 / size as f32).collect(),
-            fft,
-            reach,
+            kit: KITS.get(rate.to_bits(), || Kit::new(rate, size)),
             level: [FLOOR; DOTS],
             fall: 1.2,
             sum: [0.0; DOTS],
@@ -97,33 +124,45 @@ impl Scope {
         if self.since < self.every {
             return false;
         }
+        if !self.measure() {
+            // Another one is at the desk: again in a moment.
+            self.since -= 16;
+            return false;
+        }
         self.since = 0;
-        self.measure();
         true
     }
 
-    fn measure(&mut self) {
-        self.power.fill(0.0);
+    fn measure(&mut self) -> bool {
+        let kit = &*self.kit;
+        let mut desk = match kit.desk.try_lock() {
+            Ok(desk) => desk,
+            Err(TryLockError::Poisoned(desk)) => desk.into_inner(),
+            Err(_) if is_live() => return false,
+            Err(_) => kit.desk.lock().unwrap_or_else(PoisonError::into_inner),
+        };
+        let Desk { input, bins, power, scratch } = &mut *desk;
+        power.fill(0.0);
         for c in 0..2 {
             let (new, old) = self.ring.split_at(self.at);
-            for ((x, r), w) in self.input.iter_mut().zip(old.iter().chain(new)).zip(&self.window) {
+            for ((x, r), w) in input.iter_mut().zip(old.iter().chain(new)).zip(&kit.window) {
                 *x = r[c] * w;
             }
-            if self.fft.process_with_scratch(&mut self.input, &mut self.bins, &mut self.scratch).is_err() {
-                return;
+            if kit.fft.process_with_scratch(input, bins, scratch).is_err() {
+                return true;
             }
-            for (p, b) in self.power.iter_mut().zip(&self.bins) {
+            for (p, b) in power.iter_mut().zip(bins.iter()) {
                 *p += 0.5 * b.norm_sqr();
             }
         }
-        let top = self.power.len() - 1;
-        for (k, (a, b, t)) in self.reach.iter().enumerate() {
+        let top = power.len() - 1;
+        for (k, (a, b, t)) in kit.reach.iter().enumerate() {
             let (most, mean) = if *b == 0 {
-                let (x, y) = (self.power[*a].sqrt(), self.power[(*a + 1).min(top)].sqrt());
+                let (x, y) = (power[*a].sqrt(), power[(*a + 1).min(top)].sqrt());
                 let m = (x + (y - x) * t).powi(2);
                 (m, m)
             } else {
-                let part = &self.power[*a..=*b];
+                let part = &power[*a..=*b];
                 let (mut most, mut sum) = (0f32, 0f32);
                 for p in part {
                     most = most.max(*p);
@@ -140,6 +179,7 @@ impl Scope {
         if self.adding {
             self.count += 1;
         }
+        true
     }
 
     /// Mean spectrum since [`Self::forget`] in dB.

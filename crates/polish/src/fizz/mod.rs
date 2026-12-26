@@ -16,6 +16,7 @@ use wright_core::face::*;
 use wright_core::{Ctx, Curve, Def, Engine, Family, Io, SLICE, Shared, Spec, Unit, Values, params};
 use wright_dsp::analyse::Analyser;
 use wright_dsp::delay::Line;
+use wright_dsp::store::Later;
 use wright_dsp::{db, glide, mix};
 
 pub const KINDS: &[&str] = &["Tube", "Tape", "Iron", "Diode"];
@@ -115,7 +116,7 @@ struct Fizz {
     dry: [Line; 2],
     loud: [f32; 2],
     even: f32,
-    seen: [Analyser; 2],
+    seen: [Later<Analyser>; 2],
     shown: [f32; BANDS],
 }
 
@@ -133,7 +134,7 @@ impl Fizz {
             dry: std::array::from_fn(|_| Line::new(late + SLICE + 4)),
             loud: [0.0; 2],
             even: 1.0,
-            seen: [Analyser::new(rate), Analyser::new(rate)],
+            seen: [0, 1].map(|_| Later::new(move |_| Analyser::new(rate))),
             shown: [0.0; BANDS],
             grow,
         }
@@ -142,6 +143,7 @@ impl Fizz {
 
 impl Engine for Fizz {
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
+        self.seen.iter_mut().for_each(|s| s.show(ctx.watched()));
         let n = io.l.len();
         let late = self.grow.latency();
         let place = v.pick(P::PLACE);
@@ -228,8 +230,10 @@ impl Engine for Fizz {
                 .into_iter()
                 .enumerate()
             {
-                if self.seen[k].push(0.5 * s) {
-                    for (b, t) in self.seen[k].bands.iter().enumerate() {
+                if let Some(a) = self.seen[k].get()
+                    && a.push(0.5 * s)
+                {
+                    for (b, t) in a.bands.iter().enumerate() {
                         ctx.probe([AT_IN, AT_NEW][k] + b, *t);
                     }
                 }

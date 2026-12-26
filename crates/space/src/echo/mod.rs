@@ -19,6 +19,7 @@ use wright_core::{Ctx, Curve, Def, Engine, Event, Family, Io, SLICE, Spec, Unit,
 use wright_dsp::analyse::{Analyser, BANDS as SHOWN};
 use wright_dsp::grain::Shift;
 use wright_dsp::osc::sine;
+use wright_dsp::store::{Later, Reach};
 use wright_dsp::{Pole, Rng, corner, db, glide, mix, to_db};
 
 pub const MODES: &[&str] = &["Single", "Dual", "Ping-pong", "Pattern"];
@@ -191,7 +192,8 @@ impl Head {
 
 impl Plan {
     /// Adds what the head hears. `more` moves the head, `sway` is the unsteady motor.
-    fn read(&self, ring: &Ring, more: f32, sway: (f32, f32), gain: f32, out: &mut [f32]) {
+    fn read(&self, ring: Option<&Ring>, more: f32, sway: (f32, f32), gain: f32, out: &mut [f32]) {
+        let Some(ring) = ring else { return };
         let n = out.len();
         let least = n as f32 + 6.0;
         let most = ring.longest() as f32 - 8.0;
@@ -214,10 +216,10 @@ impl Plan {
 }
 
 struct Pair {
-    ring: [Ring; 2],
+    ring: Reach<[Ring; 2]>,
     heads: [Head; 2],
     stage: Stage,
-    shift: [Shift; 2],
+    shift: Later<[Shift; 2]>,
     shifts: bool,
     blur: [[Blur; 3]; 2],
     blurs: bool,
@@ -247,13 +249,12 @@ const WINDOW: f32 = 58.0;
 
 impl Pair {
     fn new(rate: f32, seed: u32) -> Self {
-        let ring = || Ring::new((LONGEST * rate) as usize);
         let blur = || [0; 3].map(|_| Blur::new((0.12 * rate) as usize));
         Self {
-            ring: [ring(), ring()],
+            ring: Reach::new((LONGEST * rate) as usize),
             heads: [Head::NEW; 2],
             stage: Stage::new(seed),
-            shift: [Shift::new(rate, WINDOW), Shift::new(rate, WINDOW)],
+            shift: Later::new(move |_| [Shift::new(rate, WINDOW), Shift::new(rate, WINDOW)]),
             shifts: false,
             blur: [blur(), blur()],
             blurs: false,
@@ -265,22 +266,22 @@ impl Pair {
     }
 
     fn clear(&mut self) {
-        self.ring.iter_mut().for_each(Ring::clear);
+        self.ring.clear();
         self.blur.iter_mut().flatten().for_each(Blur::clear);
-        self.shift.iter_mut().for_each(Shift::clear);
+        self.shift.get().into_iter().flatten().for_each(Shift::clear);
     }
 
     fn round(&mut self, y: &mut [[f32; SLICE]; 2], n: usize, s: &Round) {
         let per = s.rate / n as f32;
         let shifts = s.ratio.iter().any(|x| (x - 1.0).abs() > 1e-5);
         if shifts {
-            for (x, (shift, ratio)) in y.iter_mut().zip(self.shift.iter_mut().zip(s.ratio)) {
+            for (x, (shift, ratio)) in y.iter_mut().zip(self.shift.get().into_iter().flatten().zip(s.ratio)) {
                 for v in &mut x[..n] {
                     *v = shift.tick(*v, ratio);
                 }
             }
         } else if self.shifts {
-            self.shift.iter_mut().for_each(Shift::clear);
+            self.shift.get().into_iter().flatten().for_each(Shift::clear);
         }
         self.shifts = shifts;
         let [a, b] = y;
@@ -304,8 +305,7 @@ impl Pair {
             let g = (0.62 * s.smear).min(0.72);
             for (ear, x) in [&mut *a, &mut *b].into_iter().enumerate() {
                 for (k, blur) in self.blur[ear].iter_mut().enumerate() {
-                    let ms = (6.0 + 74.0 * s.cloud * s.cloud) * [1.0, 0.61, 0.37][k] * if ear == 0 { 1.0 } else { 1.07 };
-                    blur.len.goal = (ms * s.rate / 1000.0).round().max(SLICE as f32 + 8.0);
+                    blur.len.goal = blur_len(s.cloud, ear, k, s.rate);
                     if fresh {
                         blur.clear();
                         blur.len.now = blur.len.goal;
@@ -345,15 +345,24 @@ impl Pair {
         self.limit.0 = peak.max(self.limit.0 * (1.0 - glide(0.12, rate / n as f32)));
         let from = self.limit.1;
         self.limit.1 = (0.8 / self.limit.0.max(1e-6)).min(1.0);
-        for (ring, c) in self.ring.iter_mut().zip(x.iter_mut()) {
+        let mut rings = self.ring.get().map(|r| r.iter_mut());
+        for c in x.iter_mut() {
             if from < 1.0 || self.limit.1 < 1.0 {
                 for (i, v) in c[..n].iter_mut().enumerate() {
                     *v *= mix(from, self.limit.1, i as f32 / n as f32);
                 }
             }
-            ring.push(&c[..n]);
+            if let Some(ring) = rings.as_mut().and_then(Iterator::next) {
+                ring.push(&c[..n]);
+            }
         }
     }
+}
+
+/// Length of a smear in samples.
+fn blur_len(cloud: f32, ear: usize, k: usize, rate: f32) -> f32 {
+    let ms = (6.0 + 74.0 * cloud * cloud) * [1.0, 0.61, 0.37][k] * if ear == 0 { 1.0 } else { 1.07 };
+    (ms * rate / 1000.0).round().max(SLICE as f32 + 8.0)
 }
 
 /// Unsteady speed: phases of the slow and the fast part.
@@ -368,7 +377,7 @@ struct Motor {
 
 struct Echo {
     rate: f32,
-    inlet: [Ring; 2],
+    inlet: Reach<[Ring; 2]>,
     pairs: [Pair; 2],
     taps: [Head; TAPS],
     tap_level: [[f32; 2]; TAPS],
@@ -387,7 +396,7 @@ struct Echo {
     wet: (f32, f32),
     input: f32,
     quiet: usize,
-    seen: Analyser,
+    seen: Later<Analyser>,
     mark: (f32, usize, f32),
 }
 
@@ -424,7 +433,7 @@ impl Echo {
         table.copy_from_slice(&first_taps());
         Self {
             rate,
-            inlet: [0; 2].map(|_| Ring::new((LONGEST * rate) as usize)),
+            inlet: Reach::new((LONGEST * rate) as usize),
             pairs: [Pair::new(rate, 3), Pair::new(rate, 8)],
             taps: [Head::NEW; TAPS],
             tap_level: [[0.0; 2]; TAPS],
@@ -450,14 +459,69 @@ impl Echo {
             wet: (0.0, 0.3),
             input: 0.0,
             quiet: usize::MAX / 2,
-            seen: Analyser::new(rate),
+            seen: Later::new(move |_| Analyser::new(rate)),
             mark: (0.0, 0, 0.0),
         }
     }
 
     fn clear(&mut self) {
-        self.inlet.iter_mut().for_each(Ring::clear);
+        self.inlet.clear();
         self.pairs.iter_mut().for_each(Pair::clear);
+    }
+
+    /// Gives every part the memory that this setting needs, also while nothing comes in, so that it
+    /// is there when the music begins. `next` is the style that is about to come.
+    fn fit(&mut self, v: &Values, next: usize, tempo: f32) {
+        let rate = self.rate;
+        let styles = [&STYLES[self.style], &STYLES[next]];
+        let mode = v.pick(P::MODE);
+        let goal = if mode < 3 {
+            let one = seconds(v[P::TIME], v.pick(P::SYNC1), tempo);
+            let two = if mode == 1 { seconds(v[P::TIME2], v.pick(P::SYNC2), tempo) } else { one };
+            let later = if mode == 1 { 0.0 } else { v[P::OFFSET].abs() };
+            one.max(two) * (1.0 + 0.5 * v[P::SWING].abs()) + later
+        } else {
+            seconds(v[P::PAT_TIME], v.pick(P::PAT_SYNC), tempo)
+        };
+        let goal = goal.min(LONGEST - 0.1) * rate;
+        let used = [2, 2, 1].get(mode).copied().unwrap_or(0);
+        let old = |h: &Head| h.now.max(if h.fade < 1.0 { h.old } else { 0.0 });
+        let heads = self.pairs[..used].iter().flat_map(|p| &p.heads).chain(self.taps.iter().filter(|_| used == 0));
+        let mut far = heads.fold(goal, |m, h| m.max(old(h)));
+        if v.pick(P::BACKWARDS) > 0 || styles.iter().any(|s| s.works == Works::Mirror) {
+            // Such a head runs away from the present at twice the speed.
+            far = far.max(2.0 * (goal.min(0.47 * LONGEST * rate) + 0.015 * rate) + 10.0 * SLICE as f32);
+        }
+        let age = v[P::AGE];
+        let sway = styles
+            .iter()
+            .fold(0f32, |m, s| m.max(1.4 * swing_of(s.wow * age, s.turn, rate) + swing_of(s.flutter * age + v[P::FLUTTER], 8.7, rate)))
+            + swing_of(v[P::WOW], v[P::WOW_RATE], rate)
+            + v[P::MOD] * rate;
+        // A little more, so that a longer one is there before a head gets that far.
+        let far = (far + sway) as usize + 1000;
+        self.inlet.need(far + (v[P::FEEL].max(0.0) * rate) as usize);
+        let shifts = [-1.0, 1.0].iter().any(|k| (v[P::PITCH] + k * v[P::DETUNE] / 100.0).abs() > 1e-4);
+        let smear = styles.iter().fold(0f32, |m, s| m.max(s.smear)) + 1.25 * v[P::DIFFUSE] > 0.01;
+        for (k, pair) in self.pairs.iter_mut().enumerate() {
+            // With a pattern the second one only works on what the first one holds.
+            if k == 0 || used == 2 {
+                pair.ring.need(far);
+            } else {
+                pair.ring.rest()
+            }
+            let works = k == 0 || used == 2 || used == 0 && (v.pick(P::PAT_BACK) != 1 || v.on(P::FREEZE) || self.frozen > 0.0);
+            if works && shifts {
+                pair.shift.need(1);
+            } else {
+                pair.shift.rest()
+            }
+            for (ear, blurs) in pair.blur.iter_mut().enumerate() {
+                for (j, blur) in blurs.iter_mut().enumerate() {
+                    if works && smear { blur.keep(blur_len(v[P::DIFFUSE_SIZE], ear, j, rate)) } else { blur.rest() }
+                }
+            }
+        }
     }
 
     /// Moves the motor on and says how far both heads are off, at the start and at the end.
@@ -503,6 +567,7 @@ impl Engine for Echo {
     }
 
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
+        self.seen.show(ctx.watched());
         let n = io.l.len();
         let rate = self.rate;
         let now = n as f32 / rate;
@@ -533,6 +598,7 @@ impl Engine for Echo {
         let level = io.l.iter().chain(io.r.iter()).fold(0f32, |a, x| a.max(x.abs()));
         self.input = level.max(self.input * (1.0 - glide(0.4, per)));
         self.quiet = if level > 1e-6 { 0 } else { self.quiet.saturating_add(n) };
+        self.fit(v, wanted, ctx.tempo);
         if self.quiet as f32 > LONGEST * rate && self.wet.0 < 1e-6 {
             for x in io.l.iter_mut().chain(io.r.iter_mut()) {
                 *x *= dry;
@@ -614,23 +680,23 @@ impl Engine for Echo {
                     // each round turns it once more.
                     let straight = Plan { main: (t - own, t - own), other: (0.0, 0.0), share: (0.0, 0.0) };
                     let loop_plan = if back == 1 { straight } else { plan };
-                    loop_plan.read(&self.pairs[k].ring[ear], 0.0, sway[ear], 1.0, &mut y[ear][..n]);
+                    loop_plan.read(self.pairs[k].ring.peek().map(|r| &r[ear]), 0.0, sway[ear], 1.0, &mut y[ear][..n]);
                     if odd == 0 {
                         if pong {
-                            plan.read(&self.inlet[0], feel, sway[ear], 0.5, &mut y[ear][..n]);
-                            plan.read(&self.inlet[1], feel, sway[ear], 0.5, &mut y[ear][..n]);
+                            plan.read(self.inlet.peek().map(|r| &r[0]), feel, sway[ear], 0.5, &mut y[ear][..n]);
+                            plan.read(self.inlet.peek().map(|r| &r[1]), feel, sway[ear], 0.5, &mut y[ear][..n]);
                         } else {
-                            plan.read(&self.inlet[ear], feel, sway[ear], 1.0, &mut y[ear][..n]);
+                            plan.read(self.inlet.peek().map(|r| &r[ear]), feel, sway[ear], 1.0, &mut y[ear][..n]);
                         }
                     }
                     if icy {
                         let whole = Plan { main: (t.round(), t.round()), ..straight };
-                        whole.read(&self.pairs[k].ring[ear], 0.0, (0.0, 0.0), 1.0, &mut raw[k][ear][..n]);
+                        whole.read(self.pairs[k].ring.peek().map(|r| &r[ear]), 0.0, (0.0, 0.0), 1.0, &mut raw[k][ear][..n]);
                         if odd == 0 {
                             for c in 0..2 {
                                 if pong || c == ear {
                                     whole.read(
-                                        &self.inlet[c],
+                                        self.inlet.peek().map(|r| &r[c]),
                                         feel.round(),
                                         (0.0, 0.0),
                                         if pong { 0.5 } else { 1.0 },
@@ -687,8 +753,8 @@ impl Engine for Echo {
                 let plan = self.taps[k].plan(t - own, n, rate, fades, back > 0);
                 let mut x = [[0f32; SLICE]; 2];
                 for ear in 0..2 {
-                    plan.read(&self.inlet[ear], feel, sway[ear], 1.0, &mut x[ear][..n]);
-                    plan.read(&self.pairs[0].ring[ear], 0.0, sway[ear], 1.0, &mut x[ear][..n]);
+                    plan.read(self.inlet.peek().map(|r| &r[ear]), feel, sway[ear], 1.0, &mut x[ear][..n]);
+                    plan.read(self.pairs[0].ring.peek().map(|r| &r[ear]), 0.0, sway[ear], 1.0, &mut x[ear][..n]);
                 }
                 let c = corner(if tone < 0.0 { 18_000.0 * (4.5 * tone).exp2() } else { 60.0 * (5.5 * tone).exp2() }, rate);
                 for i in 0..n {
@@ -710,8 +776,8 @@ impl Engine for Echo {
             if !every || icy {
                 let end = Plan { main: (whole.round(), whole.round()), other: (0.0, 0.0), share: (0.0, 0.0) };
                 for ear in 0..2 {
-                    end.read(&self.inlet[ear], feel.round(), (0.0, 0.0), 1.0, &mut y[1][ear][..n]);
-                    end.read(&self.pairs[0].ring[ear], 0.0, (0.0, 0.0), 1.0, &mut y[1][ear][..n]);
+                    end.read(self.inlet.peek().map(|r| &r[ear]), feel.round(), (0.0, 0.0), 1.0, &mut y[1][ear][..n]);
+                    end.read(self.pairs[0].ring.peek().map(|r| &r[ear]), 0.0, (0.0, 0.0), 1.0, &mut y[1][ear][..n]);
                 }
                 if icy {
                     raw[1] = y[1];
@@ -729,8 +795,9 @@ impl Engine for Echo {
             self.pairs[0].write(&mut next, n, rate);
             out = y[0];
         }
-        self.inlet[0].push(&inlet[0][..n]);
-        self.inlet[1].push(&inlet[1][..n]);
+        if let Some(rings) = self.inlet.get() {
+            rings.iter_mut().zip(&inlet).for_each(|(ring, x)| ring.push(&x[..n]));
+        }
 
         let [a, b] = &mut out;
         let (a, b) = (&mut a[..n], &mut b[..n]);
@@ -771,8 +838,10 @@ impl Engine for Echo {
             let (m, d) = (0.5 * (a[i] + b[i]), 0.5 * (a[i] - b[i]) * wide);
             let (x, y) = ((m + d) * g, (m - d) * g);
             top = [top[0].max(x.abs()), top[1].max(y.abs())];
-            if self.seen.push(m) {
-                for (j, band) in self.seen.bands.iter().enumerate() {
+            if let Some(a) = self.seen.get()
+                && a.push(m)
+            {
+                for (j, band) in a.bands.iter().enumerate() {
                     ctx.probe(SHOWN + j, *band);
                 }
             }

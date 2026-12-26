@@ -1,8 +1,9 @@
 //! Free reeds: a tongue of steel swings through a slot that fits it closely and lets the air pass
 //! in puffs. The waves are calculated from that, for five strengths of the wind.
 
-use std::sync::OnceLock;
+use std::sync::Arc;
 use wright_dsp::osc::sine;
+use wright_dsp::store::Pool;
 
 /// How a set of tongues is built.
 #[derive(Clone, Copy)]
@@ -103,14 +104,18 @@ pub const REGIONS: usize = 18;
 /// Lowest pitch with waves of its own, as a key.
 pub const LOWEST: f32 = 12.0;
 
+/// All regions and strengths of one kind of steel, without the lowest strength, which is silence.
 pub struct Waves(Vec<f32>);
 
-static NOTHING: [f32; SIZE + 1] = [0.0; SIZE + 1];
+pub static NOTHING: [f32; SIZE + 1] = [0.0; SIZE + 1];
 
 impl Waves {
     #[inline]
-    pub fn get(&self, steel: usize, region: usize, strength: usize) -> &[f32; SIZE + 1] {
-        let at = ((steel * REGIONS + region) * STRENGTHS + strength) * (SIZE + 1);
+    pub fn get(&self, region: usize, strength: usize) -> &[f32; SIZE + 1] {
+        if strength == 0 {
+            return &NOTHING;
+        }
+        let at = (region * (STRENGTHS - 1) + strength - 1) * (SIZE + 1);
         self.0.get(at..).and_then(|x| x.first_chunk()).unwrap_or(&NOTHING)
     }
 }
@@ -127,51 +132,52 @@ fn puff(s: &Steel, strength: f32, turn: f32) -> f32 {
     open * (0.15 + 0.85 * strength).sqrt()
 }
 
-pub fn waves() -> &'static Waves {
-    static WAVES: OnceLock<Waves> = OnceLock::new();
-    WAVES.get_or_init(|| {
-        const POINTS: usize = SIZE;
-        const MOST: usize = 240;
-        let mut out = vec![0f32; STEELS.len() * REGIONS * STRENGTHS * (SIZE + 1)];
-        let circle: Vec<f32> = (0..SIZE).map(|k| sine(k as f32 / SIZE as f32)).collect();
-        for (k, s) in STEELS.iter().enumerate() {
-            let mut full = 1.0;
-            for strength in (1..STRENGTHS).rev() {
-                let a = strength as f32 / (STRENGTHS - 1) as f32;
-                let flow: Vec<f32> = (0..POINTS).map(|i| puff(s, a, i as f32 / POINTS as f32)).collect();
-                // Partials of the puffs. What we hear is how quickly the air changes.
-                let parts: Vec<(f32, f32)> = (1..=MOST)
-                    .map(|n| {
-                        let (mut re, mut im) = (0f32, 0f32);
-                        for (i, y) in flow.iter().enumerate() {
-                            re += y * circle[(i * n + SIZE / 4) % SIZE];
-                            im += y * circle[(i * n) % SIZE];
-                        }
-                        let nf = n as f32;
-                        let loud = nf.powf(s.sharp) / (1.0 + (nf / (s.end * (0.45 + 0.75 * a))).powi(2)) * 2.0 / POINTS as f32;
-                        (re * loud, im * loud)
-                    })
-                    .collect();
-                let power: f32 = parts.iter().map(|(a, b)| 0.5 * (a * a + b * b)).sum();
-                if strength == STRENGTHS - 1 {
-                    full = 0.5 / power.sqrt().max(1e-6);
+/// The waves of a kind of steel. Instruments that sound at the same time read the same ones.
+pub fn waves(steel: usize) -> Arc<Waves> {
+    static ALL: Pool<usize, Waves> = Pool::new();
+    ALL.get(steel, || calculate(&STEELS[steel]))
+}
+
+fn calculate(s: &Steel) -> Waves {
+    const POINTS: usize = SIZE;
+    const MOST: usize = 240;
+    let mut out = vec![0f32; REGIONS * (STRENGTHS - 1) * (SIZE + 1)];
+    let circle: Vec<f32> = (0..SIZE).map(|k| sine(k as f32 / SIZE as f32)).collect();
+    let mut full = 1.0;
+    for strength in (1..STRENGTHS).rev() {
+        let a = strength as f32 / (STRENGTHS - 1) as f32;
+        let flow: Vec<f32> = (0..POINTS).map(|i| puff(s, a, i as f32 / POINTS as f32)).collect();
+        // Partials of the puffs. What we hear is how quickly the air changes.
+        let parts: Vec<(f32, f32)> = (1..=MOST)
+            .map(|n| {
+                let (mut re, mut im) = (0f32, 0f32);
+                for (i, y) in flow.iter().enumerate() {
+                    re += y * circle[(i * n + SIZE / 4) % SIZE];
+                    im += y * circle[(i * n) % SIZE];
                 }
-                for region in 0..REGIONS {
-                    let hz = wright_dsp::hz(LOWEST + 6.0 * (region + 1) as f32);
-                    let most = ((17_500.0 / hz) as usize).clamp(1, MOST);
-                    let at = ((k * REGIONS + region) * STRENGTHS + strength) * (SIZE + 1);
-                    let wave = &mut out[at..at + SIZE + 1];
-                    for (n, (re, im)) in parts[..most].iter().enumerate().map(|(n, p)| (n + 1, p)) {
-                        for (i, y) in wave[..SIZE].iter_mut().enumerate() {
-                            *y += full * (re * circle[(i * n + SIZE / 4) % SIZE] + im * circle[(i * n) % SIZE]);
-                        }
-                    }
-                    wave[SIZE] = wave[0];
+                let nf = n as f32;
+                let loud = nf.powf(s.sharp) / (1.0 + (nf / (s.end * (0.45 + 0.75 * a))).powi(2)) * 2.0 / POINTS as f32;
+                (re * loud, im * loud)
+            })
+            .collect();
+        let power: f32 = parts.iter().map(|(a, b)| 0.5 * (a * a + b * b)).sum();
+        if strength == STRENGTHS - 1 {
+            full = 0.5 / power.sqrt().max(1e-6);
+        }
+        for region in 0..REGIONS {
+            let hz = wright_dsp::hz(LOWEST + 6.0 * (region + 1) as f32);
+            let most = ((17_500.0 / hz) as usize).clamp(1, MOST);
+            let at = (region * (STRENGTHS - 1) + strength - 1) * (SIZE + 1);
+            let wave = &mut out[at..at + SIZE + 1];
+            for (n, (re, im)) in parts[..most].iter().enumerate().map(|(n, p)| (n + 1, p)) {
+                for (i, y) in wave[..SIZE].iter_mut().enumerate() {
+                    *y += full * (re * circle[(i * n + SIZE / 4) % SIZE] + im * circle[(i * n) % SIZE]);
                 }
             }
+            wave[SIZE] = wave[0];
         }
-        Waves(out)
-    })
+    }
+    Waves(out)
 }
 
 #[cfg(test)]
@@ -180,11 +186,11 @@ mod tests {
 
     #[test]
     fn stronger_wind_is_louder_and_brighter() {
-        let w = waves();
         for steel in 0..STEELS.len() {
+            let w = waves(steel);
             let mut last = (0.0, 0.0);
             for strength in 1..STRENGTHS {
-                let wave = w.get(steel, 6, strength);
+                let wave = w.get(6, strength);
                 let rms = (wave.iter().map(|x| x * x).sum::<f32>() / SIZE as f32).sqrt();
                 let steep = (wave.windows(2).map(|p| (p[1] - p[0]).powi(2)).sum::<f32>() / SIZE as f32).sqrt() / rms;
                 assert!(rms > last.0 && steep > last.1 * 0.98, "steel {steel}, strength {strength}: {rms} {steep} after {last:?}");

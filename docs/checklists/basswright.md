@@ -18,7 +18,7 @@ Sources: [Parallax X](https://neuraldsp.com/plugins/parallax), [Darkglass Ultima
 | Straight wire | SVT, Darkglass | Yes, in time with the amp |
 | Tuner, transpose | Yes, 12 semitones | Yes, 12 semitones, and the concert pitch can be changed |
 | Metronome | Parallax, Darkglass | Yes, with the song or by its own tempo, 1 to 9 beats |
-| Sounds | 140 (Darkglass), more than 50 (SVT) | 50. **Fewer than Darkglass** |
+| Sounds | 140 (Darkglass), more than 50 (SVT) | 80. **Fewer than Darkglass** |
 
 ## Where it falls short
 

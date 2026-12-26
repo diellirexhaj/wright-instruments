@@ -107,10 +107,60 @@ const LEVELS: &[(&str, f32)] = &[
     ("Shipwreck", 7.0),
     ("Music box made of strings", 2.0),
     ("Low strings alone", 2.0),
+    ("Dark nylon loop", 2.0),
+    ("Spanish plucks for a drill beat", 9.5),
+    ("Twelve strings at midnight", 6.0),
+    ("Slid into, tuned down", 12.0),
+    ("Picked in sixteenths", 5.0),
+    ("Low strings, distorted and far", -11.0),
+    ("Dusty jazz box", 3.5),
+    ("Bedroom strings on cassette", 12.5),
+    ("Emo arpeggio", 10.5),
+    ("Emo lead, clean and wet", 3.5),
+    ("Chopped guitar sample", 3.5),
+    ("Tape slowed to half", 0.5),
+    ("Neo soul chords", 13.0),
+    ("Lazy strums and vinyl", 12.0),
+    ("Plucks for a house loop", 12.0),
+    ("Island house, nylon", 8.5),
+    ("Strums under the kick", 16.5),
+    ("Highlife, two clean strings", 11.0),
+    ("Afro pop lead", 16.0),
+    ("Bright pop layer, high strung", 8.0),
+    ("Reggaeton strings", 6.0),
+    ("Muted sixteenths", 20.0),
+    ("Slinky, phase and spring", 18.0),
+    ("Up strokes, church on Sunday", 15.5),
+    ("Octaves with the thumb", 12.0),
+    ("Late night, two bars", 10.0),
+    ("Wah that follows the touch", 10.0),
+    ("Slide on an open tuning", 19.0),
+    ("Hammered and tapped, open D", 19.5),
+    ("Fast bluegrass", -1.0),
+    ("Slow air, let everything ring", 21.5),
+    ("Bolero, lights low", 3.0),
+    ("Flamenco fan", 9.0),
+    ("Nylon through a chorus", 6.0),
+    ("Glass and dotted echo", 2.0),
+    ("Spy theme", 6.0),
+    ("Eighties, chorus and compressor", 10.5),
+    ("Gold foil and slap echo", -2.5),
+    ("Fuzz with a broken battery", 15.5),
+    ("Punk, one take", -11.5),
+    ("Wall behind the chorus", -14.0),
+    ("Lead with a long echo", -11.0),
+    ("Slow and heavy", -11.0),
+    ("Bowl of light", -2.5),
+    ("Backwards guitar", -6.5),
+    ("Harmonics in a cave", 0.5),
+    ("Lap steel over the desert", 21.5),
+    ("Tremolo picked in the distance", -5.0),
+    ("Rust and rain", 7.0),
 ];
 
 pub fn all() -> Vec<Preset> {
     let mut all = list();
+    all.extend(more());
     for p in &mut all {
         if let Some((_, level)) = LEVELS.iter().find(|l| l.0 == p.name) {
             p.values.push((LEVEL as usize, *level));
@@ -901,5 +951,478 @@ fn list() -> Vec<Preset> {
         .array("each_level", vec![3.0, 2.0, 0.0, -6.0, -9.0, -12.0])
         .array("each_ring", vec![1.0, 0.8, 0.5, 0.0, 0.0, 0.0])
         .array("each_pitch", vec![-5.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ]
+}
+
+/// Pieces of the effect rack, written short.
+type Fx = Vec<(C, f32)>;
+
+fn drive(kind: f32, amount: f32, tone: f32) -> Fx {
+    vec![(C::DRIVE, 1.0), (C::DRIVE_KIND, kind), (C::DRIVE_AMOUNT, amount), (C::DRIVE_TONE, tone)]
+}
+
+fn tape(amount: f32, tone: f32) -> Fx {
+    drive(1.0, amount, tone)
+}
+
+fn crush(amount: f32, tone: f32) -> Fx {
+    drive(4.0, amount, tone)
+}
+
+/// Low, middle and high in dB, where the middle is and where everything below ends.
+fn eq(low: f32, mid: f32, at: f32, high: f32, cut: f32) -> Fx {
+    vec![(C::EQ, 1.0), (C::EQ_LOW, low), (C::EQ_MID, mid), (C::EQ_FREQ, at), (C::EQ_HIGH, high), (C::EQ_CUT, cut)]
+}
+
+fn comp(amount: f32, speed: f32) -> Fx {
+    vec![(C::COMP, 1.0), (C::COMP_AMOUNT, amount), (C::COMP_SPEED, speed)]
+}
+
+/// 0 room, 1 chamber, 2 hall, 3 plate, 4 church, 5 cave.
+fn space(kind: f32, mix: f32, decay: f32, tone: f32) -> Fx {
+    vec![(C::REVERB, 1.0), (C::REVERB_KIND, kind), (C::REVERB_MIX, mix), (C::REVERB_DECAY, decay), (C::REVERB_TONE, tone)]
+}
+
+/// Kind 0 clean, 1 tape, 2 ping-pong, 3 dub. Time 5 quarter, 7 eighth, 8 dotted eighth, 9 eighth triplet, 10 sixteenth.
+fn echo(kind: f32, time: f32, back: f32, mix: f32, tone: f32) -> Fx {
+    vec![(C::DELAY, 1.0), (C::DELAY_KIND, kind), (C::DELAY_SYNC, time), (C::DELAY_BACK, back), (C::DELAY_MIX, mix), (C::DELAY_TONE, tone)]
+}
+
+/// 0 chorus, 1 ensemble, 2 flanger, 3 detune.
+fn chorus(kind: f32, rate: f32, depth: f32, mix: f32) -> Fx {
+    vec![(C::CHORUS, 1.0), (C::CHORUS_KIND, kind), (C::CHORUS_RATE, rate), (C::CHORUS_DEPTH, depth), (C::CHORUS_MIX, mix)]
+}
+
+fn phaser(rate: f32, depth: f32, back: f32, mix: f32) -> Fx {
+    vec![(C::PHASER, 1.0), (C::PHASER_RATE, rate), (C::PHASER_DEPTH, depth), (C::PHASER_BACK, back), (C::PHASER_MIX, mix)]
+}
+
+/// In time with the song. 0 left and right, 1 loudness, 2 filter.
+fn pulse(kind: f32, time: f32, depth: f32) -> Fx {
+    vec![(C::TREM, 1.0), (C::TREM_KIND, kind), (C::TREM_SYNC, time), (C::TREM_DEPTH, depth)]
+}
+
+/// The same at a speed of its own.
+fn sway(kind: f32, rate: f32, depth: f32) -> Fx {
+    vec![(C::TREM, 1.0), (C::TREM_KIND, kind), (C::TREM_RATE, rate), (C::TREM_DEPTH, depth)]
+}
+
+/// A slow oscillator that follows the song. Shape 0 sine, 1 triangle, 2 rise, 3 fall, 4 square, 5 random, 6 drift.
+fn lfo(time: f32, shape: f32) -> Fx {
+    vec![(C::LFO1_SYNC, time), (C::LFO1_SHAPE, shape)]
+}
+
+/// Sounds for beats, songs and films of today.
+fn more() -> Vec<Preset> {
+    let own = super::DEFS.len();
+    let s = |bank: &str, name: &str, set: &[(P, f32)], rack: &[Fx]| {
+        // On all of these macro 1 opens the sound, macro 2 lets it ring and macro 3 turns up the amp.
+        Preset::new(bank, name)
+            .with(set)
+            .fx(own, &rack.concat())
+            .moved(own, 3, 10, BRIGHT, 0.4)
+            .moved(own, 4, 11, RING, 0.4)
+            .moved(own, 5, 12, GAIN, 0.5)
+    };
+    let (dark, dust, pop) = ("Trap and drill", "Lo-fi and emo", "House and pop");
+    let (funk, air) = ("Funk and soul", "Ambient");
+    let (steel, nylon, clean, drives) = ("Steel strings", "Nylon strings", "Electric, clean", "Electric, driven");
+    let slide = |reach: f32, time: f32| [(LEGATO, 2.0), (REACH, reach), (GLIDE, time)];
+    let with = |a: &[(P, f32)], b: &[(P, f32)]| -> Vec<(P, f32)> { a.iter().chain(b).copied().collect() };
+    vec![
+        // ---- trap and drill ----
+        s(
+            dark,
+            "Dark nylon loop",
+            &[(GUITAR, CLASSICAL), (HAND, 1.0), (PLACE, -0.4), (BRIGHT, -0.5), (RING, 0.7), (ROOM, 0.0), (MIC, 2.0)],
+            &[tape(0.45, 0.35), eq(2.0, 2.0, 500.0, -7.0, 70.0), space(2.0, 0.28, 3.0, 0.3)],
+        ),
+        s(
+            dark,
+            "Spanish plucks for a drill beat",
+            &[(GUITAR, FLAMENCO), (HAND, 2.0), (PLACE, 0.5), (EDGE, 0.4), (RING, 0.4), (ROOM, 0.0), (SQUEAK, 0.0)],
+            &[tape(0.4, 0.6), echo(2.0, 8.0, 0.4, 0.3, 0.4), space(2.0, 0.24, 2.6, 0.4)],
+        ),
+        s(
+            dark,
+            "Clean electric, minor key",
+            &[(GUITAR, SINGLE), (SELECTOR, 0.0), (ROUTE, 2.0), (TONE, 0.6), (RING, 1.2)],
+            &[tape(0.4, 0.45), chorus(0.0, 0.5, 0.6, 0.6), echo(1.0, 8.0, 0.35, 0.22, 0.35), space(2.0, 0.34, 3.6, 0.35)],
+        ),
+        s(
+            dark,
+            "Twelve strings at midnight",
+            &[(GUITAR, TWELVE), (HAND, 1.0), (BRIGHT, -0.3), (TUNING, 3.0), (ROOM, 0.0), (DETUNE, 0.4)],
+            &[eq(-4.0, 0.0, 900.0, -4.0, 110.0), space(4.0, 0.42, 5.0, 0.25)],
+        ),
+        s(
+            dark,
+            "Slid into, tuned down",
+            &with(&slide(12.0, 0.12), &[(GUITAR, HUMBUCKER), (TUNING, 4.0), (ROUTE, 2.0), (TONE, 0.5), (VIB_SELF, 0.3)]),
+            &[drive(0.0, 0.4, 0.45), echo(1.0, 9.0, 0.35, 0.22, 0.3), space(2.0, 0.3, 3.0, 0.3)],
+        ),
+        s(
+            dark,
+            "Plucked harp, detuned",
+            &[(GUITAR, CLASSICAL), (CAPO, 7.0), (HAND, 2.0), (PLACE, 0.8), (SIZE, 0.7), (ROOM, 0.0), (DETUNE, 0.8)],
+            &[chorus(3.0, 0.5, 0.9, 0.8), tape(0.35, 0.5), space(5.0, 0.35, 5.0, 0.35)],
+        ),
+        s(
+            dark,
+            "Picked in sixteenths",
+            &[(GUITAR, CLASSICAL), PATTERN, groove("Fingers: sixteenths"), (HAND, 2.0), (RING, 0.6), (ROOM, 0.0)],
+            &[tape(0.5, 0.4), eq(-3.0, 2.0, 900.0, -4.0, 100.0), space(2.0, 0.28, 3.0, 0.3)],
+        ),
+        s(
+            dark,
+            "Low strings, distorted and far",
+            &[(GUITAR, LOW_EL), (HAND, 5.0), (ROUTE, 3.0), (AMP, 3.0), (GAIN, 0.6), (CAB, 2.0), (CAB_FAR, 0.9)],
+            &[eq(0.0, 0.0, 900.0, -8.0, 60.0), space(4.0, 0.45, 5.0, 0.25)],
+        ),
+        // ---- lo-fi and emo ----
+        s(
+            dust,
+            "Dusty jazz box",
+            &[(GUITAR, JAZZ), (HAND, 7.0), (ROUTE, 3.0), (AMP, 1.0), (TONE, 0.35), (GAIN, 0.3)],
+            &[eq(0.0, 3.0, 650.0, -14.0, 100.0), crush(0.4, 0.4), comp(0.6, 0.6)],
+        ),
+        s(
+            dust,
+            "Bedroom strings on cassette",
+            &[(GUITAR, PARLOUR), (HAND, 1.0), (AGE, 0.7), (SQUEAK, 0.7), (MIC, 0.0), (ROOM, 0.25), (ROOM_SIZE, 0.05)],
+            &[tape(0.6, 0.35), chorus(0.0, 0.5, 0.8, 0.8), eq(2.0, 0.0, 900.0, -8.0, 90.0)],
+        ),
+        s(
+            dust,
+            "Emo arpeggio",
+            &[
+                (GUITAR, SINGLE),
+                PATTERN,
+                groove("Fingers: up and down"),
+                (SELECTOR, 1.0),
+                (HAND, 4.0),
+                (ROUTE, 3.0),
+                (GAIN, 0.42),
+                (TUNING, 5.0),
+            ],
+            &[chorus(0.0, 0.8, 0.5, 0.5), space(3.0, 0.3, 2.6, 0.6)],
+        ),
+        s(
+            dust,
+            "Emo lead, clean and wet",
+            &with(
+                &slide(3.0, 0.06),
+                &[(GUITAR, SEMI), (SELECTOR, 5.0), (HAND, 4.0), (ROUTE, 3.0), (AMP, 2.0), (GAIN, 0.36), (VIB_SELF, 0.25)],
+            ),
+            &[echo(1.0, 8.0, 0.4, 0.3, 0.5), chorus(3.0, 0.5, 0.5, 0.5), space(2.0, 0.36, 3.6, 0.6)],
+        ),
+        s(
+            dust,
+            "Chopped guitar sample",
+            &[(GUITAR, ARCHTOP), CHORDS, (HAND, 4.0), (AGE, 0.6), (MIC, 3.0)],
+            &[eq(-12.0, 5.0, 1100.0, -16.0, 240.0), crush(0.42, 0.45), pulse(1.0, 7.0, 0.85)],
+        ),
+        s(
+            dust,
+            "Tape slowed to half",
+            &[(GUITAR, DREAD), CHORDS, (TUNING, 3.0), (SIZE, 1.5), (BRIGHT, -0.7), (RING, 1.8), (SPREAD, 0.09), (HOLD, 1.0)],
+            &[tape(0.5, 0.25), chorus(0.0, 0.22, 1.0, 0.8), space(4.0, 0.3, 4.0, 0.2)],
+        ),
+        s(
+            dust,
+            "Neo soul chords",
+            &[(GUITAR, SINGLE), PATTERN, groove("Neo soul"), (SELECTOR, 1.0), (HAND, 1.0), (ROUTE, 2.0), (TONE, 0.7), (SWING, 0.25)],
+            &[comp(0.8, 0.8), chorus(3.0, 0.5, 0.4, 0.4), space(0.0, 0.16, 0.7, 0.5)],
+        ),
+        s(
+            dust,
+            "Lazy strums and vinyl",
+            &[(GUITAR, CLASSICAL), PATTERN, groove("Hip hop: lazy"), (HAND, 7.0), (BRIGHT, -0.2), (HUMAN, 0.8)],
+            &[eq(-2.0, 4.0, 800.0, -12.0, 130.0), tape(0.55, 0.4), comp(0.6, 0.5)],
+        ),
+        // ---- house and pop ----
+        s(
+            pop,
+            "Plucks for a house loop",
+            &[(GUITAR, SINGLE), (SELECTOR, 3.0), (HAND, 4.0), (ROUTE, 2.0), (RING, 0.3), (RELEASE, 0.03), (EDGE, 0.3)],
+            &[comp(0.9, 0.9), eq(-8.0, 0.0, 900.0, 5.0, 180.0), echo(2.0, 8.0, 0.35, 0.24, 0.6), space(3.0, 0.16, 1.4, 0.7)],
+        ),
+        s(
+            pop,
+            "Island house, nylon",
+            &[(GUITAR, CLASSICAL), (HAND, 2.0), (EDGE, 0.5), (PLACE, 0.3), (RING, 0.5), (ROOM, 0.0), (SQUEAK, 0.0)],
+            &[comp(0.8, 0.8), eq(-6.0, 0.0, 900.0, 4.0, 130.0), echo(1.0, 8.0, 0.4, 0.25, 0.6), space(2.0, 0.2, 2.0, 0.6)],
+        ),
+        s(
+            pop,
+            "Strums under the kick",
+            &[(GUITAR, DREAD), PATTERN, groove("Pop: sixteenths"), (HAND, 3.0), (ROOM, 0.0), (HUMAN, 0.1)],
+            &[comp(0.8, 0.8), eq(-12.0, 0.0, 900.0, 5.0, 260.0), pulse(1.0, 5.0, 0.95)],
+        ),
+        s(
+            pop,
+            "Highlife, two clean strings",
+            &[(GUITAR, SINGLE), PATTERN, groove("Calypso"), (SELECTOR, 5.0), (CAPO, 5.0), (HAND, 4.0), (ROUTE, 2.0), (RING, 0.6)],
+            &[comp(0.8, 0.9), echo(1.0, 10.0, 0.2, 0.18, 0.6), space(3.0, 0.18, 1.5, 0.7)],
+        ),
+        s(
+            pop,
+            "Afro pop lead",
+            &with(
+                &slide(2.0, 0.04),
+                &[(GUITAR, SINGLE), (SELECTOR, 1.0), (HAND, 4.0), (ROUTE, 3.0), (GAIN, 0.3), (CAPO, 2.0), (RING, 0.7)],
+            ),
+            &[comp(0.7, 0.8), chorus(0.0, 1.2, 0.4, 0.4), echo(2.0, 9.0, 0.3, 0.2, 0.5), space(3.0, 0.2, 1.6, 0.6)],
+        ),
+        s(
+            pop,
+            "Bright pop layer, high strung",
+            &[(GUITAR, AUDI), CHORDS, (TUNING, 12.0), (HAND, 3.0), (BRIGHT, 0.4), (MIC, 5.0), (MIC_WIDTH, 1.0), (ROOM, 0.0)],
+            &[comp(0.6, 0.6), eq(-14.0, 0.0, 900.0, 6.0, 300.0), chorus(3.0, 0.5, 0.6, 0.6)],
+        ),
+        s(
+            pop,
+            "Reggaeton strings",
+            &[(GUITAR, CLASSICAL), PATTERN, groove("Reggaeton"), (HAND, 3.0), (RING, 0.5), (ROOM, 0.05)],
+            &[comp(0.7, 0.8), eq(-4.0, 3.0, 1500.0, 2.0, 120.0), echo(2.0, 8.0, 0.25, 0.15, 0.5)],
+        ),
+        // ---- funk and soul ----
+        s(
+            funk,
+            "Muted sixteenths",
+            &[(GUITAR, SINGLE), PATTERN, groove("Funk: chicken"), (SELECTOR, 1.0), (HAND, 3.0), (ROUTE, 2.0)],
+            &[drive(0.0, 0.5, 0.8), comp(1.0, 0.95), eq(-8.0, 3.0, 2200.0, 3.0, 200.0)],
+        ),
+        s(
+            funk,
+            "Slinky, phase and spring",
+            &[(GUITAR, SEMI), PATTERN, groove("Funk: slinky"), (SELECTOR, 6.0), (HAND, 4.0), (ROUTE, 3.0), (GAIN, 0.4), (SPRING, 0.5)],
+            &[phaser(0.5, 0.7, 0.5, 0.7), comp(0.9, 0.9)],
+        ),
+        s(
+            funk,
+            "Up strokes, church on Sunday",
+            &[(GUITAR, HOLLOW), PATTERN, groove("Soul: up strokes"), (HAND, 4.0), (ROUTE, 3.0), (AMP, 1.0), (GAIN, 0.45)],
+            &[sway(1.0, 5.4, 0.5), comp(0.7, 0.7), space(3.0, 0.2, 1.6, 0.5)],
+        ),
+        s(
+            funk,
+            "Octaves with the thumb",
+            &[(GUITAR, JAZZ), (HAND, 7.0), (ROUTE, 3.0), (TONE, 0.55), (GAIN, 0.38), (RING, 0.8)],
+            &[chorus(3.0, 0.5, 0.2, 0.5), comp(0.6, 0.7), space(0.0, 0.2, 0.6, 0.5)],
+        ),
+        s(
+            funk,
+            "Late night, two bars",
+            &[(GUITAR, PLANK), PATTERN, groove("Funk: late night"), (SELECTOR, 0.0), (HAND, 1.0), (ROUTE, 2.0), (TONE, 0.6)],
+            &[drive(0.0, 0.4, 0.6), comp(0.9, 0.8), echo(1.0, 8.0, 0.35, 0.22, 0.4), space(3.0, 0.2, 2.0, 0.5)],
+        ),
+        s(
+            funk,
+            "Wah that follows the touch",
+            &[(GUITAR, SINGLE), (SELECTOR, 4.0), (HAND, 4.0), (ROUTE, 3.0), (WAH_KIND, 2.0), (WAH, 0.7), (GAIN, 0.5), (RING, 0.6)],
+            &[comp(0.7, 0.8)],
+        ),
+        // ---- steel ----
+        s(
+            steel,
+            "Slide on an open tuning",
+            &with(
+                &slide(12.0, 0.16),
+                &[(GUITAR, DREAD), (TUNING, 7.0), (HAND, 6.0), (ACTION, 0.0), (VIB_SELF, 0.6), (VIB_DEPTH, 60.0), (VIB_RATE, 6.0)],
+            ),
+            &[comp(0.8, 0.6), drive(0.0, 0.4, 0.6)],
+        ),
+        s(
+            steel,
+            "Hammered and tapped, open D",
+            &[
+                (GUITAR, AUDI),
+                (TUNING, 6.0),
+                (LEGATO, 1.0),
+                (REACH, 12.0),
+                (HAND, 6.0),
+                (SYMPATHY, 1.0),
+                (RING, 1.4),
+                (ROOM, 0.3),
+                (ROOM_SIZE, 0.6),
+            ],
+            &[eq(0.0, 0.0, 900.0, 0.0, 60.0), comp(0.8, 0.7)],
+        ),
+        s(
+            steel,
+            "Fast bluegrass",
+            &[(GUITAR, DREAD), PATTERN, groove("Country: fast bluegrass"), (HAND, 5.0), (BRIGHT, 0.25), (CAPO, 2.0), (ROOM, 0.05)],
+            &[],
+        ),
+        s(
+            steel,
+            "Slow air, let everything ring",
+            &[
+                (GUITAR, JUMBO),
+                PATTERN,
+                groove("Pop: lots of air"),
+                (HAND, 7.0),
+                (RING, 2.4),
+                (SPREAD, 0.12),
+                (HOLD, 1.0),
+                (ROOM, 0.4),
+                (ROOM_SIZE, 0.8),
+            ],
+            &[comp(0.7, 0.4)],
+        ),
+        // ---- nylon ----
+        s(
+            nylon,
+            "Bolero, lights low",
+            &[(GUITAR, CLASSICAL), PATTERN, groove("Bolero"), (HAND, 7.0), (PLACE, -0.3), (ROOM, 0.25)],
+            &[tape(0.4, 0.5), space(1.0, 0.2, 1.4, 0.4)],
+        ),
+        s(
+            nylon,
+            "Flamenco fan",
+            &[(GUITAR, FLAMENCO), PATTERN, groove("Rumba: fan"), (HAND, 2.0), (BRIGHT, 0.25), (ACTION, 0.25), (ROOM, 0.15)],
+            &[tape(0.4, 0.7)],
+        ),
+        s(
+            nylon,
+            "Nylon through a chorus",
+            &[(GUITAR, CLASSICAL), (HAND, 1.0), (ROUTE, 2.0), (COIL, 8.0), (RING, 1.3)],
+            &[chorus(1.0, 0.5, 0.7, 0.7), space(3.0, 0.28, 2.4, 0.6)],
+        ),
+        // ---- electric, clean ----
+        s(
+            clean,
+            "Glass and dotted echo",
+            &[(GUITAR, SINGLE), (SELECTOR, 3.0), (HAND, 4.0), (ROUTE, 3.0), (AMP, 2.0), (GAIN, 0.32), (TREBLE, 0.7)],
+            &[echo(1.0, 8.0, 0.5, 0.45, 0.6), space(2.0, 0.2, 2.4, 0.6)],
+        ),
+        s(
+            clean,
+            "Spy theme",
+            &[(GUITAR, HOLLOW), (SELECTOR, 4.0), (HAND, 5.0), (ROUTE, 3.0), (PLACE, 0.6), (SPRING, 0.85), (GAIN, 0.42)],
+            &[sway(1.0, 6.2, 0.65)],
+        ),
+        s(
+            clean,
+            "Eighties, chorus and compressor",
+            &[(GUITAR, SINGLE), CHORDS, (SELECTOR, 3.0), (HAND, 3.0), (ROUTE, 2.0), (SPREAD, 0.02)],
+            &[comp(0.9, 0.7), chorus(1.0, 0.9, 0.9, 0.9), eq(-5.0, 0.0, 900.0, 5.0, 120.0), space(3.0, 0.24, 1.8, 0.8)],
+        ),
+        s(
+            clean,
+            "Gold foil and slap echo",
+            &[(GUITAR, SOAP), (COIL, 6.0), (SELECTOR, 2.0), (HAND, 6.0), (ROUTE, 3.0), (AMP, 1.0), (GAIN, 0.5), (STRINGS_, 8.0)],
+            &[echo(1.0, 10.0, 0.12, 0.35, 0.5)],
+        ),
+        // ---- electric, driven ----
+        s(
+            drives,
+            "Fuzz with a broken battery",
+            &[(GUITAR, HUMBUCKER), (ROUTE, 2.0), (SELECTOR, 0.0), (RING, 0.8)],
+            &[drive(2.0, 0.85, 0.4), eq(0.0, 3.0, 1000.0, -5.0, 80.0), space(0.0, 0.14, 0.6, 0.5)],
+        ),
+        s(
+            drives,
+            "Punk, one take",
+            &[(GUITAR, SOAP), PATTERN, groove("Rock: punk"), (STYLE, 3.0), (HAND, 5.0), (ROUTE, 3.0), (AMP, 3.0), (GAIN, 0.75), (CAB, 2.0)],
+            &[],
+        ),
+        s(
+            drives,
+            "Wall behind the chorus",
+            &[
+                (GUITAR, HUMBUCKER),
+                CHORDS,
+                (STYLE, 3.0),
+                (TUNING, 1.0),
+                (HAND, 5.0),
+                (ROUTE, 3.0),
+                (AMP, 4.0),
+                (GAIN, 0.7),
+                (CAB, 2.0),
+                (HOLD, 1.0),
+            ],
+            &[chorus(3.0, 0.5, 0.9, 0.9), space(2.0, 0.16, 1.8, 0.5), vec![(C::WIDTH, 1.6)]],
+        ),
+        s(
+            drives,
+            "Lead with a long echo",
+            &with(
+                &slide(4.0, 0.07),
+                &[(GUITAR, HUMBUCKER), (SELECTOR, 4.0), (HAND, 5.0), (ROUTE, 3.0), (AMP, 4.0), (GAIN, 0.6), (VIB_SELF, 0.5), (BOOST, 0.5)],
+            ),
+            &[echo(1.0, 5.0, 0.45, 0.35, 0.4), space(2.0, 0.24, 3.0, 0.5)],
+        ),
+        s(
+            drives,
+            "Slow and heavy",
+            &[
+                (GUITAR, LOW_EL),
+                PATTERN,
+                groove("Rock: slow and heavy"),
+                (STYLE, 3.0),
+                (TUNING, 4.0),
+                (HAND, 5.0),
+                (ROUTE, 3.0),
+                (AMP, 4.0),
+                (GAIN, 0.85),
+                (CAB, 2.0),
+                (BASS, 0.7),
+            ],
+            &[],
+        ),
+        // ---- ambient ----
+        s(
+            air,
+            "Bowl of light",
+            &[(GUITAR, SINGLE), (SELECTOR, 0.0), (HAND, 1.0), (ROUTE, 2.0), (RING, 2.4), (EDGE, -0.8), (SCRATCH, 0.0)],
+            &[lfo(4.0, 2.0), chorus(1.0, 0.3, 0.8, 0.7), echo(2.0, 5.0, 0.6, 0.4, 0.5), space(5.0, 0.55, 10.0, 0.6)],
+        )
+        .moved(own, 0, 1, LEVEL, 0.25),
+        s(
+            air,
+            "Backwards guitar",
+            &[(GUITAR, DREAD), CHORDS, (RING, 2.2), (HOLD, 1.0), (SCRATCH, 0.1), (ROOM, 0.0)],
+            &[lfo(5.0, 2.0), echo(1.0, 7.0, 0.3, 0.2, 0.4), space(3.0, 0.4, 3.6, 0.6)],
+        )
+        .moved(own, 0, 1, LEVEL, 0.3),
+        s(
+            air,
+            "Harmonics in a cave",
+            &[(GUITAR, TWELVE_EL), (EDGE, -1.0), (PLACE, 0.7), (HAND, 2.0), (ROUTE, 2.0), (RING, 2.0), (CAPO, 5.0)],
+            &[echo(2.0, 9.0, 0.6, 0.35, 0.7), space(5.0, 0.5, 9.0, 0.8)],
+        ),
+        s(
+            air,
+            "Lap steel over the desert",
+            &with(
+                &slide(12.0, 0.35),
+                &[(GUITAR, LAP), (HAND, 6.0), (ROUTE, 3.0), (GAIN, 0.5), (VIB_SELF, 0.5), (VIB_RATE, 4.5), (RING, 2.0)],
+            ),
+            &[comp(0.9, 0.4), echo(1.0, 5.0, 0.5, 0.3, 0.4), space(2.0, 0.45, 6.0, 0.5)],
+        ),
+        s(
+            air,
+            "Tremolo picked in the distance",
+            &[
+                (GUITAR, SOAP),
+                PATTERN,
+                groove("Rock: tremolo"),
+                (HAND, 4.0),
+                (ROUTE, 3.0),
+                (GAIN, 0.6),
+                (CAB_FAR, 1.0),
+                (RING, 1.6),
+                (STYLE, 4.0),
+            ],
+            &[echo(1.0, 8.0, 0.5, 0.35, 0.4), space(5.0, 0.55, 8.0, 0.45)],
+        ),
+        s(
+            air,
+            "Rust and rain",
+            &[(GUITAR, RESONATOR), (HAND, 6.0), (AGE, 1.0), (ACTION, 0.6), (DETUNE, 1.0), (SYMPATHY, 1.0), (ROOM, 0.3), (ROOM_SIZE, 0.9)],
+            &[crush(0.3, 0.6), echo(1.0, 5.0, 0.65, 0.4, 0.25), space(5.0, 0.35, 6.0, 0.3)],
+        ),
     ]
 }

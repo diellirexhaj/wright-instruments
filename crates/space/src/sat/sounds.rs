@@ -70,6 +70,7 @@ fn plain() -> Vec<Preset> {
     let move_ = "In motion";
     let wreck = "Beyond repair";
     let things = "Through things";
+    let eight = "808s";
     let mut all = vec![
         one(warm, "First glow", "Warm tube", 7.0, &[]),
         one(warm, "Valves that know you", "Hot tube", 6.0, &[(MIX1, 0.6), (TONE1, -0.05)]),
@@ -268,10 +269,194 @@ fn plain() -> Vec<Preset> {
         one(wreck, "The number was too large", "Runs over", 6.0, &[(MIX1, 0.7), (TONE1, -0.15)]),
         one(wreck, "Wrong plug", "Crossed wires", 8.0, &[(TONE1, -0.2), (MIX1, 0.8)]),
         one(wreck, "Howl", "Lead stack", 6.0, &[(BACK1, 0.95), (PITCH1, 160.0), (MIX1, 0.7)]),
+        // 808s and beats.
+        many(eight, "808 warmth", &[110.0], &[("Output iron", 14.0, &[]), ("Warm tube", 16.0, &[(MIX1, 0.7), (LEVEL1, 1.5)])], &[]),
+        many(
+            eight,
+            "808 that growls on small speakers",
+            &[85.0, 600.0],
+            &[("Soft corner", 6.0, &[]), ("Hard diodes", 22.0, &[(MIX1, 0.75)]), ("Distortion", 18.0, &[(LEVEL1, 2.0), (MIX1, 0.6)])],
+            &[(OUT, -1.0)],
+        ),
+        one(eight, "808 into a hard ceiling", "Hard corner", 11.0, &[(MIX1, 0.9), (F2_KIND, 5.0), (F2_FREQ, 5200.0)]),
+        one(eight, "Sliding bass, glowing", "Tube in class B", 14.0, &[(DYN1, 0.5), (BACK1, 0.3), (PITCH1, 90.0), (MIX1, 0.65)]),
+        one(eight, "Fold the sub", "Sine fold", 7.0, &[(MIX1, 0.55), (TONE1, -0.3), (F2_KIND, 5.0), (F2_FREQ, 2600.0)]),
+        // Drums.
+        many(
+            drums,
+            "Lo-fi drum bus",
+            &[140.0, 3200.0],
+            &[("Old iron", 10.0, &[]), ("Coarse steps", 5.0, &[(MIX1, 0.5)]), ("Cassette", 12.0, &[(LEVEL1, -4.0)])],
+            &[(F2_KIND, 5.0), (F2_FREQ, 9000.0)],
+        ),
+        many(
+            drums,
+            "Drill kit, sharp and dark",
+            &[150.0, 2000.0],
+            &[("Hard corner", 8.0, &[]), ("Germanium", 9.0, &[(LEVEL1, -3.0)]), ("Soft diodes", 16.0, &[(DYN1, -0.5), (LEVEL1, 2.0)])],
+            &[],
+        ),
+        one(
+            drums,
+            "House kick, a little louder",
+            "Hard diodes",
+            20.0,
+            &[
+                (OUT, -2.9),
+                (MIX, 0.8),
+                (DYN1, -0.2),
+                (F1_KIND, 1.0),
+                (F1_FREQ, 62.0),
+                (F1_GAIN, 6.0),
+                (F1_Q, 1.0),
+                (F2_KIND, 5.0),
+                (F2_FREQ, 6500.0),
+            ],
+        ),
+        one(
+            drums,
+            "Hats of brushed steel",
+            "Field effect",
+            18.0,
+            &[(F1_KIND, 4.0), (F1_FREQ, 1500.0), (F1_AT, 0.0), (MIX, 0.4), (TONE1, 0.6)],
+        ),
+        one(drums, "Break through a fuzz box", "Round fuzz", 20.0, &[(DYN1, 0.8), (MIX, 0.45), (OUT, -4.4)]),
+        // Voices.
+        one(
+            voice,
+            "Rap in your face",
+            "Pushed channel",
+            14.0,
+            &[(DYN1, 0.7), (F1_KIND, 1.0), (F1_FREQ, 2600.0), (F1_GAIN, 4.0), (F1_AT, 0.0), (MIX1, 0.7)],
+        ),
+        one(
+            voice,
+            "Phone voice",
+            "Hard diodes",
+            16.0,
+            &[(OUT, 1.2), (BODY, body("Telephone")), (BODY_MIX, 1.0), (F1_KIND, 4.0), (F1_FREQ, 400.0), (F1_AT, 0.0)],
+        ),
+        one(voice, "Shout through a megaphone", "Lead stack", 10.0, &[(BODY, body("Megaphone")), (BODY_MIX, 0.95), (OUT, -3.0)]),
+        many(
+            voice,
+            "Air for a dull microphone",
+            &[5500.0],
+            &[("Clean tube", 4.0, &[]), ("Full wave", 16.0, &[(MIX1, 0.8), (LEVEL1, 8.0)])],
+            &[],
+        ),
+        one(voice, "Second voice, torn", "Torn fuzz", 16.0, &[(MIX, 0.5), (F1_KIND, 4.0), (F1_FREQ, 350.0), (SIDE1, 2.0), (OUT, -0.5)]),
+        // Keys and synths.
+        one(keys, "Lead cuts through", "Overdrive", 18.0, &[(TONE1, 0.35), (DYN1, 0.3), (MIX1, 0.8)]),
+        many(keys, "Pluck with a glass edge", &[900.0], &[("Clean tube", 5.0, &[]), ("Ripples", 16.0, &[(MIX1, 0.85), (DYN1, -0.6)])], &[]),
+        one(keys, "Electric piano, leaning on it", "Germanium", 12.0, &[(DYN1, 0.65), (BIAS1, 0.3), (TONE1, -0.1)]),
+        many(
+            keys,
+            "Pad with rough shoulders",
+            &[300.0, 2500.0],
+            &[("Full tape", 10.0, &[]), ("Two and one", 20.0, &[(LEVEL1, 1.0)]), ("Germanium", 24.0, &[(SIDE1, 2.0), (LEVEL1, 5.0)])],
+            &[],
+        ),
+        // Bass and guitars.
+        one(bass, "Detuned bass under pressure", "Straight fold", 6.0, &[(MIX1, 0.5), (DYN1, 0.4), (F2_KIND, 5.0), (F2_FREQ, 4200.0)]),
+        one(
+            bass,
+            "Rubber on a small combo",
+            "Small combo",
+            9.0,
+            &[(BODY, body("One small speaker")), (BODY_MIX, 0.8), (TONE1, -0.2), (OUT, -2.0)],
+        ),
+        one(guitar, "Loud trio, door open", "Large combo", 18.0, &[(BODY, body("Two speakers, open back")), (BODY_MIX, 0.9), (OUT, -1.1)]),
+        one(
+            guitar,
+            "Wall of lead",
+            "Lead stack",
+            18.0,
+            &[
+                (BODY, body("Four speakers, closed box")),
+                (BODY_SIZE, 1.45),
+                (BODY_MIX, 1.0),
+                (TONE1, 0.45),
+                (BACK1, 0.4),
+                (PITCH1, 240.0),
+                (OUT, -2.5),
+            ],
+        ),
+        // Groups and mixes.
+        many(
+            bus,
+            "Beat, glued for the upload",
+            &[130.0, 3500.0],
+            &[("Input iron", 7.0, &[]), ("Mixing desk", 9.0, &[]), ("Full tape", 7.0, &[(LEVEL1, 1.0)])],
+            &[(MIX, 0.85)],
+        ),
+        many(
+            bus,
+            "Thick middle, crisp sides",
+            &[1500.0],
+            &[("Hot tube", 9.0, &[(SIDE1, 1.0)]), ("Soft diodes", 12.0, &[(SIDE1, 2.0), (LEVEL1, 2.5)])],
+            &[],
+        ),
+        one(
+            bus,
+            "Loud, and proud of it",
+            "Hard corner",
+            13.0,
+            &[(DYN1, 0.0), (MIX1, 1.0), (F1_KIND, 2.0), (F1_FREQ, 90.0), (F1_GAIN, 2.5)],
+        ),
+        // In motion.
+        beat(
+            one(
+                move_,
+                "Three three two in the red",
+                "Distortion",
+                6.0,
+                &[(PULSE, 0.8), (PULSE_SYNC, 10.0), (PULSE_GLIDE, 0.25), (MIX1, 0.7)],
+            ),
+            "9420094200942094",
+        ),
+        beat(
+            one(move_, "Offbeat glow for house", "Hot tube", 6.0, &[(PULSE, 0.9), (PULSE_SYNC, 10.0), (PULSE_GLIDE, 0.5), (TONE1, 0.2)]),
+            "0098009800980098",
+        ),
+        one(move_, "Four bars into the red", "Warm tube", 8.0, &[(MIX1, 0.9)])
+            .fx(n, &[(C::LFO1_SYNC, 1.0), (C::LFO1_SHAPE, 2.0)])
+            .moved(n, 0, 1, DRIVE1, 0.6),
+        one(
+            move_,
+            "Wah that hears you",
+            "Overdrive",
+            14.0,
+            &[(F1_KIND, 1.0), (F1_FREQ, 450.0), (F1_GAIN, 15.0), (F1_Q, 3.5), (F1_AT, 0.0), (OUT, -2.0)],
+        )
+        .moved(n, 0, 8, F1_FREQ, 0.4),
+        // Things and wrecks.
+        one(things, "Beat from a laptop", "Hard corner", 8.0, &[(BODY, body("Laptop")), (BODY_MIX, 0.95), (OUT, 2.0)]),
+        one(things, "Headphones on the table", "Clean tube", 14.0, &[(BODY, body("Headphones on the table")), (BODY_MIX, 1.0), (OUT, 4.8)]),
+        one(things, "Party under water", "Old iron", 14.0, &[(BODY, body("Under water")), (BODY_MIX, 0.95), (OUT, -6.1)]),
+        one(
+            things,
+            "Bass in an oil drum",
+            "Bass amplifier",
+            12.0,
+            &[(BODY, body("Oil drum")), (BODY_SIZE, 1.5), (BODY_MIX, 0.6), (OUT, -0.1)],
+        ),
+        one(
+            things,
+            "Glass jar on the speaker",
+            "Ripples",
+            6.0,
+            &[(OUT, 5.6), (BODY, body("Glass jar")), (BODY_SIZE, 0.8), (BODY_MIX, 0.7)],
+        ),
+        one(wreck, "Half the wave is missing", "Half wave", 20.0, &[(BIAS1, -0.5), (MIX1, 0.9), (TONE1, 0.2)]),
+        one(wreck, "Octave out of a wasp nest", "Octave fuzz", 20.0, &[(MIX1, 0.85), (F1_KIND, 4.0), (F1_FREQ, 200.0), (OUT, 2.1)]),
     ];
     all.push(own(one(wreck, "Stairs you drew yourself", "Own curve", 5.0, &[(MIX1, 0.85)]), |x| {
         (x * 4.0).round() / 4.0 * (1.0 - 0.3 * (x * 9.0).sin().abs())
     }));
     all.push(own(one(keys, "A wave drawn by hand", "Own curve", 7.0, &[(MIX1, 0.7)]), |x| 0.7 * x + 0.3 * (x * 7.0).sin()));
+    all.push(own(one(eight, "Curve with one soft knee", "Own curve", 9.0, &[(MIX1, 0.9), (TONE1, -0.2)]), |x| {
+        if x < 0.0 { (1.6 * x).tanh() } else { 1.25 * x / (1.0 + 0.9 * x) }
+    }));
+    all.push(own(one(voice, "Whisper pressed upwards", "Own curve", 2.0, &[(MIX1, 0.8)]), |x| x.signum() * x.abs().powf(0.55)));
     all
 }

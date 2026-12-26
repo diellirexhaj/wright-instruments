@@ -32,6 +32,10 @@ impl Atom {
     }
 }
 
+/// So many samples after the last picture nobody looks any more: two or more seconds, because a
+/// window that nobody moves in is painted seldom.
+const WATCH: u32 = 200_000;
+
 /// Length of [`Shared::probe`].
 pub const PROBES: usize = 2048;
 
@@ -54,6 +58,10 @@ pub struct Shared {
     pub learning: AtomicI32,
     pub load: Atom,
     pub limited: Atom,
+    /// The window sets this whenever it is painted, the sound counts it down, see [`Ctx::watched`].
+    ///
+    /// [`Ctx::watched`]: crate::Ctx::watched
+    pub watch: AtomicU32,
     /// Velocities of the last notes, for the keyboard test.
     pub touched: Mutex<Vec<f32>>,
     pub message: Mutex<String>,
@@ -63,11 +71,21 @@ pub struct Shared {
     pub app: AtomicBool,
 }
 
+/// So many strengths of touch are kept, see [`Shared::touched`].
+pub(crate) const TOUCHES: usize = 64;
+
 /// On macOS a lock asks for memory when it is used for the first time. This does it at once, so that
 /// it never happens while the sound is calculated.
 pub(crate) fn ready<T: Default>() -> Mutex<T> {
     let m = Mutex::default();
     drop(lock(&m));
+    m
+}
+
+/// Has all its places from the start, because the sound fills them while it plays.
+fn touched() -> Mutex<Vec<f32>> {
+    let m = ready::<Vec<f32>>();
+    lock(&m).reserve_exact(TOUCHES);
     m
 }
 
@@ -88,12 +106,18 @@ impl Shared {
             learning: AtomicI32::new(-1),
             load: Atom::default(),
             limited: Atom::default(),
-            touched: ready(),
+            watch: AtomicU32::new(0),
+            touched: touched(),
             message: ready(),
             name: ready(),
             panic: AtomicBool::new(false),
             app: AtomicBool::new(false),
         }
+    }
+
+    /// A window shows this plugin right now.
+    pub fn look(&self) {
+        self.watch.store(WATCH, Relaxed);
     }
 
     pub fn array(&self, name: &str) -> Option<Vec<f32>> {
@@ -102,6 +126,11 @@ impl Shared {
 
     pub fn arrays(&self) -> BTreeMap<String, Vec<f32>> {
         lock(&self.arrays).clone()
+    }
+
+    /// Whether the tables are these.
+    pub fn same(&self, all: &BTreeMap<String, Vec<f32>>) -> bool {
+        *lock(&self.arrays) == *all
     }
 
     pub fn set_array(&self, name: &str, data: Vec<f32>) {

@@ -16,12 +16,12 @@ Lounge Lizard EP-5 is the best known modelled electric piano. It costs $199 ([ma
 | Effects | 13 kinds, with tempo sync | Wah, dirt, phaser and chorus on the floor in five orders, amp with eight cabinets, turning speaker; then the common rack: EQ, compressor, drive, phaser, chorus, tremolo, delay, reverb, width. Delay and tremolo follow the tempo |
 | Microtuning (Scala), MPE, undo, MIDI learn | Yes | Yes |
 | Scalable window | Yes | Yes |
-| Sounds | More than 390 | 67 |
+| Sounds | More than 390 | 120 |
 | Formats | VST, AU, AAX, NKS, app | VST3, CLAP, app |
 
 ## Where it falls short
 
-- Far fewer sounds: 67 against more than 390.
+- Far fewer sounds: 120 against more than 390.
 - No AAX, AU or NKS.
 - The pedals of its own (wah, phaser, chorus) do not follow the tempo; those of the common rack and the two LFOs do.
 - The sound was checked by measurement: tuning, overtones by touch, place of the pickup, release, level. Nobody has compared the two by ear yet.

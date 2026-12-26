@@ -14,14 +14,15 @@ use crate::kit::{Code, Convert, Match, Pad, balance, fuse};
 use crate::long::Long;
 use crate::shape::{Bender, Shape};
 use std::any::Any;
-use std::sync::LazyLock;
+use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
-use styles::{NAMES, OWN, SHAPES, STYLES};
+use styles::{NAMES, OWN, STYLES};
 use wright_core::common::{BEATS, SYNC};
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Family, Io, SLICE, Spec, Unit, Values, params};
 use wright_dsp::analyse::{Analyser, BANDS as SHOWN};
 use wright_dsp::dynamics::Bands;
+use wright_dsp::store::{Bin, Later};
 use wright_dsp::{Pole, Rng, corner, db, glide, mix, to_db};
 
 pub const SIDES: &[&str] = &["Both", "Middle", "Sides", "Left", "Right"];
@@ -224,8 +225,12 @@ pub const SPEC: Spec = Spec {
     ..Spec::BASE
 };
 
+/// The longest way back in the loop of a band, in samples at the fast clock.
+const FAR: usize = 4096 * MOST / 2;
+
 /// One band.
 struct Pot {
+    /// This style is heard. Its curve is there, unless `swap` is 0.
     style: usize,
     swap: f32,
     eq: [Band; 4],
@@ -233,15 +238,13 @@ struct Pot {
     env: f32,
     dynamics: f32,
     pre: f32,
-    /// How far the loudness has pushed the bias, and the slow memory of the iron.
-    sag: [f32; 2],
-    iron: [f32; 2],
-    bend: [Bender; 2],
-    own: Shape,
+    warm: Warm,
+    shape: Later<Arc<Shape>>,
+    /// The curve that the player has drawn.
+    own: Later<Shape>,
     own_new: bool,
-    ring: Vec<[f32; 2]>,
-    ring_at: usize,
-    ring_low: [f32; 2],
+    /// What came out before, while some of it goes back in.
+    ring: Later<Vec<[f32; 2]>>,
     calm: [Pole; 2],
     clock: Convert,
     contact: (f32, f32),
@@ -250,6 +253,17 @@ struct Pot {
     level: f32,
     mix: f32,
     rng: Rng,
+}
+
+/// What a band remembers at the fast clock.
+#[derive(Default)]
+struct Warm {
+    /// How far the loudness has pushed the bias, and the slow memory of the iron.
+    sag: [f32; 2],
+    iron: [f32; 2],
+    bend: [Bender; 2],
+    ring_at: usize,
+    ring_low: [f32; 2],
 }
 
 impl Pot {
@@ -262,14 +276,11 @@ impl Pot {
             env: 0.0,
             dynamics: 0.0,
             pre: 1.0,
-            sag: [0.0; 2],
-            iron: [0.0; 2],
-            bend: Default::default(),
-            own: Shape::new(|x| x.clamp(-1.0, 1.0)),
+            warm: Warm::default(),
+            shape: styles::shape(),
+            own: Later::new(|_| Shape::new(|x| x.clamp(-1.0, 1.0))),
             own_new: true,
-            ring: vec![[0.0; 2]; 4096 * MOST / 2],
-            ring_at: 0,
-            ring_low: [0.0; 2],
+            ring: Later::new(|size| vec![[0.0; 2]; size]),
             calm: Default::default(),
             clock: Convert::default(),
             contact: (1.0, 1.0),
@@ -280,6 +291,11 @@ impl Pot {
             rng: Rng::new(11 + k as u32),
         }
     }
+}
+
+/// The curve of a style, if it is there.
+fn curve<'a>(style: usize, shape: &'a Later<Arc<Shape>>, own: &'a Later<Shape>) -> Option<&'a Shape> {
+    if style == OWN { own.peek() } else { shape.peek().filter(|_| shape.size() == style + 1).map(|s| &**s) }
 }
 
 /// What the fast part of a band needs.
@@ -313,18 +329,18 @@ struct Sat {
     body: Option<Box<[Long; 2]>>,
     body_old: Option<Box<[Long; 2]>>,
     body_fade: f32,
+    old_bodies: Bin<[Long; 2]>,
     changed: u32,
     curves: [f32; BANDS * POINTS],
     steps: [f32; STEPS],
     place: f32,
     pulse: f32,
-    seen: [Analyser; 2],
+    seen: [Later<Analyser>; 2],
     out: (f32, f32),
 }
 
 impl Sat {
     fn new(rate: f32) -> Self {
-        LazyLock::force(&SHAPES);
         let fast: [Fast; 3] = std::array::from_fn(|_| Fast::new());
         let late = fast[0].late();
         let first = [110.0, 350.0, 1200.0, 3500.0, 8000.0];
@@ -343,12 +359,13 @@ impl Sat {
             body: None,
             body_old: None,
             body_fade: 1.0,
+            old_bodies: Bin::new(),
             changed: u32::MAX,
             curves,
             steps: [0.0; STEPS],
             place: 0.0,
             pulse: 0.0,
-            seen: [Analyser::new(rate), Analyser::new(rate)],
+            seen: [0, 1].map(|_| Later::new(move |_| Analyser::new(rate))),
             out: (1.0, 0.0),
         }
     }
@@ -386,11 +403,11 @@ impl Sat {
 
 impl Melt {
     #[inline(always)]
-    fn tick(&self, shape: &Shape, pot: &mut Pot, ear: usize, x: f32) -> f32 {
+    fn tick(&self, shape: &Shape, ring: &[[f32; 2]], pot: &mut Warm, ear: usize, x: f32) -> f32 {
         let mut u = x;
         if self.back > 0.0 {
-            let mask = pot.ring.len() - 1;
-            let old = pot.ring[pot.ring_at.wrapping_sub(self.wait) & mask][ear];
+            let mask = ring.len() - 1;
+            let old = ring[pot.ring_at.wrapping_sub(self.wait) & mask][ear];
             pot.ring_low[ear] += (old - pot.ring_low[ear]) * self.low;
             u += self.back * pot.ring_low[ear];
         }
@@ -414,14 +431,17 @@ impl Engine for Sat {
     fn event(&mut self, e: Event, _v: &Values, _ctx: &mut Ctx) {
         if e == Event::Panic {
             for pot in &mut self.pots {
-                pot.ring.fill([0.0; 2]);
-                pot.sag = [0.0; 2];
-                pot.iron = [0.0; 2];
+                if let Some(ring) = pot.ring.get() {
+                    ring.fill([0.0; 2]);
+                }
+                pot.warm.sag = [0.0; 2];
+                pot.warm.iron = [0.0; 2];
             }
         }
     }
 
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
+        self.seen.iter_mut().for_each(|s| s.show(ctx.watched()));
         let n = io.l.len();
         let rate = self.rate;
         let now = n as f32 / rate;
@@ -439,8 +459,10 @@ impl Engine for Sat {
         let gain = db(v[P::IN]);
         io.l.iter_mut().chain(io.r.iter_mut()).for_each(|x| *x *= gain);
         for (l, r) in io.l.iter().zip(io.r.iter()) {
-            if self.seen[0].push(0.5 * (l + r)) {
-                for (k, b) in self.seen[0].bands.iter().enumerate() {
+            if let Some(a) = self.seen[0].get()
+                && a.push(0.5 * (l + r))
+            {
+                for (k, b) in a.bands.iter().enumerate() {
                     ctx.probe(100 + k, *b);
                 }
             }
@@ -544,26 +566,39 @@ impl Engine for Sat {
                 pot.pad.run(&mut c[..n], &mut d[..n]);
             }
             let wanted = (p(P::STYLE1) as usize).min(STYLES.len() - 1);
-            if pot.style == usize::MAX {
-                pot.style = wanted;
-                pot.own_new = true;
-            } else if pot.style != wanted {
-                pot.swap = (pot.swap - now / 0.006).max(0.0);
-                if pot.swap == 0.0 {
+            let new = pot.style != wanted;
+            if new {
+                pot.swap = if pot.style == usize::MAX { 1.0 } else { (pot.swap - now / 0.006).max(0.0) };
+                if pot.style == usize::MAX || pot.swap == 0.0 {
                     pot.style = wanted;
                     pot.own_new = true;
                 }
+            }
+            // The curve of a new style may need a moment; until then the band stays silent.
+            let there = if pot.style == OWN {
+                pot.shape.rest();
+                pot.own.need(1).is_some()
             } else {
+                pot.own.rest();
+                pot.shape.need(pot.style + 1);
+                pot.shape.size() == pot.style + 1
+            };
+            if !there {
+                pot.swap = 0.0;
+            } else if !new {
                 pot.swap = (pot.swap + now / 0.006).min(1.0);
             }
-            if pot.own_new {
+            if pot.own_new && there {
                 pot.own_new = false;
-                if pot.style == OWN {
+                if pot.style == OWN
+                    && let Some(own) = pot.own.get()
+                {
                     let points = &self.curves[k * POINTS..(k + 1) * POINTS];
-                    pot.own.redraw(|x| drawn(points, x));
+                    own.redraw(|x| drawn(points, x));
                 }
-                let shape = if pot.style == OWN { &pot.own } else { &SHAPES[pot.style] };
-                pot.bend.iter_mut().for_each(|b| b.settle(shape));
+                if let Some(shape) = curve(pot.style, &pot.shape, &pot.own) {
+                    pot.warm.bend.iter_mut().for_each(|b| b.settle(shape));
+                }
             }
             let s = &STYLES[pot.style];
             melts[k].idle = !on;
@@ -618,13 +653,23 @@ impl Engine for Sat {
             guess[k] = db(-s.push - 0.55 * drive.max(0.0) - drive.min(0.0));
             before[k] = energy;
             let alive = (pot.env * 300.0).min(1.0);
+            let wait = ((high / p(P::PITCH1)) as usize).clamp(1, FAR - 2);
+            if p(P::BACK1) > 0.004 {
+                let at = pot.warm.ring_at;
+                pot.ring.need_room((wait + 2).next_power_of_two().max(256), |old, new| {
+                    let (a, b) = (old.len() - 1, new.len() - 1);
+                    (1..=a.min(b) + 1).for_each(|k| new[at.wrapping_sub(k) & b] = old[at.wrapping_sub(k) & a]);
+                });
+            } else {
+                pot.ring.rest();
+            }
             melts[k] = Melt {
                 style: pot.style,
                 bias: 0.8 * p(P::BIAS1),
                 sag: 0.45 * s.sag,
                 memory: 0.55 * s.memory,
                 back: if p(P::BACK1) > 0.004 { 1.15 * p(P::BACK1) * alive } else { 0.0 },
-                wait: ((high / p(P::PITCH1)) as usize).clamp(1, pot.ring.len() - 2),
+                wait,
                 low: corner(9000.0f32.min(rate * 0.4), high),
                 quick: glide(0.002, high),
                 slow: glide(0.07, high),
@@ -645,23 +690,29 @@ impl Engine for Sat {
             let (px, py) = (&mut head[x], &mut tail[0]);
             let (mx, my) = (melts[x], if y < count { melts[y] } else { Melt { idle: true, ..Melt::default() } });
             fast.process(&mut lanes[..n], clock, |top| {
-                for (half, (m, pot)) in [(mx, &mut *px), (my, &mut *py)].into_iter().enumerate() {
+                for (half, (mut m, pot)) in [(mx, &mut *px), (my, &mut *py)].into_iter().enumerate() {
                     if m.idle {
                         continue;
                     }
-                    let own = std::mem::take(&mut pot.own);
-                    let shape = if m.style == OWN { &own } else { &SHAPES[m.style] };
-                    let mask = pot.ring.len() - 1;
+                    let Pot { shape, own, ring, warm, .. } = pot;
+                    let Some(shape) = curve(m.style, shape, own) else { continue };
+                    let ring: &mut [[f32; 2]] = match ring.get() {
+                        Some(ring) => &mut ring[..],
+                        None => {
+                            m.back = 0.0;
+                            &mut []
+                        }
+                    };
+                    m.wait = m.wait.min(ring.len().saturating_sub(1));
                     for lane in top.iter_mut() {
-                        let y = [m.tick(shape, pot, 0, lane[2 * half]), m.tick(shape, pot, 1, lane[2 * half + 1])];
+                        let y = [m.tick(shape, ring, warm, 0, lane[2 * half]), m.tick(shape, ring, warm, 1, lane[2 * half + 1])];
                         lane[2 * half] = y[0];
                         lane[2 * half + 1] = y[1];
                         if m.back > 0.0 {
-                            pot.ring[pot.ring_at] = y;
-                            pot.ring_at = (pot.ring_at + 1) & mask;
+                            ring[warm.ring_at & (ring.len() - 1)] = y;
+                            warm.ring_at = warm.ring_at.wrapping_add(1);
                         }
                     }
-                    pot.own = own;
                 }
             });
             for (i, lane) in lanes[..n].iter().enumerate() {
@@ -746,6 +797,9 @@ impl Engine for Sat {
             }
         }
         let body = v[P::BODY_MIX];
+        if self.body_fade >= 1.0 {
+            self.old_bodies.throw(&mut self.body_old);
+        }
         if self.body.is_some() || self.body_old.is_some() {
             let from = self.body_fade;
             self.body_fade = (from + now / 0.03).min(1.0);
@@ -784,8 +838,10 @@ impl Engine for Sat {
             io.r[i] = io.r[i] * g + dry[1][i] * h;
             (io.l[i], io.r[i]) = (fuse(io.l[i]), fuse(io.r[i]));
             top = top.max(io.l[i].abs()).max(io.r[i].abs());
-            if self.seen[1].push(0.5 * (io.l[i] + io.r[i])) {
-                for (k, b) in self.seen[1].bands.iter().enumerate() {
+            if let Some(a) = self.seen[1].get()
+                && a.push(0.5 * (io.l[i] + io.r[i]))
+            {
+                for (k, b) in a.bands.iter().enumerate() {
                     ctx.probe(100 + SHOWN + k, *b);
                 }
             }

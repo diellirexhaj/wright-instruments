@@ -15,6 +15,7 @@ use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Family, Io, Shared, Spec, Unit, Values, params};
 use wright_dsp::analyse::Analyser;
 use wright_dsp::env::{Env, Follower, Shape};
+use wright_dsp::store::Later;
 use wright_dsp::{Pole, Rng, corner, db, glide, mix, pan, soft, to_db};
 
 pub const STARTS: &[&str] = &["Beat", "Notes", "Strokes", "Side strokes"];
@@ -330,7 +331,7 @@ struct Filters {
     listen: Pole,
     env: Env,
     sums: [f32; 13],
-    analysers: [Analyser; 2],
+    analysers: [Later<Analyser>; 2],
     hit: f32,
     fresh: bool,
 }
@@ -365,7 +366,7 @@ impl Filters {
             listen: Pole::default(),
             env: Env::default(),
             sums: [0.0; 13],
-            analysers: [Analyser::new(rate), Analyser::new(rate)],
+            analysers: [0, 1].map(|_| Later::new(move |_| Analyser::new(rate))),
             hit: 0.0,
             fresh: true,
         }
@@ -503,6 +504,7 @@ impl Engine for Filters {
     }
 
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
+        self.analysers.iter_mut().for_each(|a| a.show(ctx.watched()));
         self.learn(ctx);
         let (rate, bps) = (self.rate, ctx.beats_per_sample());
         let factor = self.over.factor;
@@ -594,8 +596,10 @@ impl Engine for Filters {
 
             for k in at..at + n {
                 let x = [io.l[k], io.r[k]];
-                if self.analysers[1].push(0.5 * (x[0] + x[1])) {
-                    for (j, b) in self.analysers[1].bands.iter().enumerate() {
+                if let Some(a) = self.analysers[1].get()
+                    && a.push(0.5 * (x[0] + x[1]))
+                {
+                    for (j, b) in a.bands.iter().enumerate() {
                         ctx.probe(SHOW_IN + j, *b);
                     }
                 }
@@ -608,8 +612,10 @@ impl Engine for Filters {
                     *x = self.pass(*x, route);
                 }
                 let y = self.over.down(many);
-                if self.analysers[0].push(0.5 * (y[0] + y[1])) {
-                    for (j, b) in self.analysers[0].bands.iter().enumerate() {
+                if let Some(a) = self.analysers[0].get()
+                    && a.push(0.5 * (y[0] + y[1]))
+                {
+                    for (j, b) in a.bands.iter().enumerate() {
                         ctx.probe(SHOW_OUT + j, *b);
                     }
                 }

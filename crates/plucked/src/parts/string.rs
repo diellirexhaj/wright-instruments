@@ -5,6 +5,7 @@
 
 use std::f32::consts::{PI, TAU};
 use wright_dsp::Rng;
+use wright_dsp::store::Later;
 
 /// How a string is built and stretched.
 #[derive(Clone, Copy, Debug)]
@@ -111,6 +112,20 @@ impl Wave {
         y
     }
 
+    /// Goes on in a line of another length and leaves the old one in its place.
+    fn move_to(&mut self, new: &mut Vec<f32>) {
+        let size = self.line.len().min(new.len());
+        for back in 0..size {
+            let to = new.len() - 1 - back;
+            new[to] = self.line[self.at.wrapping_sub(back) & self.mask];
+        }
+        std::mem::swap(&mut self.line, new);
+        self.mask = self.line.len() - 1;
+        self.at = self.mask;
+        self.len = self.len.min(self.mask as f32 - 8.0);
+        self.aim();
+    }
+
     /// What was written `d` samples ago.
     #[inline]
     fn ago(&self, d: f32) -> f32 {
@@ -139,10 +154,21 @@ fn lag_of_pole(p: f32, w: f32) -> f32 {
     (p * s).atan2(1.0 - p * k) / w
 }
 
-#[derive(Clone)]
+/// For so many questions in a row a shorter line has to be enough before the string gets one.
+const CALM: u32 = 8000;
+
+/// Samples of memory for a pitch, with some room for a bend.
+fn room_for(rate: f32, freq: f32) -> usize {
+    ((rate / freq.max(8.0) * 1.1) as usize + 24).next_power_of_two().max(256)
+}
+
 pub struct Strand {
     rate: f32,
     waves: [Wave; 2],
+    /// Lines of another length on their way here, or the old ones on their way back.
+    lines: Later<[Vec<f32>; 2]>,
+    back: bool,
+    calm: u32,
     pub set: Set,
     /// All-pass that makes the string stiff.
     c: f32,
@@ -166,13 +192,16 @@ pub struct Strand {
 }
 
 impl Strand {
-    /// `lowest` is the lowest frequency it will ever have.
+    /// `lowest` is the lowest frequency it has room for at first, see [`Self::room`].
     pub fn new(rate: f32, lowest: f32, seed: u32) -> Self {
-        let room = (rate / lowest * 2.1) as usize + 64;
+        let room = room_for(rate, lowest);
         let pluck = Pluck { level: 0.0, place: 0.2, edge: 0.0002, angle: 0.5, noise: 0.0, stop: 0.0 };
         Self {
             rate,
             waves: [Wave::new(room), Wave::new(room)],
+            lines: Later::new(|size| [vec![0.0; size], vec![0.0; size]]),
+            back: false,
+            calm: 0,
             set: Set { freq: 0.0, low: 3.0, high: 0.5, stiff: 0.0, apart: 0.0, longer: 1.0 },
             c: 0.0,
             stages: 0,
@@ -191,8 +220,34 @@ impl Strand {
         }
     }
 
+    /// Makes room for this pitch, once in every slice for the lowest one that may come. Says
+    /// whether it is there; where nobody waits for the sound it always is.
+    pub fn room(&mut self, freq: f32) -> bool {
+        let (size, have) = (room_for(self.rate, freq), self.waves[0].line.len());
+        if self.back {
+            self.lines.leave();
+            self.back = self.lines.get().is_some();
+        }
+        self.calm = if size < have { self.calm + 1 } else { 0 };
+        if size == have || (size < have && self.calm < CALM) {
+            if !self.back {
+                self.lines.rest();
+            }
+            return true;
+        }
+        if !self.back
+            && let Some(new) = self.lines.need(size)
+        {
+            self.waves.iter_mut().zip(new).for_each(|(w, line)| w.move_to(line));
+            self.lines.leave();
+            self.back = self.lines.get().is_some();
+        }
+        self.waves[0].line.len() >= size
+    }
+
     /// Builds the string anew for a note. The wave on it stays.
     pub fn tune(&mut self, set: &Set) {
+        self.room(set.freq);
         self.set = *set;
         self.loss(set.low, set.high);
         self.stiffen();
@@ -227,6 +282,7 @@ impl Strand {
         if (freq - self.set.freq).abs() < freq * 1e-6 {
             return;
         }
+        self.room(freq);
         self.set.freq = freq;
         for w in 0..2 {
             let goal = self.length(w, freq);

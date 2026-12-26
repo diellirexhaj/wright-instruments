@@ -14,7 +14,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use string::{FAST, MODELS, Model, NAMES, PARTIALS, Partial, SLOW, Setting, Start, Waves};
 use wright_core::face::*;
 use wright_core::{Ctx, Curve, Def, Engine, Event, Io, SLICE, Spec, Unit, Values, params};
+use wright_dsp::crew::{Crew, Member};
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::is_live;
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{Pole, Rng, corner, db, mix, pan, span};
 
@@ -113,7 +115,7 @@ fn model_of(v: &Values) -> Model {
 }
 
 /// The sound boards of the first and, if it is used, of the second instrument.
-type Woods = (Wood, Option<Wood>);
+type Woods = [Option<Wood>; 2];
 
 fn woods(o: &[f32; 12], rate: f32) -> Woods {
     let first = MODELS[(o[8] as usize).min(MODELS.len() - 1)];
@@ -136,7 +138,24 @@ fn woods(o: &[f32; 12], rate: f32) -> Woods {
             turn,
         )
     };
-    (make(&first, o[8], 0.0), second.map(|m| make(&m, o[9], 0.25)))
+    [Some(make(&first, o[8], 0.0)), second.map(|m| make(&m, o[9], 0.25))]
+}
+
+/// The room around both.
+fn hall(v: &Values) -> Room {
+    let s = v[P::ROOM_SIZE];
+    Room {
+        size: 0.18 + 1.1 * s,
+        decay: 0.35 + 2.6 * s * s,
+        predelay: 0.004 + 0.02 * s,
+        damp: 5200.0,
+        low: 120.0,
+        diffusion: 0.8,
+        motion: 0.08,
+        early: 0.75,
+        width: 1.0,
+        freeze: false,
+    }
 }
 
 /// Two instruments on one keyboard.
@@ -147,6 +166,8 @@ struct Pair {
     /// the slow movement of the walls stands at the same place.
     rooms: [Space; 2],
     together: bool,
+    /// Whether the second one was in use in the last slice.
+    double: bool,
     /// The controls as the second one sees them.
     own: Values,
 }
@@ -156,10 +177,22 @@ impl Pair {
         Self {
             first: Piano::new(rate, 0),
             second: Piano::new(rate, 128),
+            double: false,
             rooms: [Space::new(rate), Space::new(rate)],
             together: true,
             own: Values(vec![0.0; 512]),
         }
+    }
+
+    /// Who plays a key, the first or the second, and which key that is for the second.
+    fn who(key: u8, vel: f32, v: &Values) -> (bool, bool, u8) {
+        let (a, b) = match v.pick(P::SECOND) {
+            LAYER => (true, true),
+            SPLIT => (key as f32 >= v[P::POINT], (key as f32) < v[P::POINT]),
+            LOUDER => (vel < v[P::FROM], vel >= v[P::FROM]),
+            _ => (true, false),
+        };
+        (a, b, (key as i32 + v[P::OCTAVE2] as i32 * 12).clamp(0, 127) as u8)
     }
 
     fn follow(&mut self, v: &Values) {
@@ -171,29 +204,29 @@ impl Pair {
 }
 
 impl Engine for Pair {
+    fn ready(&mut self, e: &Event, v: &Values, _: &Ctx) -> bool {
+        let Event::On { key, vel, .. } = *e else { return true };
+        let (a, b, up) = Self::who(key, vel, v);
+        // Both are asked, so that both get what they need at the same time.
+        let (a, b) = (!a || self.first.can_strike(key), !b || self.second.can_strike(up));
+        a && b
+    }
+
     fn event(&mut self, e: Event, v: &Values, ctx: &mut Ctx) {
-        let mode = v.pick(P::SECOND);
-        let shift = v[P::OCTAVE2] as i32 * 12;
-        let up = |key: u8| (key as i32 + shift).clamp(0, 127) as u8;
         self.follow(v);
         match e {
             Event::On { key, ch, vel } => {
-                let (a, b) = match mode {
-                    LAYER => (true, true),
-                    SPLIT => (key as f32 >= v[P::POINT], (key as f32) < v[P::POINT]),
-                    LOUDER => (vel < v[P::FROM], vel >= v[P::FROM]),
-                    _ => (true, false),
-                };
+                let (a, b, up) = Self::who(key, vel, v);
                 if a {
                     self.first.event(e, v, ctx);
                 }
                 if b {
-                    self.second.event(Event::On { key: up(key), ch, vel }, &self.own, ctx);
+                    self.second.event(Event::On { key: up, ch, vel }, &self.own, ctx);
                 }
             }
             Event::Off { key, ch, vel } => {
                 self.first.event(e, v, ctx);
-                self.second.event(Event::Off { key: up(key), ch, vel }, &self.own, ctx);
+                self.second.event(Event::Off { key: Self::who(key, vel, v).2, ch, vel }, &self.own, ctx);
             }
             _ => {
                 if e == Event::Panic {
@@ -224,11 +257,22 @@ impl Engine for Pair {
             if blend { v[P::MODEL2] } else { 0.0 },
         ]);
         self.follow(v);
+        if self.double && !second {
+            self.second.hush();
+        }
+        self.double = second;
+        self.first.gather(8);
+        self.second.gather(if second { 8 } else { 0 });
+        let room = v[P::ROOM];
         let alone = self.second.rests();
         let away = self.first.rests();
         if away && alone {
             self.together = true;
             self.first.render(io, v, ctx);
+            for (k, space) in self.rooms.iter_mut().enumerate() {
+                // The next note finds its room ready.
+                if room > 0.0 && (k == 0 || second) { space.keep(&hall(v)) } else { space.rest() }
+            }
             return;
         }
         if away && self.together {
@@ -249,22 +293,11 @@ impl Engine for Pair {
             self.second.render(&mut Io { l: &mut x[..n], r: &mut y[..n], side: None }, &self.own, ctx);
             x.iter_mut().chain(&mut y).for_each(|x| *x *= g);
         }
-        let room = v[P::ROOM];
         let (mut a, mut b) = ([0f32; SLICE], [0f32; SLICE]);
-        if room > 0.0 {
-            let s = v[P::ROOM_SIZE];
-            let set = Room {
-                size: 0.18 + 1.1 * s,
-                decay: 0.35 + 2.6 * s * s,
-                predelay: 0.004 + 0.02 * s,
-                damp: 5200.0,
-                low: 120.0,
-                diffusion: 0.8,
-                motion: 0.08,
-                early: 0.75,
-                width: 1.0,
-                freeze: false,
-            };
+        if room <= 0.0 {
+            self.rooms.iter_mut().for_each(Space::rest);
+        } else {
+            let set = hall(v);
             (a, b) = (l, r);
             if self.together {
                 for i in 0..n {
@@ -272,7 +305,9 @@ impl Engine for Pair {
                     b[i] += y[i];
                 }
             }
-            if !away {
+            if away {
+                self.rooms[0].keep(&set);
+            } else {
                 self.rooms[0].process(&mut a[..n], &mut b[..n], &set);
             }
             if !alone && !self.together {
@@ -282,6 +317,10 @@ impl Engine for Pair {
                     a[i] += c[i];
                     b[i] += d[i];
                 }
+            } else if second {
+                self.rooms[1].keep(&set);
+            } else {
+                self.rooms[1].rest();
             }
         }
         for i in 0..n {
@@ -297,10 +336,9 @@ impl Engine for Pair {
 
     fn receive(&mut self, new: Box<dyn Any + Send>) -> Option<Box<dyn Any + Send>> {
         let mut new = new.downcast::<Woods>().ok()?;
-        std::mem::swap(&mut self.first.wood, &mut new.0);
-        if let Some(second) = &mut new.1 {
-            std::mem::swap(&mut self.second.wood, second);
-        }
+        let [first, second] = &mut *new;
+        std::mem::swap(&mut self.first.wood, first);
+        std::mem::swap(&mut self.second.wood, second);
         Some(new)
     }
 }
@@ -309,15 +347,27 @@ impl Engine for Pair {
 /// kind has blocks of its own in the bank, so that a place has to be worked out only once.
 const KINDS: [std::ops::Range<usize>; 3] = [0..FAST / WIDE, FAST / WIDE..(FAST + SLOW) / WIDE, (FAST + SLOW) / WIDE..PARTIALS / WIDE];
 
-struct Key {
+/// What a key needs while it sounds.
+struct Strings {
+    /// The key they belong to, or [`NOBODY`].
+    key: u8,
     bank: Bank,
     partials: Vec<Partial>,
     /// Where in the bank each partial is, and how many octaves it lies above the first.
     modes: [(u8, f32); PARTIALS],
+    force: Vec<f32>,
+}
+
+impl Member for Strings {}
+
+const NOBODY: u8 = 255;
+
+struct Key {
+    /// Its place among the strings that sound, or [`NOBODY`].
+    strings: u8,
     /// Blocks in use and the way to both ears, for each kind.
     used: [usize; 3],
     sides: [(f32, f32); 3],
-    force: Vec<f32>,
     at: usize,
     down: bool,
     kept: bool,
@@ -338,12 +388,13 @@ struct Piano {
     probes: usize,
     m: Model,
     keys: Vec<Key>,
+    strings: Crew<Strings>,
     waves: Waves,
     scale: [f32; 128],
     scale_for: [f32; 6],
     tables: [[f32; 88]; PER_KEY.len()],
     seen: u32,
-    wood: Wood,
+    wood: Option<Wood>,
     /// The strings that nobody struck, eight keys and two partials in a block, and the way of
     /// each key to both ears.
     others: Bank,
@@ -371,12 +422,9 @@ const OTHERS: usize = 6;
 impl Piano {
     fn new(rate: f32, probes: usize) -> Self {
         let key = || Key {
-            bank: Bank::new(PARTIALS, rate),
-            partials: Vec::with_capacity(PARTIALS),
-            modes: [(0, 0.0); PARTIALS],
+            strings: NOBODY,
             used: [0; 3],
             sides: [(0.7, 0.7); 3],
-            force: Vec::with_capacity((rate * 0.016) as usize + 8),
             at: usize::MAX,
             down: false,
             kept: false,
@@ -395,16 +443,19 @@ impl Piano {
             probes,
             m: MODELS[0],
             keys: (0..128).map(|_| key()).collect(),
+            strings: Crew::new(128, 8, move |_, _| Strings {
+                key: NOBODY,
+                bank: Bank::new(PARTIALS, rate),
+                partials: Vec::with_capacity(PARTIALS),
+                modes: [(0, 0.0); PARTIALS],
+                force: Vec::with_capacity((rate * 0.016) as usize + 8),
+            }),
             waves: Waves::default(),
             scale: [0.0; 128],
             scale_for: [f32::NAN; 6],
             tables: [[0.0; 88]; PER_KEY.len()],
             seen: 0,
-            wood: board::build(
-                &Board { size: 1.0, bright: 0.0, decay: 1.0, body: 1.0, lid: 0.8, view: 0, distance: 0.4, width: 0.8, seed: 0 },
-                rate,
-                probes as f32 / 512.0,
-            ),
+            wood: None,
             others: Bank::new(88 * OTHERS, rate),
             others_side: [[[0.0; HALF]; 2]; 88 / HALF],
             others_gain: 0.0,
@@ -421,6 +472,56 @@ impl Piano {
             bend: 0.0,
             silence: 1 << 20,
         }
+    }
+
+    /// Calls for the strings of the keys that sound and of `more` others. Says whether they are there.
+    fn gather(&mut self, more: usize) -> bool {
+        let (mut used, mut last) = (0, 0);
+        for (k, _) in self.strings.iter().enumerate().filter(|(_, s)| s.key != NOBODY) {
+            (used, last) = (used + 1, k + 1);
+        }
+        self.strings.need(last.max(used + more), 1)
+    }
+
+    /// Whether a key can be struck now. If not, what it needs is on its way.
+    fn can_strike(&mut self, key: u8) -> bool {
+        let new = (self.keys[key as usize].strings == NOBODY) as usize;
+        self.gather(new) && (self.wood.is_some() || !is_live())
+    }
+
+    /// The strings of a key. If all are taken, the softest key gives its own away.
+    fn strings_for(&mut self, key: u8) -> Option<usize> {
+        let mine = self.keys[key as usize].strings;
+        if mine != NOBODY {
+            return Some(mine as usize);
+        }
+        let free = self.strings.iter().position(|s| s.key == NOBODY);
+        let place = free.or_else(|| {
+            let level = |k: &usize| self.keys[self.strings[*k].key as usize].level;
+            let softest = (0..self.strings.len()).min_by(|a, b| level(a).total_cmp(&level(b)))?;
+            self.release(self.strings[softest].key);
+            Some(softest)
+        })?;
+        self.strings[place].key = key;
+        self.keys[key as usize].strings = place as u8;
+        Some(place)
+    }
+
+    /// A key falls silent, and others may have its strings.
+    fn release(&mut self, key: u8) {
+        let k = &mut self.keys[key as usize];
+        k.awake = false;
+        k.at = usize::MAX;
+        if let Some(s) = self.strings.get_mut(k.strings as usize) {
+            s.bank.silence();
+            s.key = NOBODY;
+        }
+        k.strings = NOBODY;
+    }
+
+    /// All keys fall silent, but hands and feet stay where they are.
+    fn hush(&mut self) {
+        (0..128).for_each(|key| self.release(key));
     }
 
     fn table(&self, which: usize, key: u8) -> f32 {
@@ -490,8 +591,15 @@ impl Piano {
             - 0.45 * self.corda * v[P::CORDA];
         let speed = 5.2 * db((vel - 1.0) * 30.0);
         let place = (m.strike * s.strike).clamp(0.01, 0.5);
+        let Some(place_of) = self.strings_for(key) else { return };
+        if self.wood.is_none() && !is_live() {
+            // The real one comes in a moment.
+            let any = Board { size: 1.0, bright: 0.0, decay: 1.0, body: 1.0, lid: 0.8, view: 0, distance: 0.4, width: 0.8, seed: 0 };
+            self.wood = Some(board::build(&any, self.rate, self.probes as f32 / 512.0));
+        }
+        let set = &mut self.strings[place_of];
         let k = &mut self.keys[key as usize];
-        string::partials(key, freq, &m, &s, self.rate, &mut k.partials);
+        string::partials(key, freq, &m, &s, self.rate, &mut set.partials);
         let volume = db(self.tables[0][(key as usize).clamp(21, 108) - 21])
             * m.level
             * loudness(key)
@@ -503,42 +611,42 @@ impl Piano {
         k.place = pan(at);
         let pluck = m.start == Start::Pluck;
         let rate = self.rate;
-        let base = k.partials.first().map_or(200.0, |p| p.freq);
+        let base = set.partials.first().map_or(200.0, |p| p.freq);
         let mut count = [0; 3];
-        for (i, p) in k.partials.iter().enumerate() {
+        for (i, p) in set.partials.iter().enumerate() {
             let kind = if p.side == 0.0 { 0 } else { 1 + (p.side < 0.0) as usize };
             if count[kind] == 0 {
                 k.sides[kind] = pan((at + p.side * 0.5 * v[P::SPREAD]).clamp(-1.0, 1.0));
             }
             let slot = KINDS[kind].start * WIDE + count[kind];
             count[kind] += 1;
-            k.modes[i] = (slot as u8, ((p.freq / base).log2() / 6.0).clamp(0.0, 1.0));
-            k.bank.set(slot, p.freq, p.t60, p.drive);
+            set.modes[i] = (slot as u8, ((p.freq / base).log2() / 6.0).clamp(0.0, 1.0));
+            set.bank.set(slot, p.freq, p.t60, p.drive);
         }
         for (kind, count) in KINDS.iter().zip(count) {
-            k.bank.mute_rest(kind.start * WIDE + count);
+            set.bank.mute_rest(kind.start * WIDE + count);
         }
         k.used = count.map(|n| n.div_ceil(WIDE));
         k.bend = 0.0;
         if pluck {
             let soft = 1800.0 * 9f32.powf(m.hard.min(4.0).log2() * 0.25 + 0.5 * hard + 0.55 * vel);
-            let fundamental = k.partials.first().map_or(freq, |p| p.freq);
+            let fundamental = set.partials.first().map_or(freq, |p| p.freq);
             let kick = |p: &Partial| p.drive.abs() * fundamental / p.freq / (1.0 + (p.freq / soft).powi(2));
-            let sum: f32 = k.partials.iter().map(|p| kick(p).powi(2) * string::ear(p.freq)).sum();
+            let sum: f32 = set.partials.iter().map(|p| kick(p).powi(2) * string::ear(p.freq)).sum();
             let level = 0.9 * volume / sum.sqrt().max(1e-9);
-            for i in 0..k.partials.len() {
-                k.bank.kick(k.modes[i].0 as usize, kick(&k.partials[i]) * level);
+            for i in 0..set.partials.len() {
+                set.bank.kick(set.modes[i].0 as usize, kick(&set.partials[i]) * level);
             }
             k.at = usize::MAX;
         } else {
-            string::blow(key, freq, &m, speed, 8f32.powf(hard), place, self.rate, &mut self.waves, &mut k.force);
-            let scale = volume / string::effect(&k.force, &k.partials, rate).max(1e-9);
-            for f in &mut k.force {
+            string::blow(key, freq, &m, speed, 8f32.powf(hard), place, self.rate, &mut self.waves, &mut set.force);
+            let scale = volume / string::effect(&set.force, &set.partials, rate).max(1e-9);
+            for f in &mut set.force {
                 *f *= scale;
             }
             k.at = 0;
         }
-        k.bank.undamp();
+        set.bank.undamp();
         k.damped = false;
         k.down = true;
         k.awake = true;
@@ -584,18 +692,20 @@ impl Piano {
             if !self.keys[key as usize].awake {
                 continue;
             }
+            let place = self.keys[key as usize].strings as usize;
             if self.undamped(key) {
                 let k = &mut self.keys[key as usize];
                 if k.damped {
-                    k.bank.undamp();
+                    self.strings[place].bank.undamp();
                     k.damped = false;
                 }
             } else {
-                let base = self.keys[key as usize].partials.first().map_or(200.0, |p| p.freq);
+                let base = self.strings[place].partials.first().map_or(200.0, |p| p.freq);
                 let t = [0.0, 0.25, 0.5, 1.0].map(|x: f32| self.felt(key, base * 2f32.powf(x * 6.0), v));
                 let k = &mut self.keys[key as usize];
+                let s = &mut self.strings[place];
                 let mut felt = [t[0]; PARTIALS];
-                for (slot, o) in &k.modes[..k.partials.len()] {
+                for (slot, o) in &s.modes[..s.partials.len()] {
                     felt[*slot as usize] = if *o < 0.25 {
                         mix(t[0], t[1], o * 4.0)
                     } else if *o < 0.5 {
@@ -605,7 +715,7 @@ impl Piano {
                     };
                 }
                 for (kind, used) in KINDS.iter().zip(k.used) {
-                    k.bank.damp(kind.start..kind.start + used, |i| felt[i]);
+                    s.bank.damp(kind.start..kind.start + used, |i| felt[i]);
                 }
                 k.damped = true;
             }
@@ -730,12 +840,10 @@ impl Engine for Piano {
             Event::Cc { cc: 67, value, .. } => self.corda = value,
             Event::Bend { semis, .. } => self.bend = semis,
             Event::Panic => {
+                self.hush();
                 for k in &mut self.keys {
-                    k.bank.silence();
                     k.down = false;
                     k.kept = false;
-                    k.awake = false;
-                    k.at = usize::MAX;
                 }
                 self.others.silence();
                 self.pedal = 0.0;
@@ -766,26 +874,27 @@ impl Engine for Piano {
                 continue;
             }
             busy = true;
+            let s = &mut self.strings[k.strings as usize];
             if k.bend != self.bend {
                 k.bend = self.bend;
                 let ratio = (self.bend / 12.0).exp2();
-                for (p, (slot, _)) in k.partials.iter().zip(&k.modes) {
-                    k.bank.tune(*slot as usize, p.freq * ratio);
+                for (p, (slot, _)) in s.partials.iter().zip(&s.modes) {
+                    s.bank.tune(*slot as usize, p.freq * ratio);
                 }
                 k.sides = [k.place; 3];
             }
             let (mut a, mut b) = ([0f32; SLICE], [0f32; SLICE]);
             let mut force = [0f32; SLICE];
             let mut input = None;
-            if k.at < k.force.len() {
-                let m = (k.force.len() - k.at).min(n);
-                force[..m].copy_from_slice(&k.force[k.at..k.at + m]);
+            if k.at < s.force.len() {
+                let m = (s.force.len() - k.at).min(n);
+                force[..m].copy_from_slice(&s.force[k.at..k.at + m]);
                 k.at += n;
                 input = Some(&force[..n]);
             }
             for ((kind, used), side) in KINDS.iter().zip(k.used).zip(k.sides) {
                 let mut sum = Sum::NOTHING;
-                if k.bank.process(kind.start..kind.start + used, input, side.0 + side.1 + 0.01, &mut sum, n) {
+                if s.bank.process(kind.start..kind.start + used, input, side.0 + side.1 + 0.01, &mut sum, n) {
                     let sum = sum.total(n);
                     for i in 0..n {
                         a[i] += sum[i] * side.0;
@@ -813,8 +922,10 @@ impl Engine for Piano {
             }
             k.level = k.level * 0.97 + 0.03 * level;
             ctx.probe(self.probes + key, k.level);
-            if k.bank.is_quiet() && input.is_none() {
+            if s.bank.is_quiet() && input.is_none() {
                 k.awake = false;
+                k.strings = NOBODY;
+                s.key = NOBODY;
             }
         }
         for t in &mut self.thumps {
@@ -863,7 +974,9 @@ impl Engine for Piano {
             a[i] = l[i] as f64;
             b[i] = r[i] as f64;
         }
-        self.wood.process(&mut a[..n], &mut b[..n]);
+        if let Some(wood) = &mut self.wood {
+            wood.process(&mut a[..n], &mut b[..n]);
+        }
         let spread = if v.pick(P::VIEW) == 4 { 0.0 } else { 1.0 };
         for i in 0..n {
             let (x, y) = (a[i] as f32, b[i] as f32);

@@ -1,7 +1,8 @@
 //! A spectrum for displays, with evenly spaced octaves.
 
+use crate::store::forth;
+use realfft::RealToComplex;
 use realfft::num_complex::Complex32;
-use realfft::{RealFftPlanner, RealToComplex};
 use std::sync::Arc;
 
 pub const BANDS: usize = 128;
@@ -29,7 +30,7 @@ pub struct Analyser {
 
 impl Analyser {
     pub fn new(rate: f32) -> Self {
-        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(SIZE);
+        let fft = forth(SIZE);
         Self {
             ring: vec![0.0; SIZE],
             at: 0,
