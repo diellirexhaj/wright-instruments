@@ -1,8 +1,12 @@
 //! The face of Windwright: a summer morning in curved lines, reeds that bend in the breath, and the
-//! instrument in the middle with its keys moving.
+//! instrument in the middle with its keys moving. The winds of the world are in `pipes`, the list
+//! of all instruments in `cabinet`.
+
+mod cabinet;
+mod pipes;
 
 use super::P::*;
-use super::kinds::{BAGPIPE, KINDS, NAMES};
+use super::kinds::{CLARINET_G, KINDS, NAMES, TARAGOT};
 use super::play::TONGUES;
 use super::{LIGHTS, WAVE, WAVE_POINTS};
 use crate::player::switch_base;
@@ -59,7 +63,7 @@ pub fn draw(pn: &mut Panel) {
     pn.group(16.0, 426.0, 690.0, 76.0, "");
     pn.pick(KIND, 32.0, 460.0, 176.0);
     pn.pick(SWITCH, 224.0, 460.0, 124.0);
-    if pn.pick_of(KIND) == BAGPIPE {
+    if !KINDS[pn.pick_of(KIND).min(KINDS.len() - 1)].drones.is_empty() {
         pn.knobs(&[PLAYERS as usize, DRONES as usize, DRONE_KEY as usize], 392.0, 456.0, 17.0, 70.0);
     } else {
         pn.knob(PLAYERS, 392.0, 456.0, 17.0);
@@ -79,6 +83,7 @@ pub fn draw(pn: &mut Panel) {
     pn.plot(gx + 4.0, gy + 5.0, gw - 8.0, gh - 10.0, WAVE_POINTS, th.accent, false, |k| 0.5 + 0.46 * pn.probe(WAVE + k) / top);
 
     keys(pn, 16.0, 516.0, 1128.0, 120.0);
+    cabinet::show(pn, 16.0, 14.0, 690.0, 324.0);
 }
 
 fn keys(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
@@ -277,6 +282,10 @@ fn instrument(pn: &mut Panel, kind: usize, x: f32, y: f32, w: f32, h: f32) {
     let cy = y + h * 0.47;
     let (x0, x1) = (x + 96.0, x + w - 96.0);
     let shut = covered(pn, kind);
+    let field = pn.rect(x, y, w, h);
+    if pipes::show(pn, kind, field, shut) {
+        return;
+    }
     let silver = [rgb(0xf4f7f8), rgb(0x8f9ca3)];
     let black = [rgb(0x4a4d55), rgb(0x0d0e12)];
     let gold = [rgb(0xffe6a0), rgb(0x9a6414)];
@@ -323,31 +332,6 @@ fn instrument(pn: &mut Panel, kind: usize, x: f32, y: f32, w: f32, h: f32) {
             3,
         ),
         4 => tube(pn, x0 + 60.0, x1 - 60.0, cy, &[(0.0, 8.0), (0.16, 8.0), (0.17, 6.5), (1.0, 6.5)], gold, gold, 6, shut, 3),
-        6 => tube(
-            pn,
-            x0 + 10.0,
-            x1 - 10.0,
-            cy,
-            &[
-                (0.0, 14.0),
-                (0.22, 14.0),
-                (0.23, 17.0),
-                (0.25, 14.0),
-                (0.50, 14.5),
-                (0.51, 18.0),
-                (0.53, 15.0),
-                (0.76, 16.0),
-                (0.77, 20.0),
-                (0.79, 17.0),
-                (1.0, 23.0),
-            ],
-            [rgb(0xd9b46a), rgb(0x6f4a1c)],
-            wood,
-            5,
-            shut,
-            2,
-        ),
-        7 => tube(pn, x0, x1, cy, &[(0.0, 12.0), (1.0, 12.0)], [rgb(0xecd08a), rgb(0x96702c)], wood, 7, shut, 2),
         9 => tube(
             pn,
             x0 - 10.0,
@@ -357,6 +341,43 @@ fn instrument(pn: &mut Panel, kind: usize, x: f32, y: f32, w: f32, h: f32) {
             black,
             silver,
             15,
+            shut,
+            4,
+        ),
+        CLARINET_G => tube(
+            pn,
+            x0 - 28.0,
+            x1 + 24.0,
+            cy,
+            &[
+                (0.0, 4.0),
+                (0.09, 12.0),
+                (0.10, 15.5),
+                (0.18, 15.5),
+                (0.19, 12.5),
+                (0.52, 13.0),
+                (0.53, 15.5),
+                (0.56, 15.5),
+                (0.57, 13.5),
+                (0.82, 14.0),
+                (0.91, 18.0),
+                (1.0, 36.0),
+            ],
+            [rgb(0x9a5a34), rgb(0x2c120a)],
+            gold,
+            12,
+            shut,
+            4,
+        ),
+        TARAGOT => tube(
+            pn,
+            x0 + 6.0,
+            x1 - 2.0,
+            cy,
+            &[(0.0, 4.0), (0.09, 9.0), (0.10, 11.5), (0.15, 11.5), (0.16, 9.0), (0.84, 20.0), (0.92, 25.0), (0.98, 38.0), (1.0, 40.0)],
+            [rgb(0xb06a3a), rgb(0x3a160a)],
+            silver,
+            14,
             shut,
             4,
         ),

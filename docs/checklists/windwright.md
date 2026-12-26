@@ -38,7 +38,7 @@ Processor load of the slowest sound (Clarinet choir): 4.3 % of one core of a Ryz
 - Saxophones, oboes and bassoons do not use a tube that feeds back into the reed. Their pulses are formed first and the tube only colours them, so overblowing them raises the pitch by rule and not by physics, and multiphonics do not arise by themselves.
 - No alternative fingerings, no sub-harmonics, no half-holes or quarter-tone keys other than by bend, MPE or a Scala file.
 - The twenty instruments of the world were set by numbers (pitch, partials, noise, attack) from what is known about how they are built, not from recordings, and nobody has listened to them yet. Their fingerings are those of a keyboard: the uneven steps of a gaida or a zurna need a Scala file or bends.
-- The window draws them with the picture of the duduk, and shows the knobs for the drones only for the bagpipe. For the others the drones are set by the sound, by automation or by the list of controls.
+- The pictures of the instruments are drawn from general knowledge of how they look, not after photographs.
 - No standing wave display of the tube, no curve per controller, no velocity ranges for key switches, no room shared between plugins.
 - No NKS, AU, AAX, iPad or high-resolution CC.
 
