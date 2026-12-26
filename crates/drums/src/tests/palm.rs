@@ -338,3 +338,117 @@ fn ensembles_have_their_own_groove() {
         assert!(t.1[..LEN].iter().any(|x| *x > 0.0), "{} is empty", p.name);
     }
 }
+
+/// The drums of the world that have a pitch ring at the one in their table, after the glide at
+/// the beginning is over.
+#[test]
+fn new_drums_ring_at_their_pitch() {
+    let mut bad = Vec::new();
+    for (kind, stroke, hz) in [
+        (hands::TUPAN, 0, 74.0),
+        (hands::DHOL, 0, 78.0),
+        (hands::TAIKO, 0, 66.0),
+        (hands::TIMBALES, 0, 330.0),
+        (hands::TIMBALES, 2, 247.0),
+        (hands::TALKING, 0, 165.0),
+        (hands::CUICA, 2, 311.13),
+        (hands::CUICA, 0, 311.13 * 1.498_307),
+        (hands::SURDO, 0, 55.0),
+        (hands::BODHRAN, 2, 98.0),
+        (hands::CYMBALS, 0, 2650.0),
+        (hands::JANGGU, 0, 96.0),
+        (hands::MRIDANGAM, 0, 523.26),
+        (hands::MRIDANGAM, 2, 130.81),
+        (hands::RIQ, 0, 210.0),
+        (hands::SHIME, 0, 520.0),
+    ] {
+        let s = alone(kind).with(P::TENSION, 0.0).note(key_of(FIRST, stroke), 0.8, 0.1, 1.5);
+        let glides = kind == hands::DHOL;
+        let x = if kind == hands::CUICA { part(&s, 0.02, 0.15) } else { part(&s, if glides { 0.4 } else { 0.1 }, 1.0) };
+        let mut best = (0.0, f64::MIN);
+        for k in -120..=120 {
+            let f = hz * (k as f64 * 0.25 / 1200.0).exp2();
+            let l = wright_dsp::spectrum::tone_level(&x, f, RATE as f64);
+            if l > best.1 {
+                best = (k as f64 * 0.25, l);
+            }
+        }
+        println!("{:14} {stroke} {:+.1} cents", KINDS[kind as usize].name, best.0);
+        if best.0.abs() > 8.0 {
+            bad.push(format!("{} {stroke}: {:.1} cents", KINDS[kind as usize].name, best.0));
+        }
+    }
+    assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+}
+
+/// Two skins on one shell, the wood of a trunk, a bell on a stand: each part has its own voice.
+#[test]
+fn parts_of_a_drum_differ() {
+    for (kind, low, high, more) in [
+        (hands::TUPAN, 0, 1, 3.0),
+        (hands::DHOL, 0, 1, 4.0),
+        (hands::TAIKO, 0, 1, 2.0),
+        (hands::JANGGU, 0, 1, 3.0),
+        (hands::TIMBALES, 2, 4, 1.4),
+    ] {
+        let (a, b) = (stroke(kind, low).brightness(), stroke(kind, high).brightness());
+        assert!(b > more * a, "{}: {a:.0} and {b:.0} Hz", KINDS[kind as usize].name);
+    }
+    // A hard blow stretches the bass skin of a dhol, and its pitch falls back.
+    let s = stroke(hands::DHOL, 0);
+    let (early, late) = (strongest(&part(&s, 0.0, 0.05), 50.0, 150.0), strongest(&part(&s, 0.3, 0.6), 50.0, 150.0));
+    assert!(early > 1.08 * late, "{early:.0} Hz, then {late:.0} Hz");
+    // The rod on the light skin does not stop the heavy one, which rings on as if alone.
+    let key = |s| Event::On { key: key_of(FIRST, s), ch: 0, vel: 0.8 };
+    let heavy = |more: &[(f32, Event)]| {
+        let mut all = vec![(0.0, key(0))];
+        all.extend(more);
+        let s = alone(hands::TUPAN).play(&all, 0.8, None);
+        wright_dsp::spectrum::tone_level(&part(&s, 0.25, 0.4), 74.0, RATE as f64)
+    };
+    let (alone, both, pressed) = (heavy(&[]), heavy(&[(0.2, key(4))]), heavy(&[(0.2, key(3))]));
+    assert!((alone - both).abs() < 2.0, "{alone} {both} {pressed}");
+}
+
+/// Pitch goes up and down under the arm of the player, and a rubbed skin sings.
+#[test]
+fn drums_that_speak() {
+    for kind in [hands::TALKING, hands::CUICA] {
+        // Below the second shape of the skin, which is as loud as the first one when that is low.
+        let ends = |k, first, top| {
+            let s = stroke(kind, k);
+            let (a, b) = if kind == hands::CUICA { (0.05, 0.2) } else { (0.03, 0.3) };
+            (strongest(&part(&s, 0.0, a), 90.0, first), strongest(&part(&s, b, b + 0.08), 90.0, top))
+        };
+        let (rise, fall) = if kind == hands::CUICA {
+            (ends(1, 700.0, 700.0), ends(3, 700.0, 700.0))
+        } else {
+            (ends(1, 200.0, 700.0), ends(2, 700.0, 200.0))
+        };
+        assert!(rise.1 > 1.2 * rise.0, "{}: {rise:?}", KINDS[kind as usize].name);
+        assert!(fall.1 < 0.85 * fall.0, "{}: {fall:?}", KINDS[kind as usize].name);
+    }
+}
+
+/// Six sounds at least for each of the new instruments, all with their own name, none with a
+/// constant part, none silent.
+#[test]
+fn sounds_of_the_new_drums() {
+    let all = (palm::SPEC.presets)();
+    let names: std::collections::HashSet<_> = all.iter().map(|p| &p.name).collect();
+    assert_eq!(names.len(), all.len());
+    for k in hands::TUPAN as usize..KINDS.len() {
+        let with = all
+            .iter()
+            .filter(|p| (0..LANES).any(|l| p.values.iter().rev().find(|v| v.0 == place(l, K::KIND)).is_some_and(|v| v.1 == k as f32)));
+        assert!(with.count() >= 6, "{}", KINDS[k].name);
+    }
+    for p in all.iter().skip(88) {
+        let mut r = Rig::new(&palm::SPEC, RATE).load(p);
+        r.run.ctx.playing = true;
+        r.run.ctx.beat = 0.0;
+        let s = r.play(&[], 3.0, None);
+        let mean = s.mono().iter().sum::<f64>() / (3.0 * RATE as f64);
+        assert!(s.rms() > 0.02 && s.rms().is_finite() && mean.abs() < 0.003, "{}: {} and {mean}", p.name, s.rms());
+    }
+}

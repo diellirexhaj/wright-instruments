@@ -240,7 +240,7 @@ fn list() -> Vec<Preset> {
 const OWN: usize = super::DEFS.len();
 
 /// No reverb.
-const DRY: [f32; 3] = [0.0; 3];
+pub(super) const DRY: [f32; 3] = [0.0; 3];
 
 /// What the first three macros do in every sound of [`MORE`]; the fourth one moves the reverb.
 const MACROS: [(usize, usize, f32); 3] = [(10, GROWL as usize, 0.8), (11, AIR as usize, 0.5), (12, BRIGHT as usize, 0.5)];
@@ -248,7 +248,7 @@ const MACROS: [(usize, usize, f32); 3] = [(10, GROWL as usize, 0.8), (11, AIR as
 /// The sounds of [`MORE`] as presets.
 fn more() -> Vec<Preset> {
     let mut all = Vec::with_capacity(MORE.iter().map(|b| b.1.len()).sum());
-    for (bank, sounds) in MORE {
+    for (bank, sounds) in MORE.iter().chain(super::world::MORE) {
         for (name, level, room, own, fx, moved) in *sounds {
             let mut p = Preset::new(bank, name).with(own).with(&[(LEVEL, *level)]);
 
@@ -267,7 +267,7 @@ fn more() -> Vec<Preset> {
 }
 
 /// Name, level (measured), reverb (kind, share, seconds), own controls, effects, movement (source, target, amount).
-type Sound = (&'static str, f32, [f32; 3], &'static [(P, f32)], &'static [(C, f32)], &'static [(usize, usize, f32)]);
+pub(super) type Sound = (&'static str, f32, [f32; 3], &'static [(P, f32)], &'static [(C, f32)], &'static [(usize, usize, f32)]);
 
 /// The later sounds, by bank. A table, so that they cost no code.
 const MORE: &[(&str, &[Sound])] = &[

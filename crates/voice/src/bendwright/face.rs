@@ -1,9 +1,11 @@
-//! The window of Bendwright: a heavy red pedal seen from above, with a treadle that tips when it
-//! is pulled, and a small stage around it.
+//! The window of Bendwright: a heavy red pedal on a dark stage, in space, with a treadle that tips
+//! when it is pulled. Behind it the sound runs past as a wave: what was played comes from the left,
+//! and what leaves the pedal on the right is squeezed or stretched by just as much as it was bent.
 
 use super::P::*;
 use super::{STEPS, seen, start_steps};
 use crate::kit::called;
+use wright_core::face::light::{Camera, P3, Scene, p3};
 use wright_core::face::*;
 
 const GOLD: Color32 = rgb(0xffc93c);
@@ -19,10 +21,9 @@ pub fn draw(pn: &mut Panel) {
 
 /// Cast iron, painted, with a chipped edge.
 fn block(pn: &Panel, x: f32, y: f32, w: f32, h: f32, name: &str) {
-    pn.fill(x + 1.0, y + 4.0, w, h, 9.0, clear(Color32::BLACK, 0.4));
-    pn.grad(x, y, w, h, 9.0, rgb(0xc3222a), rgb(0x9a1218));
-    pn.frame(x, y, w, h, 9.0, 1.4, rgb(0x4e070b));
-    pn.frame(x + 1.5, y + 1.5, w - 3.0, h - 3.0, 8.0, 1.0, clear(Color32::WHITE, 0.16));
+    let r = pn.rect(x, y, w, h);
+    light::shadow(&pn.p, r, 9.0, 8.0, 0.60);
+    light::lit_box(&pn.p, r, 9.0, rgb(0xae1a21), 0.09);
     if !name.is_empty() {
         pn.title(x + 14.0, y + 17.0, 17.0, Al::Left, GOLD, name);
     }
@@ -44,75 +45,177 @@ fn signed(x: f32) -> String {
     }
 }
 
+/// The wave of a sound that runs along the stage: `bend` is the shift in semitones.
+fn wave(from: f32, to: f32, bend: f32, high: f32, phase: f32, tall: f32) -> Vec<P3> {
+    let turns = 3.1 * (bend.clamp(-24.0, 24.0) / 12.0).exp2();
+    let n = ((to - from) * turns * 13.0).clamp(24.0, 170.0) as usize;
+    (0..=n)
+        .map(|k| {
+            let t = k as f32 / n as f32;
+            let px = from + (to - from) * t;
+            // It fades out at the edge of the stage.
+            let edge = ((px.abs() - 2.35) / -0.9).clamp(0.0, 1.0);
+            p3(px, high + tall * (0.25 + 0.75 * edge) * ((px * turns - phase) * std::f32::consts::TAU / 2.0).sin(), -2.3)
+        })
+        .collect()
+}
+
 fn pedal(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
-    // The housing.
-    pn.fill(x + 2.0, y + 7.0, w, h, 26.0, clear(Color32::BLACK, 0.5));
-    pn.grad(x, y, w, h, 26.0, rgb(0xd9262e), rgb(0x8c0f15));
-    pn.frame(x, y, w, h, 26.0, 1.6, rgb(0x4e070b));
-    pn.frame(x + 2.0, y + 2.0, w - 4.0, h - 4.0, 24.0, 1.2, clear(Color32::WHITE, 0.22));
+    // The stage: black and polished, with one lamp above.
+    let field = pn.rect(x, y, w, h);
+    light::shadow(&pn.p, field, 18.0, 9.0, 0.6);
+    light::field(&pn.p, field, 18.0, 9, 14, |u, v| {
+        let d = ((u - 0.5) * 1.5).powi(2) + ((v - 0.62) * 1.25).powi(2);
+        between(rgb(0x120807), rgb(0x5a2a20), (1.0 - d * 2.3).clamp(0.0, 1.0).powi(2))
+    });
+    light::rim(&pn.p, field, 18.0, 1.3, 0.35);
     let t = pn.probe(seen::PEDAL);
     let shift = pn.probe(seen::SHIFT);
     // A display between two lamps.
-    pn.fill(x + 92.0, y + 14.0, w - 184.0, 58.0, 7.0, rgb(0x4e070b));
-    pn.fill(x + 95.0, y + 17.0, w - 190.0, 52.0, 5.0, rgb(0x1a0607));
+    pn.fill(x + 95.0, y + 14.0, w - 190.0, 56.0, 7.0, rgb(0x160505));
+    light::inner_shadow(&pn.p, pn.rect(x + 95.0, y + 14.0, w - 190.0, 56.0), 7.0, 8.0, 0.7);
+    light::rim(&pn.p, pn.rect(x + 94.0, y + 13.0, w - 188.0, 58.0), 8.0, 1.2, -0.4);
     let words = signed((shift * 10.0).round() / 10.0).replace('+', "");
     // It is drawn from its left upper corner.
     let wide = 34.0 * 0.52 * (1.42 * words.chars().filter(|c| *c != '.').count() as f32 - 0.42);
-    pn.seven(x + (w - wide) / 2.0, y + 26.0, 34.0, rgb(0xff5a3c), &words);
-    pn.led(x + 52.0, y + 34.0, 8.0, GOLD, pn.probe(seen::PICK));
-    pn.text(x + 52.0, y + 54.0, 10.0, Al::Mid, CREAM, "pick");
+    pn.seven(x + (w - wide) / 2.0, y + 25.0, 34.0, rgb(0xff5a3c), &words);
+    let pick = pn.probe(seen::PICK);
+    pn.led(x + 48.0, y + 34.0, 8.0, GOLD, pick);
+    pn.text(x + 48.0, y + 55.0, 11.0, Al::Mid, CREAM, "pick");
     let hold = pn.on(HOLD);
-    pn.led(x + w - 52.0, y + 34.0, 8.0, rgb(0x6fd3ff), if hold { 1.0 } else { 0.0 });
-    pn.text(x + w - 52.0, y + 54.0, 10.0, Al::Mid, CREAM, "hold");
+    pn.led(x + w - 48.0, y + 34.0, 8.0, rgb(0x6fd3ff), if hold { 1.0 } else { 0.0 });
+    pn.text(x + w - 48.0, y + 55.0, 11.0, Al::Mid, CREAM, "hold");
 
-    // The treadle: the end that is pressed down is farther away and smaller.
-    let (cx, top, bottom) = (x + w / 2.0, y + 96.0, y + h - 50.0);
-    let toe = 104.0 - 13.0 * t;
-    let heel = 91.0 + 13.0 * t;
-    let (top, bottom) = (top + 9.0 * t, bottom - 9.0 * (1.0 - t));
-    let edge = |s: f32, grow: f32| {
-        let half = toe + (heel - toe) * s + grow;
-        let py = top + (bottom - top) * s;
-        (cx - half, cx + half, py)
+    let whole = pn.p.clone();
+    pn.p = whole.with_clip_rect(field.shrink(2.0).intersect(whole.clip_rect()));
+    let sway = pn.sway(field);
+    let cx = x + w / 2.0;
+    let cam = Camera::new(pn.at(cx - 2.0, y + 268.0), 82.0).turn(-0.40 + 0.10 * sway.x, 0.66 - 0.06 * sway.y).away(9.0);
+    let level = pn.level();
+
+    // The wave: played on the left, bent on the right, with a thinner one for every other voice.
+    let run = (pn.time as f32 * 1.6).fract() * 2.0 * (level > 0.0) as u8 as f32;
+    let tall = 0.13 + 0.20 * level;
+    let air = Camera::new(pn.at(cx, y + 204.0), 66.0).turn(0.05 * sway.x, 0.0).away(14.0);
+    let mut waves = Scene::new(air);
+    waves.neon(&wave(-2.75, 0.02, 0.0, 1.62, run, tall), 2.0, 9.0, rgb(0xffe9c4));
+    for p in [seen::SECOND, seen::THIRD] {
+        let d = pn.probe(p);
+        if pn.pick_of(HARMONY) > 0 && d.abs() < 90.0 {
+            waves.neon(&wave(0.0, 2.75, d, 1.62, run, tall * 0.7), 1.2, 6.0, rgb(0xff7a4a));
+        }
+    }
+    waves.neon(&wave(0.0, 2.75, shift, 1.62, run, tall), 2.2, 11.0, GOLD);
+    waves.show(&pn.p);
+    pn.text(x + 14.0, y + 82.0, 11.0, Al::Left, rgb(0xf3dfc0), "played");
+    pn.text(x + w - 14.0, y + 82.0, 11.0, Al::Right, GOLD, "bent");
+
+    // The housing: cast iron with cut corners.
+    let red = rgb(0xd0202a);
+    let ring = |hx: f32, hz: f32, cut: f32, up: f32| -> [P3; 8] {
+        [
+            p3(-hx + cut, up, hz),
+            p3(hx - cut, up, hz),
+            p3(hx, up, hz - cut),
+            p3(hx, up, -hz + cut),
+            p3(hx - cut, up, -hz),
+            p3(-hx + cut, up, -hz),
+            p3(-hx, up, -hz + cut),
+            p3(-hx, up, hz - cut),
+        ]
     };
-    // Its shadow falls longer where it stands up.
-    for k in 0..4 {
-        let g = k as f32 * 3.0;
-        pn.shape(
-            &[
-                (cx - toe - g, top + 8.0 + 9.0 * (1.0 - t)),
-                (cx + toe + g, top + 8.0 + 9.0 * (1.0 - t)),
-                (cx + heel + g, bottom + 6.0 + 11.0 * t),
-                (cx - heel - g, bottom + 6.0 + 11.0 * t),
-            ],
-            clear(Color32::BLACK, 0.16),
-        );
+    let mut body = Scene::new(cam);
+    (body.gloss, body.ambient) = (0.55, 0.30);
+    let rings = [ring(1.10, 1.92, 0.26, 0.0), ring(1.10, 1.92, 0.26, 0.40), ring(1.00, 1.82, 0.24, 0.52)];
+    for pair in rings.windows(2) {
+        for k in 0..8 {
+            let j = (k + 1) % 8;
+            body.solid(&[[pair[0][k], pair[0][j], pair[1][j], pair[1][k]]], red);
+        }
     }
-    let (a, b) = (edge(0.0, 5.0), edge(1.0, 5.0));
-    pn.shape(&[(a.0, a.2 - 5.0), (a.1, a.2 - 5.0), (b.1, b.2 + 5.0), (b.0, b.2 + 5.0)], rgb(0xc9ccd1));
-    pn.path(&[(a.0, a.2 - 5.0), (a.1, a.2 - 5.0)], 1.5, Color32::WHITE);
-    let (a, b) = (edge(0.0, 0.0), edge(1.0, 0.0));
-    pn.shape(&[(a.0, a.2), (a.1, a.2), (b.1, b.2), (b.0, b.2)], rgb(0x1d1a19));
-    // Rubber ribs that catch the light where the treadle faces it.
-    for k in 0..19 {
-        let s = (k as f32 + 0.6) / 19.4;
-        let (l, r, py) = edge(s, -9.0);
-        let light = 0.16 + 0.22 * (1.0 - (s - t).abs());
-        pn.line((l, py), (r, py), 5.0, rgb(0x0c0a0a));
-        pn.line((l, py - 2.0), (r, py - 2.0), 1.4, clear(Color32::WHITE, light));
+    let top = rings[2];
+    body.bias = -0.5;
+    for q in [[0, 1, 2, 7], [7, 2, 3, 6], [6, 3, 4, 5]] {
+        body.solid(&[q.map(|k: usize| top[k])], shade(red, -0.28));
     }
-    let (_, _, middle) = edge(0.5, 0.0);
-    pn.fill(cx - 62.0, middle - 19.0, 124.0, 38.0, 5.0, rgb(0x1d1a19));
-    pn.frame(cx - 62.0, middle - 19.0, 124.0, 38.0, 5.0, 1.2, clear(GOLD, 0.7));
-    pn.title(cx, middle, 24.0, Al::Mid, GOLD, "PITCH");
-    // Toe and heel say where they lead.
-    pn.fill(cx - 32.0, top + 8.0, 64.0, 22.0, 4.0, GOLD);
-    pn.title(cx, top + 19.0, 15.0, Al::Mid, BLACK, &signed(pn.v(TOE)));
-    pn.fill(cx - 32.0, bottom - 30.0, 64.0, 22.0, 4.0, GOLD);
-    pn.title(cx, bottom - 19.0, 15.0, Al::Mid, BLACK, &signed(pn.v(HEEL)));
+    body.mirror(0.0, 0.9, 0.35);
+    body.bias = 0.0;
+    body.shadow(p3(0.12, 0.0, 0.1), 4.0, 5.6, 0.75);
+    body.show(&pn.p);
+    let mut edge: Vec<_> = top.iter().map(|q| cam.see(*q).0).collect();
+    edge.push(edge[0]);
+    pn.p.add(egui::Shape::line(edge, egui::Stroke::new(1.2, clear(rgb(0xffb0a0), 0.55))));
 
+    // Light gets out from below the treadle with every pick.
+    let shine = (0.25 + 0.75 * level.max(pick)).min(1.0);
+    let mut lamp = Scene::new(cam);
+    let toe_open = 1.0 - t;
+    lamp.glow(p3(0.0, 0.62, -1.25), 0.95, clear(GOLD, shine * (0.18 + 0.55 * toe_open)));
+    lamp.glow(p3(0.0, 0.62, 1.30), 0.95, clear(GOLD, shine * (0.18 + 0.55 * t)));
+    lamp.show(&pn.p);
+
+    // The axle and what carries it.
+    let steel = rgb(0xc4c9d1);
+    let mut axle = Scene::new(cam);
+    axle.gloss = 0.8;
+    for side in [-1.0f32, 1.0] {
+        axle.block(p3(side * 0.93, 0.50, -0.24), p3(side * 1.05, 1.00, 0.24), shade(red, -0.06));
+        axle.lathe(p3(side * 1.05 - 0.06, 0.88, 0.0), &[(0.0, 0.10), (0.16, 0.10), (0.18, 0.06), (0.18, 0.0)], 14, steel, |q| {
+            p3(q.y, q.x, q.z)
+        });
+    }
+    axle.show(&pn.p);
+
+    // The treadle turns around the axle: heel down is no bend, toe down all of it.
+    let lean = pn.spring("treadle", 0.25 * (1.0 - 2.0 * t), 0.16, 0.35);
+    let (sin, cos) = lean.sin_cos();
+    let on = |px: f32, along: f32, up: f32| p3(px, 0.93 - along * sin + up * cos, along * cos + up * sin);
+    let half = |along: f32| 0.88 - 0.035 * along;
+    let slab = |s: &mut Scene, a: f32, b: f32, inset: f32, low: f32, high: f32, color: Color32| {
+        let c = |right: f32, along: f32, up: f32| on(right * (half(along) - inset), along, up);
+        s.solid(
+            &[
+                [c(-1.0, b, low), c(1.0, b, low), c(1.0, b, high), c(-1.0, b, high)],
+                [c(1.0, a, low), c(-1.0, a, low), c(-1.0, a, high), c(1.0, a, high)],
+                [c(1.0, b, low), c(1.0, a, low), c(1.0, a, high), c(1.0, b, high)],
+                [c(-1.0, a, low), c(-1.0, b, low), c(-1.0, b, high), c(-1.0, a, high)],
+                [c(-1.0, b, high), c(1.0, b, high), c(1.0, a, high), c(-1.0, a, high)],
+            ],
+            color,
+        );
+    };
+    let mut plate = Scene::new(cam);
+    (plate.gloss, plate.ambient) = (0.9, 0.36);
+    slab(&mut plate, -1.72, 1.72, 0.0, 0.0, 0.13, steel);
+    plate.show(&pn.p);
+    let mut pad = Scene::new(cam);
+    (pad.gloss, pad.ambient) = (0.35, 0.40);
+    slab(&mut pad, -1.62, 1.62, 0.08, 0.13, 0.15, rgb(0x171413));
+    pad.show(&pn.p);
+    let mut ribs = Scene::new(cam);
+    (ribs.gloss, ribs.ambient) = (0.55, 0.42);
+    for k in 0..15 {
+        let a = -1.54 + k as f32 * 0.206;
+        // Gold at both ends says where one stands.
+        let color = if k == 0 || k == 14 { GOLD } else { rgb(0x3b3532) };
+        slab(&mut ribs, a, a + 0.125, 0.13, 0.15, 0.215, color);
+    }
+    ribs.show(&pn.p);
+
+    // Toe and heel say where they lead.
+    for (along, value, right, near) in [(-1.72, pn.v(TOE), true, t), (1.72, pn.v(HEEL), false, 1.0 - t)] {
+        let end = cam.see(on(if right { half(along) } else { -half(along) }, along, 0.10)).0 - pn.origin;
+        let tx = if right { (end.x + 62.0).min(x + w - 34.0) } else { (end.x - 34.0).max(x + 34.0) };
+        let ty = end.y + if right { 32.0 - 40.0 * t } else { 8.0 };
+        light::shadow(&pn.p, pn.rect(tx - 26.0, ty - 12.0, 52.0, 24.0), 5.0, 5.0, 0.6);
+        light::lit_box(&pn.p, pn.rect(tx - 26.0, ty - 12.0, 52.0, 24.0), 5.0, between(rgb(0xb98a1f), GOLD, 0.35 + 0.65 * near), 0.08);
+        pn.title(tx, ty + 0.5, 16.0, Al::Mid, BLACK, &signed(value));
+    }
+    pn.p = whole;
+
+    let (top, bottom) = (y + 140.0, y + h - 36.0);
     let r = pn
-        .touch("treadle", pn.rect(cx - 104.0, top, 208.0, bottom - top), Sense::click_and_drag())
+        .touch("treadle", pn.rect(cx - 134.0, top, 268.0, bottom - top), Sense::click_and_drag())
         .on_hover_cursor(CursorIcon::ResizeVertical);
     let hand = pn.pick_of(HAND);
     if r.dragged() && r.drag_delta().y != 0.0 {
@@ -132,7 +235,7 @@ fn pedal(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
         (_, 3) => "C4 on the keys is no shift",
         _ => "pull the treadle, double click for toe or heel",
     };
-    pn.text(cx, y + h - 20.0, 11.0, Al::Mid, CREAM, words);
+    pn.text(cx, y + h - 17.0, 11.5, Al::Mid, CREAM, words);
 }
 
 fn left(pn: &mut Panel) {
@@ -148,19 +251,19 @@ fn left(pn: &mut Panel) {
     pn.pick_bare(HAND, 118.0, 134.0, 108.0);
     pn.pick_bare(STEPPED, 232.0, 134.0, 108.0);
     pn.choice(MOTION, 28.0, 166.0, 310.0, 24.0);
-    dial(pn, HEEL, 54.0, 222.0, 19.0, "Heel");
-    dial(pn, TOE, 112.0, 222.0, 19.0, "Toe");
+    dial(pn, HEEL, 60.0, 222.0, 23.0, "Heel");
+    dial(pn, TOE, 124.0, 222.0, 23.0, "Toe");
     let motion = pn.pick_of(MOTION);
     let (a, b) = if motion == 1 { ((TIME, "Takes"), (SHAPE, "Curve")) } else { ((RISE, "Up"), (FALL, "Down")) };
-    dial(pn, a.0, 170.0, 222.0, 15.0, a.1);
-    dial(pn, b.0, 222.0, 222.0, 15.0, b.1);
+    dial(pn, a.0, 182.0, 225.0, 15.0, a.1);
+    dial(pn, b.0, 230.0, 225.0, 15.0, b.1);
     if matches!(motion, 2 | 3) {
-        dial(pn, SHAPE, 268.0, 222.0, 13.0, "Curve");
+        dial(pn, SHAPE, 276.0, 225.0, 15.0, "Curve");
         pn.pick_bare(BEAT, 282.0, 282.0, 58.0);
         pn.text(276.0, 293.0, 11.0, Al::Right, CREAM, "there in");
     }
     // The way of the treadle as a line.
-    way(pn, 28.0, 266.0, if matches!(motion, 2 | 3) { 180.0 } else { 310.0 }, 42.0);
+    way(pn, 28.0, 268.0, if matches!(motion, 2 | 3) { 180.0 } else { 310.0 }, 42.0);
 
     block(pn, 14.0, 330.0, 338.0, 114.0, "VOICES");
     pn.pick_bare(HARMONY, 108.0, 336.0, 124.0);
@@ -179,9 +282,10 @@ fn left(pn: &mut Panel) {
             for (k, (p, name)) in
                 [(DIST_1, "Second"), (LEVEL_1, "Level"), (DIST_2, "Third"), (LEVEL_2, "Level"), (SPREAD, "Spread")].into_iter().enumerate()
             {
-                dial(pn, p, 48.0 + 54.0 * k as f32, 396.0, 15.0, name);
+                dial(pn, p, 44.0 + 53.0 * k as f32, 396.0, 15.0, name);
             }
-            pn.switch(FOLLOW, 306.0, 392.0);
+            pn.switch_named(FOLLOW, 303.0, 396.0, "");
+            pn.text(317.0, 423.0, 11.0, Al::Mid, CREAM, "They follow");
         }
     }
 }
@@ -206,7 +310,7 @@ fn lines(pn: &Panel, x: f32, y: f32, w: f32, h: f32) {
     let mut octave = (low / 12.0).ceil() * 12.0;
     while octave < high {
         pn.line((x, place(octave)), (x + w, place(octave)), 1.0, clear(CREAM, 0.14));
-        pn.text(x + w - 2.0, place(octave) - 6.0, 9.0, Al::Right, clear(CREAM, 0.4), &called(octave));
+        pn.text(x + w - 2.0, place(octave) - 6.0, 11.0, Al::Right, clear(CREAM, 0.4), &called(octave));
         octave += 12.0;
     }
     for (bent, color, wide) in [(false, clear(CREAM, 0.6), 1.3), (true, GOLD, 2.2)] {
@@ -228,7 +332,7 @@ fn lines(pn: &Panel, x: f32, y: f32, w: f32, h: f32) {
 
 /// How the treadle will go, with a dot where it is.
 fn way(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
-    pn.fill(x, y, w, h, 4.0, rgb(0x1a0607));
+    light::hollow(&pn.p, pn.rect(x, y, w, h), 4.0, rgb(0x1a0607), 9.0);
     let (motion, k) = (pn.pick_of(MOTION), 4f32.powf(pn.v(SHAPE)));
     let line: Vec<(f32, f32)> = (0..=48)
         .map(|i| {
@@ -278,13 +382,20 @@ fn right(pn: &mut Panel) {
     pn.circle(964.0, 268.5 + y, 22.0, if r.hovered() { rgb(0xf4f6f8) } else { rgb(0xe3e6ea) });
     pn.ring(964.0, 268.5 + y, 17.0, 1.0, clear(Color32::BLACK, 0.18));
     pn.title(964.0, 268.5 + y, 13.0, Al::Mid, if hold { rgb(0x1879a8) } else { BLACK }, "HOLD");
-    pn.text(964.0, 309.0, 10.5, Al::Mid, CREAM, if hold { "the chord stays" } else { "keeps the chord" });
+    pn.text(964.0, 309.0, 11.0, Al::Mid, CREAM, if hold { "the chord stays" } else { "keeps the chord" });
     if r.clicked() {
         pn.set(HOLD, !hold as u8 as f32);
     }
     block(pn, 708.0, 330.0, 338.0, 114.0, "AMP");
     for (k, (p, name)) in [(DRIVE, "Drive"), (DARK, "Darker"), (ROOM, "Room"), (DRY, "Dry"), (WET, "Bent")].into_iter().enumerate() {
-        dial(pn, p, 744.0 + 66.0 * k as f32, 388.0, 18.0, name);
+        dial(
+            pn,
+            p,
+            740.0 + 64.0 * k as f32 + if p == WET { 10.0 } else { 0.0 },
+            if p == WET { 383.0 } else { 388.0 },
+            if p == WET { 24.0 } else { 18.0 },
+            name,
+        );
     }
 }
 
@@ -293,7 +404,7 @@ fn bottom(pn: &mut Panel) {
     block(pn, x, y, w, h, "");
     // What goes in and what comes out, on a scale of notes.
     let gx = 30.0;
-    pn.fill(gx, y + 14.0, 306.0, h - 28.0, 5.0, rgb(0x1a0607));
+    light::hollow(&pn.p, pn.rect(gx, y + 14.0, 306.0, h - 28.0), 5.0, rgb(0x1a0607), 12.0);
     let chords = pn.pick_of(METHOD) == 0;
     if !chords {
         lines(pn, gx + 6.0, y + 46.0, 294.0, h - 68.0);
@@ -303,7 +414,13 @@ fn bottom(pn: &mut Panel) {
         let l = pn.probe(seen::BANDS + k);
         let bx = gx + 6.0 + k as f32 * 6.13;
         let tall = l * (h - 66.0);
-        pn.fill(bx, y + h - 22.0 - tall, 4.6, tall, 1.0, between(rgb(0x8c0f15), GOLD, l));
+        let foot = y + h - 22.0;
+        // At rest a row of small lamps is left.
+        pn.fill(bx, foot - 2.0, 4.6, 3.0, 1.0, rgb(0x8a2320));
+        if tall > 1.0 {
+            pn.grad(bx, foot - tall, 4.6, tall, 1.0, between(rgb(0xd8432f), rgb(0xffe08a), l), rgb(0x7a1015));
+            pn.fill(bx, foot - tall - 1.0, 4.6, 2.0, 1.0, between(rgb(0xff7a4a), rgb(0xfff3c8), l));
+        }
     }
     let note = pn.probe(seen::NOTE);
     let name = |n: f32| if (12.0..120.0).contains(&n) { called(n) } else { "-".into() };
@@ -315,11 +432,11 @@ fn bottom(pn: &mut Panel) {
             words += &format!("  {}", name(note + d));
         }
     }
-    pn.write(Face::Mono, gx + 10.0, y + 30.0, 13.0, Al::Left, if note > 0.0 { CREAM } else { rgb(0x8a5a50) }, &words);
+    pn.write(Face::Mono, gx + 10.0, y + 30.0, 13.0, Al::Left, if note > 0.0 { CREAM } else { rgb(0xc08d80) }, &words);
 
     // The steps.
     let on = pn.pick_of(MOTION) == 4;
-    pn.title(356.0, y + 24.0, 17.0, Al::Left, if on { GOLD } else { clear(GOLD, 0.5) }, "STEPS");
+    pn.title(356.0, y + 24.0, 17.0, Al::Left, if on { GOLD } else { rgb(0xffdf94) }, "STEPS");
     if !on && pn.button("Walk", 424.0, y + 13.0, 66.0, 22.0, false) {
         pn.set(MOTION, 4.0);
     }
@@ -335,7 +452,7 @@ fn bottom(pn: &mut Panel) {
     let cell = sw / 16.0;
     let mut steps = pn.shared.array(STEPS).unwrap_or_else(start_steps);
     steps.resize(16, 0.0);
-    pn.fill(sx, sy, sw, sh, 4.0, rgb(0x1a0607));
+    light::hollow(&pn.p, pn.rect(sx, sy, sw, sh), 4.0, rgb(0x1a0607), 12.0);
     for line in [-12.0f32, 0.0, 12.0] {
         let ly = sy + sh / 2.0 - line / 24.0 * (sh / 2.0 - 6.0);
         pn.line((sx, ly), (sx + sw, ly), 1.0, clear(CREAM, if line == 0.0 { 0.35 } else { 0.12 }));
@@ -371,7 +488,7 @@ fn bottom(pn: &mut Panel) {
         };
         pn.fill(cx + 4.0, to.min(middle), cell - 8.0, (to - middle).abs().max(1.0), 1.0, clear(color, 0.35));
         pn.fill(cx + 3.0, to - 3.0, cell - 6.0, 6.0, 2.0, color);
-        pn.text(cx + cell / 2.0, sy + sh + 10.0, 10.0, Al::Mid, if used { CREAM } else { clear(CREAM, 0.35) }, &signed(*s));
+        pn.text(cx + cell / 2.0, sy + sh + 10.0, 11.0, Al::Mid, if used { CREAM } else { clear(CREAM, 0.62) }, &signed(*s));
     }
     dial(pn, COUNT, 912.0, y + 48.0, 16.0, "Count");
     dial(pn, SLIDE, 992.0, y + 48.0, 16.0, "Slide");

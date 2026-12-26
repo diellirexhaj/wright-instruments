@@ -42,12 +42,15 @@ impl Parent {
             class.hInstance = GetModuleHandleW(null());
             class.lpszClassName = name.as_ptr();
             RegisterClassW(&class);
+            // Somebody may be working or sleeping here: with WRIGHT_ASIDE the windows open outside of the screen.
+            let aside = std::env::var_os("WRIGHT_ASIDE").is_some();
+            let (style, left) = if aside { (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, -9000) } else { (WS_EX_NOACTIVATE, 40) };
             let window = CreateWindowExW(
-                WS_EX_NOACTIVATE,
+                style,
                 name.as_ptr(),
                 wide("Wright check").as_ptr(),
                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                40,
+                left,
                 40,
                 400,
                 300,

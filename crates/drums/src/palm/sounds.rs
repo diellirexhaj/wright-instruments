@@ -447,7 +447,9 @@ pub fn all() -> Vec<Preset> {
             .named("Kopanitsa", b, "Eleven under water", 8.8),
     ]);
     out.extend(more());
-    together(out)
+    let mut out = together(out);
+    out.extend(super::world::all());
+    out
 }
 
 /// Grooves for the sounds of the second round.
