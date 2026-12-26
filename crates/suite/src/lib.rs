@@ -78,6 +78,7 @@ suite! {
     Risewright "risewright" = wright_moves::rise::SPEC,
     Chantwright "chantwright" = wright_voices::chant::SPEC,
     Hazewright "hazewright" = wright_haze::mist::SPEC,
+    Scratchwright "scratchwright" = wright_moves::scratch::SPEC,
 }
 
 #[cfg(test)]

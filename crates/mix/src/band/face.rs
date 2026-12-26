@@ -1,10 +1,12 @@
-//! The window of the bands: a bright poster. Every band is a coloured column in which one takes
-//! hold of the lines and of the fields above and below them.
+//! The window of the bands: a bright poster cut out of thick paper. Every band is a niche; one sheet
+//! hangs into it from above, one stands in it, and one takes hold of both. The sound is a sheet of
+//! white paper in front of them: what a band takes away sticks out of it dark, what it adds in colour.
 
 use super::{B, Law, P, PER, at, borders, cell};
-use crate::kit::hand::{begin, end, fine, hz_text, inside, slide};
+use crate::kit::hand::{begin, end, fine, hz_text, inside, slide, weave};
 use crate::kit::scope::{DOTS, dot_hz};
 use crate::kit::split::MOST;
+use wright_core::face::light;
 use wright_core::face::*;
 
 const W: f32 = 1140.0;
@@ -92,7 +94,7 @@ fn strip(pn: &mut Panel, count: usize) {
     let text = if need == 0.0 { "no delay".into() } else { format!("{:.1} ms late", need / pn.probe(cell::RATE).max(1.0) * 1000.0) };
     pn.text(W - 16.0, if late { 16.0 } else { 22.0 }, 11.0, Al::Right, th.dim, &text);
     if late {
-        pn.text(W - 16.0, 30.0, 10.0, Al::Right, th.second, "restart playback to line up");
+        pn.text(W - 16.0, 31.0, 11.0, Al::Right, shade(th.second, -0.25), "restart playback to line up");
     }
 }
 
@@ -102,18 +104,95 @@ fn arrow(pn: &Panel, x: f32, y: f32, way: f32, color: Color32) {
         pn.fill(x - 9.0, y - 1.5, 18.0, 3.0, 1.5, clear(color, 0.4));
         return;
     }
-    let (s, long) = (-way.signum(), 5.0 + 17.0 * way.abs().min(1.0));
-    let tip = y + s * (long + 6.0);
-    let neck = y + s * (long - 5.0);
+    let (s, long) = (-way.signum(), 6.0 + 19.0 * way.abs().min(1.0));
+    let tip = y + s * (long + 7.0);
+    let neck = y + s * (long - 6.0);
     let tail = y - s * long;
-    pn.fill(x - 2.5, neck.min(tail), 5.0, (neck - tail).abs(), 1.0, color);
-    pn.shape(&[(x - 9.0, neck), (x + 9.0, neck), (x, tip)], color);
+    pn.fill(x - 3.5, neck.min(tail), 7.0, (neck - tail).abs(), 1.0, color);
+    pn.shape(&[(x - 12.0, neck), (x + 12.0, neck), (x, tip)], color);
+}
+
+/// Words on a small piece of paper, so that they can be read over the spectrum.
+fn tag(pn: &Panel, x: f32, y: f32, text: &str) {
+    let w = 14.0 + 6.4 * text.chars().count() as f32;
+    let r = pn.rect(x - w / 2.0, y - 9.5, w, 19.0);
+    light::shadow(&pn.p, r, 9.5, 3.0, 0.22);
+    light::lit_box(&pn.p, r, 9.5, rgb(0xfffdf8), 0.02);
+    pn.text(x, y, 12.0, Al::Mid, rgb(INK), text);
+}
+
+/// The level of a band as a ball in a slot: it stands where the sound comes out, the ring where it
+/// went in, and the band between them is what was taken or added.
+fn lift(pn: &Panel, x: f32, r: f32, hear: f32, moved: f32, c: Color32) {
+    let ink = rgb(INK);
+    let (top, bottom) = (TOP + 34.0, LOW - 10.0);
+    let slot = pn.rect(x - 2.5, top, 5.0, bottom - top);
+    light::hollow(&pn.p, slot, 2.5, clear(ink, 0.20), 3.0);
+    let (y0, y1) = (y_of(hear).clamp(top, bottom - r), y_of(hear + moved).clamp(top, bottom - r));
+    pn.fill(x - 2.5, y1.max(y0), 5.0, bottom - y1.max(y0), 2.5, clear(ink, 0.80));
+    if (y0 - y1).abs() > 0.5 {
+        pn.fill(x - r * 0.62, y0.min(y1), r * 1.24, (y0 - y1).abs(), 1.0, if y1 > y0 { shade(c, -0.55) } else { c });
+    }
+    pn.fill(x - r - 3.0, y0 - 1.5, 2.0 * r + 6.0, 3.0, 1.5, ink);
+    light::shadow_round(&pn.p, pn.at(x, y1), r, 7.0, 0.5);
+    light::ball(&pn.p, pn.at(x, y1), r, c, 0.8);
+    pn.ring(x, y1, r, 1.2, ink);
+}
+
+/// Where the back wall is: everything on it is this much smaller, seen towards this point.
+struct Depth(f32, f32);
+
+impl Depth {
+    const FAR: f32 = 0.945;
+    fn new(pn: &mut Panel) -> Depth {
+        let sway = pn.sway(pn.rect(0.0, TOP, W, H));
+        Depth(W / 2.0 + 150.0 * sway.x, TOP + H / 2.0 + 90.0 * sway.y)
+    }
+    fn x(&self, x: f32) -> f32 {
+        self.0 + (x - self.0) * Self::FAR
+    }
+    fn y(&self, y: f32) -> f32 {
+        self.1 + (y - self.1) * Self::FAR
+    }
+}
+
+/// The niche of one band with its two sheets. `high` and `low` are their front edges.
+fn niche(pn: &Panel, far: &Depth, (x, right): (f32, f32), (high, low): (f32, f32), c: Color32, law: &Law) {
+    let w = right - x;
+    let q = pn.p.with_clip_rect(pn.rect(x, TOP, w, H).intersect(pn.p.clip_rect()));
+    let (up, down) = (paper(c, 0.34 + 0.60 * law.above.abs()), paper(c, 0.26 + 0.52 * law.below.abs()));
+    // The wall, brighter where the light falls.
+    let wall = pn.rect(x, TOP, w, H);
+    light::field(&q, wall, 0.0, 2, 4, |u, v| paper(c, 0.20 - 0.10 * v - 0.05 * u));
+    // The side of the niche that one sees.
+    let (l, r) = (far.x(x), far.x(right));
+    if l > x {
+        light::field(&q, pn.rect(x, TOP, l - x, H), 0.0, 2, 2, |u, _| shade(paper(c, 0.42), -0.20 + 0.10 * u));
+        light::field(&q, pn.rect(l, TOP, 12.0, H), 0.0, 2, 2, |u, _| light::tone(-0.13 * (1.0 - u)));
+    }
+    if r < right {
+        light::field(&q, pn.rect(r, TOP, right - r, H), 0.0, 2, 2, |u, _| shade(paper(c, 0.34), 0.10 * u));
+    }
+    // What the hanging sheet throws onto the wall, and its lower side.
+    let edge = far.y(high).max(high);
+    light::field(&q, pn.rect(x, edge, w, 34.0), 0.0, 2, 5, |_, v| light::tone(-0.24 * (1.0 - v) * (1.0 - v)));
+    if edge > high {
+        light::field(&q, pn.rect(x, high, w, edge - high), 0.0, 2, 2, |_, v| shade(up, -0.42 + 0.12 * v));
+    }
+    light::field(&q, pn.rect(x, TOP, w, high - TOP), 0.0, 2, 3, |u, v| shade(up, 0.10 - 0.13 * v - 0.04 * u));
+    // The standing sheet shows its upper side, which is in the light.
+    let edge = far.y(low).min(low);
+    if edge < low {
+        light::field(&q, pn.rect(x, edge, w, low - edge), 0.0, 2, 2, |_, v| shade(down, 0.55 - 0.25 * v));
+    }
+    light::field(&q, pn.rect(x, low, w, LOW - low), 0.0, 2, 3, |u, v| shade(down, 0.06 - 0.10 * v - 0.04 * u));
 }
 
 fn columns(pn: &mut Panel, cuts: &[f32], count: usize) {
     let ink = rgb(INK);
     let any_solo = (0..count).any(|b| pn.on(at(b, B::SOLO)));
     let main = chosen(pn, count);
+    let far = Depth::new(pn);
     for b in 0..count {
         let (x, right) = (if b == 0 { 0.0 } else { x_of(cuts[b - 1]) }, if b + 1 == count { W } else { x_of(cuts[b]) });
         let w = right - x;
@@ -138,15 +217,18 @@ fn columns(pn: &mut Panel, cuts: &[f32], count: usize) {
             arrange(pn, &new, &from);
             return;
         }
-        pn.fill(x, TOP, w, H, 0.0, paper(c, 0.13));
-        pn.fill(x, TOP, w, high - TOP, 0.0, paper(c, 0.30 + 0.62 * law.above.abs()));
-        pn.fill(x, low, w, LOW - low, 0.0, paper(c, 0.22 + 0.50 * law.below.abs()));
-        // Fine lines tell the lower field from the upper one, also without seeing colours.
-        let mut y = low + 5.0;
-        while y < LOW {
-            pn.line((x, y), (right, y), 1.0, clear(Color32::WHITE, 0.45));
-            y += 7.0;
-        }
+        niche(pn, &far, (x, right), (high, low), c, &law);
+    }
+    if pn.on(P::SHOW) {
+        spectra(pn, cuts);
+    }
+    for b in 0..count {
+        let (x, right) = (if b == 0 { 0.0 } else { x_of(cuts[b - 1]) }, if b + 1 == count { W } else { x_of(cuts[b]) });
+        let w = right - x;
+        let on = pn.on(at(b, B::ON));
+        let heard = !pn.on(at(b, B::MUTE)) && (!any_solo || pn.on(at(b, B::SOLO)));
+        let law = Law { amount: 1.0, ..Law::read(b, |i| pn.v(i)) };
+        let (high, low) = (y_of(law.high), y_of(law.low));
 
         // ---- the fields can be pulled up and down ----
         for (upper, y0, y1) in [(true, TOP, high - 7.0), (false, low + 7.0, LOW)] {
@@ -182,21 +264,17 @@ fn columns(pn: &mut Panel, cuts: &[f32], count: usize) {
                 let side = if upper { 1.0 } else { -1.0 };
                 arrow(pn, cx, mid - 8.0 * side, if upper { -way } else { way }, ink);
                 if w > 74.0 {
-                    pn.text(cx, mid + 32.0 * side, 12.0, Al::Mid, ink, &Law::ratio(way));
+                    tag(pn, cx, mid + 34.0 * side, &Law::ratio(way));
                 }
-            } else if w > 74.0 && y1 - y0 > 16.0 {
-                pn.text(cx, mid, 12.0, Al::Mid, ink, &Law::ratio(way));
+            } else if w > 74.0 && y1 - y0 > 20.0 {
+                tag(pn, cx, mid, &Law::ratio(way));
             }
         }
 
         // ---- what is heard and what becomes of it ----
         let (hear, moved) = (pn.probe(cell::HEARD + b), pn.probe(cell::MOVE + b));
-        let bx = x + (w * 0.12).clamp(5.0, 18.0);
-        let bw = (w * 0.05).clamp(4.0, 9.0);
-        let (y0, y1) = (y_of(hear), y_of(hear + moved));
-        pn.fill(bx, y0, bw, LOW - y0, 1.0, clear(ink, 0.85));
-        pn.fill(bx + bw + 2.0, y1, bw, LOW - y1, 1.0, if heard { rgb(COLORS[b]) } else { rgb(0xaaa59b) });
-        pn.frame(bx + bw + 2.0, y1, bw, LOW - y1, 1.0, 1.0, ink);
+        let full = if heard { rgb(COLORS[b]) } else { rgb(0xaaa59b) };
+        lift(pn, x + (w * 0.12).clamp(9.0, 30.0), (w * 0.05).clamp(5.0, 11.0), hear, moved, full);
 
         // ---- the lines ----
         for (upper, y) in [(true, high), (false, low)] {
@@ -227,8 +305,9 @@ fn columns(pn: &mut Panel, cuts: &[f32], count: usize) {
             pn.fill(x, y - thick / 2.0, w, thick, 0.0, ink);
             if w > 60.0 {
                 // Out of the way of each other when the lines are close.
-                let ty = if upper || y > LOW - 20.0 { y - 9.0 } else { y + 11.0 };
-                pn.text(right - 8.0, ty, 11.0, Al::Right, ink, &format!("{:.0} dB", pn.v(p)));
+                let ty = if upper || y > LOW - 20.0 { y - 8.0 } else { y + 8.0 };
+                pn.fill(right - 52.0, ty - 8.0, 52.0, 16.0, 0.0, ink);
+                pn.text(right - 7.0, ty, 11.0, Al::Right, Color32::WHITE, &format!("{:.0} dB", pn.v(p)));
             }
         }
         if b == main {
@@ -236,13 +315,13 @@ fn columns(pn: &mut Panel, cuts: &[f32], count: usize) {
         }
         if w > 40.0 {
             let title = format!("{}", b + 1);
-            pn.title(x + w - 12.0, TOP + 18.0, 20.0, Al::Right, ink, &title);
+            pn.title(x + w - 12.0, TOP + if w > 90.0 { 25.0 } else { 18.0 }, if w > 90.0 { 34.0 } else { 20.0 }, Al::Right, ink, &title);
         }
         if w > 90.0 && on {
             pn.text(
                 x + 12.0,
-                TOP + 16.0,
-                12.5,
+                TOP + 17.0,
+                14.0,
                 Al::Left,
                 ink,
                 &if moved.abs() < 0.05 { "0.0 dB".into() } else { format!("{moved:+.1} dB") },
@@ -252,28 +331,40 @@ fn columns(pn: &mut Panel, cuts: &[f32], count: usize) {
             pn.text(x + 12.0, TOP + 16.0, 12.5, Al::Left, ink, "off");
         }
     }
-    if pn.on(P::SHOW) {
-        spectra(pn);
-    }
     pn.line((0.0, TOP), (W, TOP), 1.5, ink);
     pn.line((0.0, LOW), (W, LOW), 1.5, ink);
 }
 
-fn spectra(pn: &mut Panel) {
+/// What is left of the sound is a sheet of white paper. What was taken away sticks out of it dark,
+/// what was added in the colour of the band.
+fn spectra(pn: &mut Panel, cuts: &[f32]) {
     let ink = rgb(INK);
+    let near = |k: usize| x_of(dot_hz(k as f32));
+    let first = (0..DOTS).rfind(|k| near(*k) <= 0.0).unwrap_or(0);
+    let last = (0..DOTS).find(|k| near(*k) >= W).unwrap_or(DOTS - 1);
+    // Tilted, so that usual music lies flat.
+    let line = |from: usize| -> Vec<(f32, f32)> {
+        let y = |k: usize| TOP + H * (-(pn.probe(from + k) + 3.0 * (dot_hz(k as f32) / 1000.0).log2() - 4.0) / DEEP).clamp(0.0, 1.02);
+        (first..=last).map(|k| (near(k), y(k))).collect()
+    };
+    let (came, went) = (line(cell::IN), line(cell::OUT));
+    let kept = |k: usize| came[k].1.max(went[k].1);
+    let n = came.len();
     inside(pn, 0.0, TOP, W, H, |pn| {
-        for (from, width, c) in [(cell::IN, 1.0, clear(ink, 0.35)), (cell::OUT, 1.8, clear(ink, 0.85))] {
-            // Tilted, so that usual music lies flat.
-            let l: Vec<_> = (0..DOTS)
-                .map(|k| {
-                    (
-                        x_of(dot_hz(k as f32)),
-                        TOP + H * (-(pn.probe(from + k) + 3.0 * (dot_hz(k as f32) / 1000.0).log2() - 4.0) / DEEP).min(1.05),
-                    )
-                })
-                .collect();
-            pn.path(&l, width, c);
-        }
+        // Its shadow on the sheets behind.
+        weave(&pn.p, n, 3, |k, j| {
+            let (x, top) = (came[k].0, came[k].1.min(went[k].1));
+            (pn.at(x + 8.0, [top - 1.0, top + 11.0, LOW][j]), light::tone([0.0, -0.13, -0.13][j]))
+        });
+        weave(&pn.p, n, 2, |k, j| {
+            let (x, y) = came[k];
+            let c = rgb(COLORS[cuts.iter().filter(|f| x_of(**f) < x).count()]);
+            let c = if y < went[k].1 { shade(c, -0.55) } else { c };
+            (pn.at(x, if j == 0 { y.min(went[k].1) } else { kept(k) }), c)
+        });
+        weave(&pn.p, n, 2, |k, j| (pn.at(came[k].0, if j == 0 { kept(k) } else { LOW }), rgb([0xffffff, 0xece6da][j])));
+        pn.path(&came, 1.0, clear(ink, 0.45));
+        pn.path(&went, 2.0, ink);
     });
 }
 
@@ -284,7 +375,7 @@ fn edges(pn: &mut Panel, cuts: &[f32]) {
         let x = x_of(f);
         if cuts.iter().all(|c| (x_of(*c) - x).abs() > 44.0) {
             pn.line((x, LOW), (x, LOW + 5.0), 1.0, clear(ink, 0.5));
-            pn.text(x, LOW + 13.0, 10.0, Al::Mid, pn.th.dim, &if f < 1000.0 { format!("{f:.0}") } else { format!("{:.0}k", f / 1000.0) });
+            pn.text(x, LOW + 13.0, 11.0, Al::Mid, pn.th.dim, &if f < 1000.0 { format!("{f:.0}") } else { format!("{:.0}k", f / 1000.0) });
         }
     }
     for (k, f) in cuts.iter().enumerate() {
@@ -331,9 +422,14 @@ fn band(pn: &mut Panel, b: usize, count: usize) {
     let c = rgb(COLORS[b]);
     let ink = rgb(INK);
     let (x, y) = (16.0, 424.0);
-    pn.fill(x, y, 806.0, 222.0, 8.0, Color32::WHITE);
-    pn.fill(x, y, 158.0, 222.0, 8.0, c);
-    pn.fill(x + 150.0, y, 8.0, 222.0, 0.0, c);
+    let sheet = pn.rect(x, y, 806.0, 222.0);
+    light::shadow(&pn.p, sheet, 8.0, 9.0, 0.30);
+    light::lit_box(&pn.p, sheet, 8.0, rgb(0xfffefb), 0.03);
+    // The coloured sheet lies on top of the white one.
+    let cover = pn.rect(x, y, 158.0, 222.0);
+    light::shadow(&pn.p, cover, 8.0, 5.0, 0.30);
+    light::lit_box(&pn.p, cover, 8.0, c, 0.10);
+    light::texture(&pn.p, cover, 8.0, Surface::Paper, 0.35);
     pn.title(x + 18.0, y + 44.0, 58.0, Al::Left, ink, &format!("{}", b + 1));
     let (cuts, _) = borders(|i| pn.v(i));
     let from = if b == 0 { "0".to_string() } else { hz_text(cuts[b - 1]) };
@@ -361,7 +457,8 @@ fn band(pn: &mut Panel, b: usize, count: usize) {
     }
     // The curve of this band.
     let (gx, gy) = (x + 88.0, y + 82.0);
-    pn.fill(gx - 4.0, gy, 64.0, 122.0, 5.0, clear(Color32::WHITE, 0.85));
+    let hole = pn.rect(gx - 4.0, gy, 64.0, 122.0);
+    light::hollow(&pn.p, hole, 5.0, paper(c, 0.12), 7.0);
     let law = Law { amount: if pn.on(at(b, B::ON)) { pn.v(P::AMOUNT) } else { 0.0 }, ..Law::read(b, |i| pn.v(i)) };
     let to = |l: f32, o: f32| (gx - 2.0 + 60.0 * (l + DEEP) / DEEP, gy + 120.0 - 118.0 * ((o + DEEP) / DEEP).clamp(0.0, 1.0));
     pn.line(to(-DEEP, -DEEP), to(0.0, 0.0), 1.0, clear(ink, 0.25));
@@ -372,10 +469,9 @@ fn band(pn: &mut Panel, b: usize, count: usize) {
     pn.circle(px, py, 4.5, ink);
     pn.circle(px, py, 3.0, c);
 
-    let (kx, r) = (x + 206.0, 21.0);
-    let step = 79.0;
+    // The two lines and what happens beyond them are the band; the rest is fine work.
+    let (kx, step) = (x + 212.0, 88.0);
     let way = |pn: &Panel, p: B| Some(Law::ratio(pn.v(at(b, p))));
-    let row = y + 44.0;
     for (k, (p, name)) in [
         (B::HIGH, "Upper line"),
         (B::ABOVE, "Above it"),
@@ -390,14 +486,15 @@ fn band(pn: &mut Panel, b: usize, count: usize) {
     .enumerate()
     {
         let text = if matches!(p, B::ABOVE | B::BELOW) { way(pn, p) } else { None };
-        knob(pn, c, at(b, p), kx + k as f32 * step, row, r, name, text);
+        let (kx, r) = if k < 4 { (kx + k as f32 * step, 28.0) } else { (x + 562.0 + (k - 4) as f32 * 67.0, 18.0) };
+        knob(pn, c, at(b, p), kx, y + 52.0, r, name, text);
     }
-    pn.line((x + 176.0, y + 98.0), (x + 790.0, y + 98.0), 1.0, rgb(0xe4dfd4));
-    let row = y + 150.0;
+    pn.line((x + 176.0, y + 109.0), (x + 790.0, y + 109.0), 1.0, rgb(0xe4dfd4));
+    let (row, r) = (y + 160.0, 21.0);
     for (k, (p, name)) in [(B::GAIN, "Gain"), (B::HEAT, "Heat"), (B::WIDTH, "Width")].into_iter().enumerate() {
         knob(pn, c, at(b, p), kx + k as f32 * step, row, r, name, None);
     }
-    let px = kx + 3.0 * step - 28.0;
+    let px = kx + 3.0 * step - 28.0 - 10.0;
     pn.text(px, row - 32.0, 11.0, Al::Left, pn.th.dim, "Colour");
     let kind = pn.pick_of(at(b, B::KIND));
     for (k, name) in ["None", "Tube", "Diode", "Bright", "Iron"].into_iter().enumerate() {
@@ -413,14 +510,16 @@ fn band(pn: &mut Panel, b: usize, count: usize) {
     pn.pick_bare(at(b, B::PLACE), px, row + 16.0, 110.0);
     pn.pick_bare(at(b, B::KEY), px + 120.0, row + 16.0, 120.0);
     if pn.pick_of(at(b, B::KEY)) == 1 && pn.probe(cell::SIDE_ON) < 0.5 {
-        pn.text(px + 250.0, row + 27.0, 11.0, Al::Left, pn.th.second, "nothing comes in there");
+        pn.text(px + 120.0, row + 49.0, 11.0, Al::Left, shade(pn.th.second, -0.25), "nothing comes in there");
     }
 }
 
 fn all_bands(pn: &mut Panel) {
     let (x, y) = (834.0, 424.0);
     let ink = rgb(INK);
-    pn.fill(x, y, 290.0, 222.0, 8.0, ink);
+    let sheet = pn.rect(x, y, 290.0, 222.0);
+    light::shadow(&pn.p, sheet, 8.0, 9.0, 0.42);
+    light::lit_box(&pn.p, sheet, 8.0, shade(ink, 0.05), 0.10);
     let white = Color32::WHITE;
     let pale = rgb(0xb9b4c2);
     let big = pn.v(P::AMOUNT);

@@ -1,6 +1,7 @@
 //! Pieces that several faces of this crate share. Only behaviour: every face paints itself.
 
 use crate::spectral::{WAY_TABLE, WAYS};
+use wright_core::face::light;
 use wright_core::face::*;
 
 /// Probes where an engine with a choice of delay tells what it is doing: the way it works plus
@@ -34,6 +35,11 @@ pub fn set_way(pn: &mut Panel, k: usize) {
 
 /// Three buttons for the ways to work, and a line about the delay below them.
 pub fn way_buttons(pn: &mut Panel, usual: usize, x: f32, y: f32, w: f32, h: f32) {
+    way_buttons_in(pn, usual, x, y, w, h, w);
+}
+
+/// The same where the line below may be longer than the buttons.
+pub fn way_buttons_in(pn: &mut Panel, usual: usize, x: f32, y: f32, w: f32, h: f32, room: f32) {
     let th = pn.th;
     let (now, runs) = way(pn, usual);
     let step = w / 3.0;
@@ -50,13 +56,13 @@ pub fn way_buttons(pn: &mut Panel, usual: usize, x: f32, y: f32, w: f32, h: f32)
     };
     let color = if runs { th.dim } else { th.second };
     // Two lines where there is no room for one.
-    let half = if w > 230.0 { None } else { text.find(". ").map(|k| k + 1).or_else(|| text.find(" the plugin")) };
+    let half = if room > 230.0 { None } else { text.find(". ").map(|k| k + 1).or_else(|| text.find(" the plugin")) };
     match half {
         Some(k) => {
-            pn.text(x + 2.0, y + h + 11.0, 10.0, Al::Left, color, &text[..k]);
-            pn.text(x + 2.0, y + h + 25.0, 10.0, Al::Left, color, text[k..].trim_start());
+            pn.text(x + 2.0, y + h + 11.0, 11.0, Al::Left, color, &text[..k]);
+            pn.text(x + 2.0, y + h + 25.0, 11.0, Al::Left, color, text[k..].trim_start());
         }
-        None => pn.text(x + 2.0, y + h + 11.0, 10.0, Al::Left, color, &text),
+        None => pn.text(x + 2.0, y + h + 11.0, 11.0, Al::Left, color, &text),
     }
 }
 
@@ -104,4 +110,28 @@ pub fn turn(pn: &mut Panel, i: usize, x: f32, y: f32, r: f32) {
             pn.set_norm(i, (n + w * 0.025).clamp(0.0, 1.0));
         }
     }
+}
+
+/// A sheet of coloured triangles: `rows` points one below the other for each of the `columns`.
+/// Everything becomes one mesh, so that a picture with hundreds of columns costs little.
+pub fn weave(p: &Painter, columns: usize, rows: usize, mut at: impl FnMut(usize, usize) -> (Pos2, Color32)) {
+    let mut shape = light::Shape::Mesh(Default::default());
+    if let light::Shape::Mesh(m) = &mut shape {
+        let m = std::sync::Arc::make_mut(m);
+        m.reserve_vertices(columns * rows);
+        m.reserve_triangles(2 * columns * rows);
+        for k in 0..columns {
+            for j in 0..rows {
+                let (pos, color) = at(k, j);
+                m.colored_vertex(pos, color);
+                if k > 0 && j > 0 {
+                    let i = (k * rows + j) as u32;
+                    let old = i - rows as u32;
+                    m.add_triangle(old - 1, old, i);
+                    m.add_triangle(old - 1, i, i - 1);
+                }
+            }
+        }
+    }
+    p.add(shape);
 }

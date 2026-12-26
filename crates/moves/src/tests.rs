@@ -1,6 +1,7 @@
 //! What each plugin promises, measured.
 
 mod rise;
+mod scratch;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

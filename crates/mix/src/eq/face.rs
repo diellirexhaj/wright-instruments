@@ -1,11 +1,14 @@
-//! The window of the equaliser: one large curve on which everything is dragged.
+//! The window of the equaliser: one large curve on which everything is dragged. Every band is a
+//! lamp on it: its light falls into the field, and the sound below takes its colour where the band
+//! changes it.
 
 use super::fit::{bands_for, difference};
 use super::{B, BANDS, P, PER, PLACES, Plan, SHAPES, at, cell};
 use crate::kit::design::{Chain, Shape};
-use crate::kit::hand::{begin, dial, end, fine, hz_of, hz_text, inside, note_name, note_of, slide, wheel};
+use crate::kit::hand::{begin, dial, end, fine, hz_of, hz_text, inside, note_name, note_of, slide, weave, wheel};
 use crate::kit::scope::{DOTS, dot_hz, hz_at, place, spectrum_of};
 use crate::kit::targets::{TARGETS, smooth};
+use wright_core::face::light;
 use wright_core::face::*;
 
 const W: f32 = 1180.0;
@@ -191,7 +194,7 @@ fn strip(pn: &mut Panel) {
             3 => pn.num("panel") == 1.0,
             _ => false,
         };
-        if !pn.button(name, x, 8.0, w, 22.0, lit) {
+        if !pn.button(name, x, 7.0, w, 24.0, lit) {
             continue;
         }
         match k {
@@ -232,8 +235,12 @@ struct Page {
 
 fn graph(pn: &mut Panel, v: &View) {
     let th = pn.th;
-    pn.grad(0.0, TOP, W, HIGH, 0.0, rgb(0x0c1119), rgb(0x06080c));
     let bottom = v.bottom;
+    // A night sky that is a little brighter around the line of 0 dB.
+    light::field(&pn.p, pn.rect(0.0, TOP, W, HIGH), 0.0, 9, 9, |u, y| {
+        let near = (-((u - 0.5) * 1.9).powi(2) - ((y - 0.5) * 2.6).powi(2)).exp();
+        between(rgb(0x05070b), rgb(0x14202f), near)
+    });
     // The page behind everything, for new bands and for drawing.
     let r = pn.touch("page", pn.rect(0.0, TOP, W, bottom - TOP), Sense::click_and_drag());
     let page = Page {
@@ -262,21 +269,20 @@ fn graph(pn: &mut Panel, v: &View) {
         for k in -3i32..=3 {
             let y = v.y(k as f32 * step);
             pn.line((0.0, y), (W, y), 1.0, clear(th.ink, if k == 0 { 0.2 } else { 0.06 }));
-            pn.text(
-                W - 8.0,
-                y - 8.0,
-                9.5,
-                Al::Right,
-                clear(th.accent, 0.75),
-                &if k == 0 { "0 dB".into() } else { format!("{:+.0}", k as f32 * step) },
-            );
         }
         spectra(pn, v);
         for (x, name) in &names {
-            pn.text(*x, bottom - 9.0, 10.0, Al::Left, rgb(0xa9b6c9), name);
+            pn.text(*x, bottom - 10.0, 11.0, Al::Left, rgb(0xa9b6c9), name);
         }
     });
     curves(pn, v);
+    for k in -3i32..=3 {
+        let db = k as f32 * v.range / 3.0;
+        let text = if k == 0 { "0 dB".into() } else { format!("{db:+.0}") };
+        let w = 8.0 + 6.6 * text.len() as f32;
+        pn.fill(W - 4.0 - w, v.y(db) - 17.0, w, 15.0, 3.0, clear(rgb(0x05070b), 0.72));
+        pn.text(W - 8.0, v.y(db) - 9.0, 11.0, Al::Right, rgb(0x8fd0f0), &text);
+    }
     page_moves(pn, v, &page);
     points(pn, v);
 }
@@ -290,13 +296,44 @@ fn under(pn: &Panel, points: &[(f32, f32)], base: f32, color: Color32, strength:
     draw::under(&pn.p, &all, pn.at(0.0, base).y, clear(color, strength), clear(color, strength * 0.12));
 }
 
+/// A body of light under a line: bright at its upper edge.
+fn body(pn: &Panel, line: &[(f32, f32)], base: f32, color: impl Fn(usize) -> Color32, strength: f32) {
+    weave(&pn.p, line.len(), 4, |k, j| {
+        let (x, y) = line[k];
+        let tall = (base - y).max(0.0);
+        let down = [0.0, tall.min(16.0), tall * 0.55 + 8.0_f32.min(tall * 0.4), tall][j];
+        (pn.at(x, y + down), clear(color(k), strength * [1.0, 0.62, 0.30, 0.08][j]))
+    });
+}
+
+/// The colour that every place of the spectrum gets from the bands that change it.
+fn colours(pn: &Panel) -> Vec<Color32> {
+    const STEP: usize = 6;
+    let bands: Vec<(Color32, Chain)> = (0..BANDS)
+        .filter(|k| pn.on(at(*k, B::ON)))
+        .map(|k| (k, plan(pn, k)))
+        .filter(|(_, p)| p.shape != Shape::AllPass)
+        .map(|(k, p)| (hue(k), p.chain(pn.probe(cell::DYN + k))))
+        .collect();
+    let few: Vec<Color32> = (0..DOTS / STEP + 2)
+        .map(|k| {
+            let f = dot_hz((k * STEP) as f32) as f64;
+            bands.iter().fold(rgb(0x3f8fb8), |c, (hue, chain)| {
+                let db = 10.0 * chain.power(f).max(1e-6).log10() as f32;
+                between(c, *hue, (db.abs() / 5.0).min(0.85))
+            })
+        })
+        .collect();
+    (0..DOTS).map(|k| between(few[k / STEP], few[k / STEP + 1], (k % STEP) as f32 / STEP as f32)).collect()
+}
+
 fn spectra(pn: &mut Panel, v: &View) {
     let th = pn.th;
     let has_side = pn.probe(cell::SIDE_ON) > 0.5;
     if pn.on(P::SHOW_IN) {
         let l = line_of(v, |k| pn.probe(cell::IN + k));
-        under(pn, &l, v.bottom, rgb(0x6d7f99), 0.26);
-        pn.path(&l, 1.0, clear(rgb(0x8798b3), 0.55));
+        body(pn, &l, v.bottom, |_| rgb(0x77879f), 0.42);
+        pn.path(&l, 1.0, clear(rgb(0x9fb0c9), 0.65));
     }
     if pn.on(P::SHOW_SIDE) && has_side {
         let l = line_of(v, |k| pn.probe(cell::SIDE + k));
@@ -305,8 +342,21 @@ fn spectra(pn: &mut Panel, v: &View) {
     }
     if pn.on(P::SHOW_OUT) {
         let l = line_of(v, |k| pn.probe(cell::OUT + k));
-        under(pn, &l, v.bottom, th.accent, 0.10);
-        pn.path(&l, 1.2, clear(th.accent, 0.6));
+        let c = colours(pn);
+        body(pn, &l, v.bottom, |k| c[k], 0.50);
+        if pn.on(P::SHOW_IN) {
+            // What a band has added shines in its colour, what it took is left dark.
+            let before = line_of(v, |k| pn.probe(cell::IN + k));
+            weave(&pn.p, DOTS, 2, |k, j| {
+                let more = before[k].1 - l[k].1;
+                let a = if more > 0.0 { (more / 8.0).min(1.0) * 0.75 } else { (-more / 8.0).min(1.0) * 0.55 };
+                (
+                    pn.at(l[k].0, if j == 0 { l[k].1 } else { before[k].1 }),
+                    if more > 0.0 { clear(c[k], a) } else { Color32::from_black_alpha((a * 255.0) as u8) },
+                )
+            });
+        }
+        pn.path(&l, 1.6, clear(shade(th.accent, 0.35), 0.85));
     }
     if pn.num("frozen") == 1.0 {
         let key = pn.ui.scope_id().with("frozen");
@@ -356,7 +406,7 @@ fn curves(pn: &mut Panel, v: &View) {
             let strong = mask & (1 << k) != 0 || main == k + 1;
             let l = shape(&p.chain(0.0));
             if p.shape != Shape::AllPass {
-                fill_to(pn, &l, zero, clear(hue(*k), if strong { 0.24 } else { 0.09 }));
+                glow_to(pn, &l, zero, hue(*k), if strong { 0.52 } else { 0.26 });
             }
             if strong {
                 pn.path(&l, 1.2, clear(hue(*k), 0.8));
@@ -382,9 +432,24 @@ fn curves(pn: &mut Panel, v: &View) {
         for way in (0..if split { 2 } else { 1 }).rev() {
             let l: Vec<_> = hz.iter().enumerate().map(|(i, f)| xy(i, total(&live, way, *f))).collect();
             let c = if way == 1 { rgb(0xff8fa8) } else { rgb(0xf4f8ff) };
-            pn.path(&l, 6.0, clear(if way == 1 { c } else { th.accent }, 0.13));
-            pn.path(&l, 2.0, c);
+            // It hangs in front of the spectrum and throws a shadow on it.
+            weave(&pn.p, l.len() / 2, 3, |k, j| {
+                let q = l[2 * k];
+                (pn.at(q.0 + 2.0, q.1 + [2.0, 6.0, 11.0][j]), Color32::from_black_alpha([0, 100, 0][j]))
+            });
+            let line: Vec<_> = l.iter().step_by(2).map(|q| pn.at(q.0, q.1)).collect();
+            light::neon(&pn.p, &line, 2.0, 15.0, if way == 1 { c } else { th.accent });
+            pn.path(&l, 2.3, c);
         }
+    });
+}
+
+/// The light of a band: strong at its curve and fading towards the level line, on both sides of it.
+fn glow_to(pn: &Panel, points: &[(f32, f32)], base: f32, color: Color32, strength: f32) {
+    weave(&pn.p, points.len(), 4, |k, j| {
+        let (x, y) = points[k];
+        let there = strength * ((y - base).abs() / 10.0).min(1.0);
+        (pn.at(x, y + (base - y) * [0.0, 0.22, 0.6, 1.0][j]), clear(color, there * [1.0, 0.62, 0.28, 0.06][j]))
     });
 }
 
@@ -617,12 +682,19 @@ fn points(pn: &mut Panel, v: &View) {
             pn.circle(x, moved, 3.0, rgb(0xffffff));
         }
         let strong = mask & (1 << k) != 0 || main == k + 1;
-        if strong || near {
-            pn.glow(x, y, 26.0, clear(c, 0.4));
+        let big = if strong { 11.5 } else { 9.0 };
+        if on {
+            // The lamp, its light in the field, and a thread to its note.
+            let lit = if strong || near { 1.0 } else { 0.45 };
+            pn.glow(x, y, 74.0, clear(c, 0.16 * lit));
+            pn.glow(x, y, 30.0, clear(c, 0.42 * lit));
+            pn.p.line_segment([pn.at(x, y + big), pn.at(x, v.bottom)], light::Stroke::new(1.0, clear(c, 0.30 * lit)));
         }
-        pn.circle(x, y, if strong { 10.0 } else { 8.0 }, clear(rgb(0x05070a), 0.85));
-        pn.circle(x, y, if strong { 8.5 } else { 6.5 }, if on { c } else { clear(c, 0.4) });
-        pn.text(x, y, 9.5, Al::Mid, rgb(0x0a0d12), &format!("{}", k + 1));
+        light::shadow_round(&pn.p, pn.at(x, y), big, 7.0, 0.6);
+        pn.circle(x, y, big + 1.0, rgb(0x05070a));
+        let disc = Rect::from_center_size(pn.at(x, y), Vec2::splat(2.0 * big - 1.0));
+        light::lit_box(&pn.p, disc, big, if on { c } else { between(rgb(0x05070a), c, 0.55) }, 0.14);
+        pn.text(x, y, if strong { 12.0 } else { 11.0 }, Al::Mid, rgb(0x0a0d12), &format!("{}", k + 1));
         if near {
             let what = if p.shape.has_gain() { format!("{:+.1} dB", p.gain) } else { format!("Q {:.2}", p.q) };
             let text = format!("{}   {}   {what}", hz_text(p.freq), note_name(p.freq));
@@ -642,10 +714,11 @@ fn keys(pn: &mut Panel) {
     for n in 15..=136i32 {
         let (a, b) = (edge(n as f32 - 0.5), edge(n as f32 + 0.5));
         let black = [1, 3, 6, 8, 10].contains(&n.rem_euclid(12));
-        pn.fill(a, y, b - a - 0.8, KEYS, 0.0, rgb(if black { 0x1a202b } else { 0x3a4454 }));
+        let c = rgb(if black { 0x161b25 } else { 0x3a4454 });
+        pn.grad(a, y, b - a - 0.8, KEYS, 0.0, shade(c, if black { 0.10 } else { 0.0 }), shade(c, if black { -0.2 } else { 0.10 }));
     }
     for n in (24..=132).step_by(12) {
-        pn.text(edge(n as f32 - 0.5) + 1.0, y + KEYS - 6.0, 8.5, Al::Left, rgb(0xdfe7f2), &format!("C{}", n / 12 - 1));
+        pn.text(edge(n as f32 - 0.5) + 1.0, y + KEYS - 7.0, 11.0, Al::Left, rgb(0xe9f0fa), &format!("C{}", n / 12 - 1));
     }
     for k in (0..BANDS).filter(|k| exists(pn, *k)).collect::<Vec<_>>() {
         let i = at(k, B::FREQ);
@@ -694,8 +767,9 @@ fn icon(pn: &Panel, s: usize, x: f32, y: f32, w: f32, h: f32, color: Color32) {
 }
 
 fn card(pn: &Panel, x: f32, w: f32) {
-    pn.fill(x, LOW + 10.0, w, 162.0, 7.0, pn.th.panel);
-    pn.frame(x, LOW + 10.0, w, 162.0, 7.0, 1.0, pn.th.line);
+    let r = pn.rect(x, LOW + 10.0, w, 162.0);
+    light::shadow(&pn.p, r, 7.0, 7.0, 0.5);
+    light::lit_box(&pn.p, r, 7.0, pn.th.panel, 0.05);
 }
 
 /// Shown while there is no band.
@@ -742,18 +816,18 @@ fn band(pn: &mut Panel) {
     pn.text(34.0, y + 22.0, 12.0, Al::Mid, rgb(0x0a0d12), &format!("{}", k + 1));
     let all: Vec<usize> = (0..BANDS).filter(|k| exists(pn, *k)).collect();
     let here = all.iter().position(|j| *j == k).unwrap_or(0);
-    if pn.button("<", 52.0, y + 12.0, 20.0, 20.0, false) {
+    if pn.button("<", 52.0, y + 10.0, 20.0, 24.0, false) {
         choose(pn, all[(here + all.len() - 1) % all.len()], false);
     }
-    if pn.button(">", 75.0, y + 12.0, 20.0, 20.0, false) {
+    if pn.button(">", 75.0, y + 10.0, 20.0, 24.0, false) {
         choose(pn, all[(here + 1) % all.len()], false);
     }
     crate::kit::hand::switch(pn, at(k, B::ON), 104.0, y + 22.0, "On");
     let solo = pn.probe(cell::SOLO) == k as f32 + 1.0;
-    if pn.button("Listen", 160.0, y + 12.0, 50.0, 20.0, solo) {
+    if pn.button("Listen", 160.0, y + 10.0, 50.0, 24.0, solo) {
         pn.shared.probe[cell::SOLO].set(if solo { 0.0 } else { k as f32 + 1.0 });
     }
-    if pn.button("Remove", 214.0, y + 12.0, 55.0, 20.0, false) {
+    if pn.button("Remove", 213.0, y + 10.0, 58.0, 24.0, false) {
         reset(pn, k);
         if solo {
             pn.shared.probe[cell::SOLO].set(0.0);
@@ -786,17 +860,17 @@ fn band(pn: &mut Panel) {
             named = (s, th.ink);
         }
     }
-    pn.text(147.0, y + 112.0, 10.5, Al::Mid, named.1, SHAPES[named.0]);
+    pn.text(147.0, y + 112.0, 11.0, Al::Mid, named.1, SHAPES[named.0]);
     if p.shape != Shape::FlatTilt {
         pn.pick_bare(at(k, B::SLOPE), 22.0, y + 128.0, 118.0);
     }
     for (j, short) in ["All", "L", "R", "M", "S"].into_iter().enumerate() {
-        if pn.button(short, 148.0 + j as f32 * 24.6, y + 128.0, 23.0, 22.0, p.place == j) {
+        if pn.button(short, 148.0 + j as f32 * 24.6, y + 127.0, 23.0, 24.0, p.place == j) {
             pn.set(at(k, B::PLACE), j as f32);
         }
         if pn.ui.rect_contains_pointer(pn.rect(148.0 + j as f32 * 24.6, y + 128.0, 23.0, 22.0)) {
             pn.fill(180.0, y + 104.0, 90.0, 16.0, 3.0, th.panel);
-            pn.text(268.0, y + 112.0, 10.5, Al::Right, th.ink, PLACES[j]);
+            pn.text(268.0, y + 112.0, 11.0, Al::Right, th.ink, PLACES[j]);
         }
     }
 
@@ -807,11 +881,11 @@ fn band(pn: &mut Panel) {
         let x = 344.0 + j as f32 * 114.0;
         let usable = b != B::GAIN || p.shape.has_gain();
         if usable {
-            pn.bare_knob(Knob::Arc, cap, i, x, y + 66.0, 32.0);
+            pn.bare_knob(Knob::Arc, cap, i, x, y + 65.0, 37.0);
         } else {
-            pn.ring(x, y + 66.0, 30.0, 1.0, th.line);
+            pn.ring(x, y + 65.0, 35.0, 1.0, th.line);
         }
-        pn.text(x, y + 18.0, 11.0, Al::Mid, th.dim, pn.defs[i].name);
+        pn.text(x, y + 15.0, 11.5, Al::Mid, th.dim, pn.defs[i].name);
         let value = pn.v(i);
         let text = match b {
             _ if !usable => "–".into(),
@@ -819,17 +893,17 @@ fn band(pn: &mut Panel) {
             B::GAIN => format!("{value:+.1} dB"),
             _ => format!("{value:.2}"),
         };
-        pn.text(x, y + 114.0, 15.0, Al::Mid, if usable { th.ink } else { th.dim }, &text);
+        pn.text(x, y + 115.0, 16.0, Al::Mid, if usable { th.ink } else { th.dim }, &text);
         if b == B::FREQ {
-            pn.text(x, y + 138.0, 10.5, Al::Mid, th.dim, &note_name(value));
+            pn.text(x, y + 138.0, 11.0, Al::Mid, th.dim, &note_name(value));
         }
     }
-    if p.shape.has_gain() && pn.button("Turn over", 418.0, y + 128.0, 80.0, 20.0, false) {
+    if p.shape.has_gain() && pn.button("Turn over", 418.0, y + 129.0, 80.0, 24.0, false) {
         let i = at(k, B::GAIN);
         let g = pn.v(i);
         pn.set(i, -g);
     }
-    if pn.button("Double", 532.0, y + 128.0, 80.0, 20.0, false)
+    if pn.button("Double", 532.0, y + 129.0, 80.0, 24.0, false)
         && let Some(b) = free(pn)
     {
         for j in 0..PER {
@@ -875,7 +949,7 @@ fn movement(pn: &mut Panel, k: usize, p: &Plan, c: Color32) {
             pn.text(kx, y + 72.0, 11.0, Al::Mid, c, &format!("{live:+.1}"));
         }
         pn.text(kx, y + 116.0, 13.0, Al::Mid, ink, &pn.defs[i].text(pn.v(i), pn.defs));
-        pn.text(kx, y + 138.0, 10.5, Al::Mid, th.dim, name);
+        pn.text(kx, y + 138.0, 11.0, Al::Mid, th.dim, name);
     }
     // Loudness of the band against the threshold.
     let (mx, mw) = (752.0, 130.0);
@@ -890,7 +964,7 @@ fn movement(pn: &mut Panel, k: usize, p: &Plan, c: Color32) {
     crate::kit::hand::switch(pn, at(k, B::AUTO), mx, y + 86.0, "By itself");
     if auto {
         pn.text(mx, y + 116.0, 13.0, Al::Left, ink, &if range == 0.0 { "–".into() } else { format!("{bar:.0} dB") });
-        pn.text(mx, y + 138.0, 10.5, Al::Left, th.dim, "Threshold");
+        pn.text(mx, y + 138.0, 11.0, Al::Left, th.dim, "Threshold");
     } else {
         pn.slider(at(k, B::THRESHOLD), mx, y + 118.0, mw);
     }
@@ -978,8 +1052,8 @@ fn matching(pn: &mut Panel) {
             pn.plot(gx, gy, gw, gh, DOTS, color, fill, |k| c[k]);
         }
     }
-    pn.text(gx + 10.0, gy + 13.0, 10.5, Al::Left, th.accent, "this track");
-    pn.text(gx + 74.0, gy + 13.0, 10.5, Al::Left, th.second, "the other one");
+    pn.text(gx + 10.0, gy + 13.0, 11.0, Al::Left, th.accent, "this track");
+    pn.text(gx + 74.0, gy + 13.0, 11.0, Al::Left, th.second, "the other one");
     if own.is_none() || other.is_none() {
         pn.text(
             gx + gw / 2.0,
@@ -1028,9 +1102,9 @@ fn foot(pn: &mut Panel) {
     let late = need > pn.probe(cell::TOLD) + 0.5;
     let text = if need == 0.0 { "no delay".into() } else { format!("{:.0} samples, {:.1} ms", need, need / rate * 1000.0) };
     let x = if pn.pick_of(P::PHASE) == 2 { 362.0 } else { 256.0 };
-    pn.text(x, y + if late { 6.0 } else { 12.0 }, 10.5, Al::Left, th.dim, &text);
+    pn.text(x, y + if late { 6.0 } else { 12.0 }, 11.0, Al::Left, th.dim, &text);
     if late {
-        pn.text(x, y + 19.0, 9.5, Al::Left, th.second, "restart playback to line up");
+        pn.text(x, y + 19.0, 11.0, Al::Left, th.second, "restart playback to line up");
     }
     pn.choice(P::CHARACTER, 492.0, y, 164.0, 24.0);
     pn.slider(P::SCALE, 674.0, y + 10.0, 84.0);
@@ -1040,6 +1114,6 @@ fn foot(pn: &mut Panel) {
     crate::kit::hand::switch(pn, P::Q_FOLLOWS, 990.0, y, "Q follows gain");
     crate::kit::hand::switch(pn, P::INVERT, 1106.0, y, "Invert");
     if pn.on(P::AUTO_GAIN) {
-        pn.text(904.0, y + 14.0, 9.5, Al::Left, th.dim, &format!("{:+.1} dB", pn.probe(cell::AUTO)));
+        pn.text(904.0, y + 14.0, 11.0, Al::Left, th.dim, &format!("{:+.1} dB", pn.probe(cell::AUTO)));
     }
 }

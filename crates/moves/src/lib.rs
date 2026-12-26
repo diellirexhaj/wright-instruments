@@ -4,9 +4,10 @@ use wright_core::Spec;
 
 mod kit;
 pub mod rise;
+pub mod scratch;
 
 /// Everything in this crate.
-pub const ALL: &[&Spec] = &[&rise::SPEC];
+pub const ALL: &[&Spec] = &[&rise::SPEC, &scratch::SPEC];
 
 #[cfg(test)]
 mod tests;
