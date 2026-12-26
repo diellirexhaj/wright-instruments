@@ -18,7 +18,7 @@ Compared mainly with Diva (u-he), the best known synthesizer that calculates its
 | Touch and tuning | MPE, MTS-ESP | MPE, temperaments and Scala files. No MTS-ESP |
 | Sounds | over 1200 | 170 |
 
-Processor load of the slowest sound (Poly parade): 4.5 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 11.9 %.
+Processor load of the slowest sound (Forty saws at the fair), eight held keys: 9.8 % of one core of a Ryzen 5 5500.
 
 Falls short: far fewer sounds, no duophonic mode, only two steps of quality, no MTS-ESP. The circuits were compared with calculations and not with a real machine.
 
