@@ -18,7 +18,7 @@ use crate::shape::{self, Bender, Shape};
 use codec::{Codec, Pack};
 use machine::{Deck, Setting};
 use noise::Noise;
-use std::sync::LazyLock;
+use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use wear::{Halt, Unsteady, Wear, Wobble, Worn};
 use wright_core::common::SYNC;
@@ -26,6 +26,7 @@ use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Family, Io, SLICE, Spec, Unit, Values, params};
 use wright_dsp::oversample::Oversampler;
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::{Later, Pool, Reach};
 use wright_dsp::{Pole, corner, db, glide, mix};
 
 pub const CODES: &[&str] = &["Even steps", "Telephone", "With a range", "One bit"];
@@ -258,7 +259,7 @@ pub const DIRT_NAMES: &[&str] = &{
     }
     out
 };
-static SHAPES: LazyLock<Vec<Shape>> = LazyLock::new(|| DIRT.iter().map(|d| Shape::new(d.curve)).collect());
+static SHAPES: Pool<usize, Shape> = Pool::new();
 
 const ECHO_NAMES: &[&str] =
     &["Tape, tubes", "Tape, worn out", "Cassette", "Magnetic drum", "Oil can", "Buckets", "First digital", "Telephone"];
@@ -315,6 +316,8 @@ pub const SPEC: Spec = Spec {
 struct Grit {
     fast: [Oversampler; 2],
     bend: [Bender; 2],
+    /// The curve of a kind of dirt; its size is one more than its place in the list.
+    shape: Later<Arc<Shape>>,
     kind: usize,
     split: [[Pole; 2]; 2],
     bands: [Band; 3],
@@ -323,7 +326,7 @@ struct Grit {
 }
 
 struct Little {
-    ring: [Ring; 2],
+    ring: Reach<[Ring; 2]>,
     stage: Stage,
     time: f32,
     tone: [Pole; 2],
@@ -361,11 +364,11 @@ struct Tape {
 
 impl Tape {
     fn new(rate: f32) -> Self {
-        LazyLock::force(&SHAPES);
         let fast = || Oversampler::new(rate as f64, SLICE);
         let grit = Grit {
             fast: [fast(), fast()],
             bend: Default::default(),
+            shape: Later::new(|size| SHAPES.get(size - 1, || Shape::new(DIRT[size - 1].curve))),
             kind: usize::MAX,
             split: Default::default(),
             bands: Default::default(),
@@ -374,7 +377,6 @@ impl Tape {
         };
         let deck = Deck::new(rate);
         let (a, b) = (grit.fast[0].latency(), deck.late());
-        let ring = || Ring::new((2.2 * rate) as usize);
         let mut curve = [0.0; POINTS];
         curve.copy_from_slice(&first_curve());
         Self {
@@ -397,7 +399,13 @@ impl Tape {
             deck,
             worn: Worn::new(rate),
             codec: Codec::new(rate),
-            echo: Little { ring: [ring(), ring()], stage: Stage::new(6), time: 0.0, tone: Default::default(), limit: (0.0, 1.0) },
+            echo: Little {
+                ring: Reach::new((2.2 * rate) as usize),
+                stage: Stage::new(6),
+                time: 0.0,
+                tone: Default::default(),
+                limit: (0.0, 1.0),
+            },
             space: Box::new(Space::new(rate)),
             pads: [Pad::new(a), Pad::new(b)],
             dry: Pad::new(a + b),
@@ -433,8 +441,11 @@ impl Tape {
 impl Grit {
     fn run(&mut self, v: &Values, more: f32, l: &mut [f32], r: &mut [f32], rate: f32) {
         let n = l.len();
-        let kind = v.pick(P::D_KIND).min(DIRT.len() - 1);
-        let (d, s) = (&DIRT[kind], &SHAPES[kind]);
+        self.shape.need(v.pick(P::D_KIND).min(DIRT.len() - 1) + 1);
+        // Until the curve of a new kind is there, the old one goes on.
+        let Some(s) = self.shape.peek() else { return };
+        let kind = self.shape.size() - 1;
+        let d = &DIRT[kind];
         if kind != self.kind {
             self.kind = kind;
             self.bend.iter_mut().for_each(|b| b.settle(s));
@@ -503,7 +514,9 @@ impl Little {
             self.time = goal;
         }
         let mut wet = [[0f32; SLICE]; 2];
-        for (w, ring) in wet.iter_mut().zip(&self.ring) {
+        // A little more, so that a longer one is there before the head gets that far.
+        self.ring.need(goal.max(from) as usize + 1000);
+        for (w, ring) in wet.iter_mut().zip(self.ring.peek().into_iter().flatten()) {
             ring.bend(from, self.time, &mut w[..n]);
         }
         let name = ECHO_FROM[v.pick(P::E_KIND).min(ECHO_FROM.len() - 1)];
@@ -526,13 +539,16 @@ impl Little {
         let was = self.limit.1;
         self.limit.1 = (1.2 / self.limit.0.max(1e-6)).min(1.0);
         let wet = v[P::E_MIX] * 1.6 * more.min(1.5);
-        for (ring, (y, x)) in self.ring.iter_mut().zip([(a, l), (b, r)]) {
+        let mut rings = self.ring.get().map(|r| r.iter_mut());
+        for (y, x) in [(a, l), (b, r)] {
             let mut next = [0f32; SLICE];
             for i in 0..n {
                 next[i] = (x[i] + y[i] * back) * mix(was, self.limit.1, i as f32 / n as f32);
                 x[i] += y[i] * wet;
             }
-            ring.push(&next[..n]);
+            if let Some(ring) = rings.as_mut().and_then(Iterator::next) {
+                ring.push(&next[..n]);
+            }
         }
     }
 }
@@ -544,7 +560,7 @@ impl Engine for Tape {
 
     fn event(&mut self, e: Event, _v: &Values, _ctx: &mut Ctx) {
         if e == Event::Panic {
-            self.echo.ring.iter_mut().for_each(Ring::clear);
+            self.echo.ring.clear();
             self.space.clear();
         }
     }
@@ -612,6 +628,14 @@ impl Engine for Tape {
                 if let Some(k) = pad {
                     self.pads[k].run(io.l, io.r);
                 }
+                match part {
+                    1 => self.wobble.rest(),
+                    2 => self.grit.shape.rest(),
+                    5 => self.worn.rest(),
+                    7 => self.echo.ring.rest(),
+                    8 => self.space.rest(),
+                    _ => {}
+                }
                 continue;
             }
             if from == 0.0 {
@@ -620,7 +644,7 @@ impl Engine for Tape {
                     1 => self.wobble.clear(),
                     5 => self.worn.clear(),
                     6 => self.codec.clear(),
-                    7 => self.echo.ring.iter_mut().for_each(Ring::clear),
+                    7 => self.echo.ring.clear(),
                     8 => self.space.clear(),
                     _ => {}
                 }
@@ -768,6 +792,7 @@ impl Tape {
                     dull: pct(P::M_DULL),
                     skew: pct(P::M_SKEW),
                     print: pct(P::M_PRINT),
+                    prints: v[P::M_PRINT] > 0.0,
                 };
                 let left = self.worn.run(&w, l, r, rate);
                 ctx.probe(35, left);

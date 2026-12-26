@@ -124,7 +124,7 @@ fn table_of(pn: &mut Panel, k: usize) -> Arc<Table> {
     {
         return t;
     }
-    let t = table::get(which, k, pn.shared);
+    let t = table::get(which as f32, k, pn.shared);
     pn.ui.data_mut(|d| d.insert_temp(id, (mark, t.clone())));
     t
 }
@@ -182,9 +182,9 @@ fn mountains(pn: &Panel, t: &Table, place: f32, bends: [(usize, f32); 2], x: f32
     let read = |z: f32, p: f32| {
         let f = z * (t.frames - 1) as f32;
         let i = (f as usize).min(t.frames - 1);
-        let (a, b) = (t.wave(i, 2), t.wave((i + 1).min(t.frames - 1), 2));
         let j = ((p * SIZE as f32) as usize).min(SIZE);
-        a[j] + (b[j] - a[j]) * f.fract()
+        let (a, b) = (t.at(i, 2, j), t.at((i + 1).min(t.frames - 1), 2, j));
+        a + (b - a) * f.fract()
     };
     let glass = shade(pn.th.glass, -0.1);
     let row = |z: f32, bright: bool| {

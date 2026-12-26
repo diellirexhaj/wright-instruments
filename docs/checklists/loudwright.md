@@ -21,7 +21,7 @@ Rivals: iZotope Insight 2 (https://www.izotope.com/en/products/insight/features)
 | Changes single instruments in a finished mix | Stem EQ, Master Rebalance (Ozone) | no |
 | Repairs limited music | Unlimiter (Ozone) | no |
 | Resizable layout with chosen meters | yes (Insight) | one window with four screens |
-| Presets | many | 30 |
+| Presets | many | 60 |
 
 ## Where it falls short
 

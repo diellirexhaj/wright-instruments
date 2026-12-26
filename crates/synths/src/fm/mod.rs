@@ -18,6 +18,7 @@ use crate::kit::over::MOST;
 use crate::kit::synth::{Basics, Layout, Moment, Synth, Voice, show, sources, src};
 use crate::kit::{frac, join, rows, start, total};
 use op::{Env, Hiss, NOISE, PitchEnv, Scaling, Tables, Way, sine};
+use std::sync::Arc;
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Shared, Spec, params};
 use wright_dsp::{Rng, pan};
@@ -231,7 +232,7 @@ pub const SPEC: Spec = Spec {
 };
 
 pub struct Data {
-    tables: Tables,
+    tables: Arc<Tables>,
     corners: morph::Corners,
 }
 
@@ -766,7 +767,7 @@ impl Voice for One {
     const PLACE: Option<[usize; 2]> = Some([P::MX as usize, P::MY as usize]);
 
     fn data(_: f32) -> Data {
-        Data { tables: Tables::new(), corners: morph::Corners::new() }
+        Data { tables: Tables::shared(), corners: morph::Corners::new() }
     }
 
     fn new(rate: f32, _: usize) -> Self {
@@ -791,6 +792,10 @@ impl Voice for One {
             waits: false,
             hissed: Box::new([[[0.0; MOST]; OPS]; COPIES]),
         }
+    }
+
+    fn ready(&mut self, x: &[f32]) {
+        self.filter.ready(if x[P::FILTER as usize] > 0.5 { x[P::KIND as usize] as usize } else { 0 });
     }
 
     fn begin(&mut self, b: &Basics, _: &Data, fresh: bool, rng: &mut Rng) {

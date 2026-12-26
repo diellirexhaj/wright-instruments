@@ -3,6 +3,7 @@
 
 use std::sync::LazyLock;
 use wright_core::{Preset, SLICE};
+use wright_dsp::store::{Long, Reach};
 use wright_dsp::{db, glide, to_db};
 
 const TAPS: usize = 8;
@@ -123,6 +124,38 @@ impl Ring {
     }
 }
 
+impl Long for Ring {
+    const SPARE: usize = 2 * SPARE;
+
+    fn with(samples: usize) -> Self {
+        Self::new(samples)
+    }
+
+    fn follow(&mut self, old: &Self) {
+        let (from, room) = (old.mask + 1, self.mask + 1);
+        let mut left = from.min(room);
+        while left > 0 {
+            let (i, j) = (old.at.wrapping_sub(left) & old.mask, self.at.wrapping_sub(left) & self.mask);
+            let n = left.min(from - i).min(room - j);
+            self.data[j..j + n].copy_from_slice(&old.data[i..i + n]);
+            left -= n;
+        }
+        if room > from {
+            // Where the old one ends there is silence now, so its oldest samples come up slowly.
+            let fade = (from / 8).min(512);
+            for k in 0..fade {
+                let j = self.at.wrapping_sub(from - k) & self.mask;
+                self.data[j] *= k as f32 / fade as f32;
+            }
+        }
+        self.data.copy_within(..SPARE, room);
+    }
+
+    fn clear(&mut self) {
+        Ring::clear(self);
+    }
+}
+
 /// A length that follows its goal without jumps.
 #[derive(Clone, Copy, Debug)]
 pub struct Slide {
@@ -148,20 +181,32 @@ impl Slide {
     }
 }
 
-/// An all-pass that smears without colouring, for slices.
-#[derive(Clone, Debug)]
+/// An all-pass that smears without colouring, for slices. It takes memory for the length that it
+/// has now.
 pub struct Blur {
-    ring: Ring,
+    ring: Reach<Ring>,
     pub len: Slide,
 }
 
 impl Blur {
     pub fn new(longest: usize) -> Self {
-        Self { ring: Ring::new(longest + 64), len: Slide::new(longest as f32) }
+        Self { ring: Reach::new(longest + 64), len: Slide::new(longest as f32) }
     }
 
     pub fn clear(&mut self) {
         self.ring.clear();
+    }
+
+    /// It is not used in this slice.
+    #[inline]
+    pub fn rest(&mut self) {
+        self.ring.rest();
+    }
+
+    /// Nothing comes in now, but it may at any moment, and then it will be so long.
+    #[inline]
+    pub fn keep(&mut self, len: f32) {
+        self.ring.need(len as usize + 3 * SLICE);
     }
 
     /// `sway` moves the length: its value at the start and at the end of the slice.
@@ -169,15 +214,21 @@ impl Blur {
     pub fn run(&mut self, x: &mut [f32], g: f32, sway: (f32, f32)) {
         let n = x.len();
         let low = n as f32 + 6.0;
+        let far = self.len.now.max(self.len.goal) + sway.0.max(sway.1);
         let (a, b) = self.len.step(n, 0.1);
+        let Some(ring) = self.ring.need(far as usize + 3 * SLICE) else {
+            // The same as with an empty one.
+            x.iter_mut().for_each(|x| *x *= g);
+            return;
+        };
         let mut old = [0f32; SLICE];
-        self.ring.bend((a + sway.0).max(low), (b + sway.1).max(low), &mut old[..n]);
+        ring.bend((a + sway.0).max(low), (b + sway.1).max(low), &mut old[..n]);
         let mut new = [0f32; SLICE];
         for i in 0..n {
             new[i] = x[i] - g * old[i];
             x[i] = old[i] + g * new[i];
         }
-        self.ring.push(&new[..n]);
+        ring.push(&new[..n]);
     }
 }
 
@@ -412,6 +463,32 @@ pub fn seconds(free: f32, sync: usize, tempo: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ring_keeps_its_sound_when_it_grows_and_shrinks() {
+        let mut ring: Reach<Ring> = Reach::new(60_000);
+        let mut count = 0f32;
+        let mut play = |ring: &mut Reach<Ring>, room: usize, slices: usize| {
+            for _ in 0..slices {
+                let r = ring.need(room).expect("it is there at once");
+                let x: [f32; SLICE] = std::array::from_fn(|k| count + k as f32 + 1.0);
+                r.push(&x);
+                count += SLICE as f32;
+            }
+            // Every place still holds what was written there.
+            let r = ring.need(room).expect("it is there");
+            let mut out = [0f32; SLICE];
+            for back in [SLICE, 700, 1500] {
+                r.read(back, &mut out);
+                assert_eq!(out[0], count - back as f32 + 1.0, "{room} {back}");
+            }
+        };
+        play(&mut ring, 1900, 200);
+        play(&mut ring, 30_000, 0);
+        play(&mut ring, 30_000, 900);
+        play(&mut ring, 1900, 7000);
+        assert!(ring.peek().is_some_and(|r| r.longest() < 8000));
+    }
 
     #[test]
     fn reading_between_samples_keeps_the_treble() {

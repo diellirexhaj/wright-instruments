@@ -20,6 +20,7 @@ use wright_core::face::*;
 use wright_core::{Ctx, Curve as Taper, Def, Engine, Event, Family, Io, SLICE as MOST, Shared, Spec, Unit, Values, params};
 use wright_dsp::delay::Line;
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::Reach;
 use wright_dsp::{Pole, corner, glide, mix, soft};
 
 pub const NOTES: &[&str] = &["Do nothing", "Pick a scene", "While held", "From its start"];
@@ -225,6 +226,9 @@ struct Setup {
     thin: f32,
 }
 
+/// Samples that the tape keeps at least.
+const LEAST: usize = 4000;
+
 struct Glitch {
     rate: f32,
     chain: Chain,
@@ -235,6 +239,10 @@ struct Glitch {
     dry: [[f32; 2]; 2 * AHEAD],
     dry_at: usize,
     tape: Tape,
+    /// How many steps the longest block of each lane looks back, as it is drawn and at most.
+    far: [(f64, f64); TIMES],
+    /// Whether a lane has a block in any scene.
+    used: [bool; LANES],
     heads: Heads,
     bend: Bend,
     scenes: Vec<[f32; TABLE]>,
@@ -266,7 +274,10 @@ struct Glitch {
     blend: Blend,
     swirl_kind: usize,
     turns: f64,
-    lines: [Line; 2],
+    /// Of the echo, as long as it rings.
+    lines: Reach<[Line; 2]>,
+    /// For how many samples nothing has gone into the echo or come out of it.
+    quiet: f32,
     tone: [Pole; 2],
     thin: [Pole; 2],
     echo: f32,
@@ -286,7 +297,9 @@ impl Glitch {
             dip: 1.0,
             dry: [[0.0; 2]; 2 * AHEAD],
             dry_at: 0,
-            tape: Tape::new(20.0, rate),
+            tape: Tape::new(LEAST),
+            far: [(0.0, 0.0); TIMES],
+            used: [false; LANES],
             heads: Heads::default(),
             bend: Bend::new(rate),
             scenes: vec![[0.0; TABLE]; SCENES],
@@ -316,7 +329,8 @@ impl Glitch {
             blend: Blend::default(),
             swirl_kind: 0,
             turns: 0.0,
-            lines: [Line::new((4.1 * rate) as usize), Line::new((4.1 * rate) as usize)],
+            lines: Reach::new((4.1 * rate) as usize),
+            quiet: 0.0,
             tone: Default::default(),
             thin: Default::default(),
             echo: 0.0,
@@ -354,6 +368,29 @@ impl Glitch {
             return;
         }
         self.wanted = Chain::read(&order);
+        self.far = std::array::from_fn(|lane| {
+            let mut far = (0f64, 0f64);
+            for scene in &self.scenes {
+                for (step, x) in scene[lane * STEPS..(lane + 1) * STEPS].iter().enumerate() {
+                    if *x < 1.0 {
+                        continue;
+                    }
+                    // One more, because swing makes some steps longer.
+                    let len = grid::block(scene, lane, step, STEPS).map_or(1, |b| b.steps) as f64 + 1.0;
+                    let k = grid::index((x - 1.0).clamp(0.0, 1.0), 10);
+                    let (drawn, most) = match lane {
+                        SLICE => (BACK[k], BACK[9]),
+                        REVERSE => (2.0 * len, 2.0 * len),
+                        TAPE => (2.5 * len, 2.5 * len),
+                        SPEED => (len * (SPEEDS[k] - 1.0).max(1.0 - SPEEDS[k]), len * (SPEEDS[9] - 1.0)),
+                        _ => (len, len),
+                    };
+                    far = (far.0.max(drawn), far.1.max(most));
+                }
+            }
+            far
+        });
+        self.used = std::array::from_fn(|lane| self.scenes.iter().any(|s| s[lane * STEPS..(lane + 1) * STEPS].iter().any(|x| *x >= 1.0)));
         self.seen = changed;
         self.track.known = false;
         self.early.known = false;
@@ -496,7 +533,7 @@ impl Engine for Glitch {
                 self.bend.clear();
                 self.cells.iter_mut().for_each(Cell::clear);
                 self.swirl.iter_mut().for_each(Machine::clear);
-                self.lines.iter_mut().for_each(Line::clear);
+                self.lines.clear();
                 self.space.clear();
                 self.ringing = 0.0;
             }
@@ -567,6 +604,15 @@ impl Engine for Glitch {
             thin: corner(60.0 + 240.0 * v[P::EC_TONE], rate),
         };
         let plan = self.plan(v);
+        let mut far = 0f64;
+        for (lane, (drawn, most)) in self.far.into_iter().enumerate().filter(|(lane, f)| plan.on[*lane] && f.1 > 0.0) {
+            let steps = if plan.stray > 0.0 { most } else { drawn };
+            let here =
+                if lane == SCRATCH { QUARTERS[v.pick(P::SC_REACH).clamp(1, 23)] * quarter } else { steps * plan.raster.unit * quarter };
+            far = far.max(here);
+        }
+        // The old head goes on for as long as it fades out.
+        self.tape.need((far + (v[P::FADE] * rate) as f64) as usize + LEAST);
         let w = self.listen(n, v, ctx, &plan, &s);
 
         let mut x = [[0f32; MOST]; 2];
@@ -859,11 +905,19 @@ impl Glitch {
             ECHO => {
                 let feed = v[P::EC_FEED] * 0.97;
                 let ping = v.on(P::EC_PING);
+                // The lines are there while a block could throw something in, and until it is gone.
+                if self.used[ECHO] && v.on(P::ON0 as usize + ECHO) || self.quiet <= s.echo.max(self.echo) + n as f32 {
+                    self.lines.need(s.echo.max(self.echo) as usize + 8);
+                } else {
+                    self.lines.rest();
+                }
+                let Some(lines) = self.lines.get() else { return };
+                let mut loudest = 0f32;
                 for k in 0..n {
                     let y = [from[0][k], from[1][k]];
                     let send = level[k] * value[k] * w.dip[k];
                     self.echo += (s.echo - self.echo) * 0.0003;
-                    let back = [self.lines[0].read(self.echo - 1.0), self.lines[1].read(self.echo - 1.0)];
+                    let back = [lines[0].read(self.echo - 1.0), lines[1].read(self.echo - 1.0)];
                     let round = [
                         self.thin[0].high(self.tone[0].low(back[0], s.bright), s.thin),
                         self.thin[1].high(self.tone[1].low(back[1], s.bright), s.thin),
@@ -875,18 +929,16 @@ impl Glitch {
                     } else {
                         [y[0] * send + round[0] * feed, y[1] * send + round[1] * feed]
                     };
-                    for (line, x) in self.lines.iter_mut().zip(into) {
+                    for (line, x) in lines.iter_mut().zip(into) {
+                        loudest = loudest.max(x.abs());
                         line.push(soft(x * 0.5) * 2.0);
                     }
                     l[k] += round[0] * v[P::EC_MIX];
                     r[k] += round[1] * v[P::EC_MIX];
                 }
+                self.quiet = if loudest > 1e-6 { 0.0 } else { self.quiet + n as f32 };
             }
             _ => {
-                if self.ringing <= 0.0 {
-                    return;
-                }
-                self.ringing -= n as f32 / self.rate;
                 let room = Room {
                     size: 0.2 + 1.6 * v[P::RO_SIZE],
                     decay: v[P::RO_TIME],
@@ -894,6 +946,15 @@ impl Glitch {
                     low: 160.0,
                     ..Room::default()
                 };
+                if self.ringing <= 0.0 {
+                    if self.used[ROOM] && v.on(P::ON0 as usize + ROOM) {
+                        self.space.keep(&room);
+                    } else {
+                        self.space.rest();
+                    }
+                    return;
+                }
+                self.ringing -= n as f32 / self.rate;
                 let (mut a, mut b) = ([0f32; MOST], [0f32; MOST]);
                 for k in 0..n {
                     let send = level[k] * value[k] * w.dip[k];

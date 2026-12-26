@@ -30,8 +30,16 @@ pub enum Page {
 #[derive(Clone, PartialEq, Default)]
 struct Snap {
     norms: Vec<f32>,
-    arrays: BTreeMap<String, Vec<f32>>,
+    /// Shared by all steps of the history between which no table has changed.
+    arrays: Arc<BTreeMap<String, Vec<f32>>>,
     name: String,
+}
+
+/// A sound in the list. The rest of it is only fetched when it is loaded.
+struct Card {
+    bank: Arc<str>,
+    name: String,
+    own: bool,
 }
 
 pub struct Window {
@@ -41,7 +49,7 @@ pub struct Window {
     mem: Memory,
     pub page: Page,
     pub browsing: bool,
-    presets: Vec<Preset>,
+    presets: Vec<Card>,
     favourites: BTreeSet<String>,
     bank: String,
     search: String,
@@ -88,8 +96,24 @@ impl Window {
     }
 
     fn reload(&mut self) {
-        self.presets = (self.spec.presets)();
-        self.presets.extend(preset::own(self.spec.id, &self.defs));
+        let all = (self.spec.presets)().into_iter().chain(preset::own(self.spec.id, &self.defs));
+        let mut cards: Vec<Card> = Vec::new();
+        for p in all {
+            // Neighbours are nearly always in the same bank.
+            let bank = cards.iter().rev().map(|c| &c.bank).find(|b| ***b == *p.bank).cloned().unwrap_or_else(|| p.bank.as_str().into());
+            cards.push(Card { bank, name: p.name, own: p.own });
+        }
+        cards.shrink_to_fit();
+        self.presets = cards;
+    }
+
+    /// The whole sound with this place in the list.
+    fn fetch(&self, k: usize) -> Option<Preset> {
+        let card = self.presets.get(k)?;
+        if card.own {
+            return preset::own(self.spec.id, &self.defs).into_iter().find(|p| p.name == card.name);
+        }
+        (self.spec.presets)().into_iter().nth(k)
     }
 
     /// Logical size of the whole window.
@@ -102,7 +126,8 @@ impl Window {
     }
 
     fn snap(&self, link: &dyn Link) -> Snap {
-        Snap { norms: (0..self.defs.len()).map(|i| link.norm(i)).collect(), arrays: self.shared.arrays(), name: self.shared.name() }
+        let arrays = if self.shared.same(&self.last.arrays) { self.last.arrays.clone() } else { Arc::new(self.shared.arrays()) };
+        Snap { norms: (0..self.defs.len()).map(|i| link.norm(i)).collect(), arrays, name: self.shared.name() }
     }
 
     fn restore(&mut self, link: &mut dyn Link, s: &Snap, personal: bool) {
@@ -116,7 +141,7 @@ impl Window {
                 self.shared.over[i].set(f32::NAN);
             }
         }
-        let mut arrays = s.arrays.clone();
+        let mut arrays = (*s.arrays).clone();
         if !personal {
             // Controllers and scales belong to the player.
             for (k, v) in self.shared.arrays() {
@@ -135,7 +160,7 @@ impl Window {
         for (i, v) in &p.values {
             norms[*i] = self.defs[*i].norm(*v, n);
         }
-        let s = Snap { norms, arrays: p.arrays.clone(), name: p.name.clone() };
+        let s = Snap { norms, arrays: Arc::new(p.arrays.clone()), name: p.name.clone() };
         self.restore(link, &s, false);
         self.mem.touched = true;
     }
@@ -148,8 +173,9 @@ impl Window {
         let name = self.shared.name();
         let at = shown.iter().position(|k| self.presets[*k].name == name);
         let to = at.map_or(0, |a| (a as i32 + by).rem_euclid(shown.len() as i32) as usize);
-        let p = self.presets[shown[to]].clone();
-        self.load(link, &p);
+        if let Some(p) = self.fetch(shown[to]) {
+            self.load(link, &p);
+        }
     }
 
     /// Sounds that match the bank and the search.
@@ -162,7 +188,7 @@ impl Window {
                 let bank = match self.bank.as_str() {
                     "" => true,
                     "♥" => self.favourites.contains(&p.name),
-                    b => p.bank == b,
+                    b => *p.bank == *b,
                 };
                 bank && words.iter().all(|w| text.contains(w))
             })
@@ -170,6 +196,7 @@ impl Window {
     }
 
     pub fn show(&mut self, ui: &mut Ui, link: &mut dyn Link) {
+        self.shared.look();
         if !self.started {
             self.started = true;
             self.last = self.snap(link);
@@ -527,8 +554,8 @@ impl Window {
         pn.fill(0.0, HEAD, w, h, 0.0, clear(bar, 0.93));
         let mut banks: Vec<String> = Vec::new();
         for p in &self.presets {
-            if !banks.contains(&p.bank) {
-                banks.push(p.bank.clone());
+            if !banks.iter().any(|b| **b == *p.bank) {
+                banks.push(p.bank.to_string());
             }
         }
         let left = 178.0;
@@ -540,7 +567,7 @@ impl Window {
             ("♥".into(), "Favourites".into(), self.presets.iter().filter(|p| self.favourites.contains(&p.name)).count()),
         ]
         .into_iter()
-        .chain(banks.iter().map(|b| (b.clone(), b.clone(), self.presets.iter().filter(|p| p.bank == *b).count())))
+        .chain(banks.iter().map(|b| (b.clone(), b.clone(), self.presets.iter().filter(|p| *p.bank == **b).count())))
         {
             let r = pn
                 .touch(("bank", key.as_str()), pn.rect(0.0, y - step / 2.0, left, step), Sense::click())
@@ -695,7 +722,7 @@ impl Window {
                 let all: Vec<_> = self.favourites.iter().map(String::as_str).collect();
                 preset::set_setting(&format!("favourites.{}", self.spec.id), &all.join("|"));
             } else if r.clicked() {
-                load = Some(p.clone());
+                load = Some(*index);
             }
         }
         if shown.is_empty() {
@@ -713,7 +740,7 @@ impl Window {
             let part = area_h / (rows as f32 * row);
             pn.fill(w - 7.0, list_top + (area_h * (1.0 - part)) * scroll / most, 4.0, area_h * part, 2.0, clear(th.ink, 0.25));
         }
-        if let Some(p) = load {
+        if let Some(p) = load.and_then(|k| self.fetch(k)) {
             self.load(pn.link, &p);
             pn.mem.touched = true;
         }

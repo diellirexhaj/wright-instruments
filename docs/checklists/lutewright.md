@@ -18,7 +18,7 @@ There is no single paid rival. It is compared with what such libraries offer: a 
 | Body noises | Recorded | Stroke of the plectrum on the skin, scratch, the finger that slides or lands; **no** talking or breathing |
 | Microphones | Two or three positions | 6 places, distance, width, room |
 | Movement | Depends on the player | 2 LFOs, 4 macros, matrix with 6 places, MPE |
-| Sounds | 23 in the sitar library | 69 |
+| Sounds | 23 in the sitar library | 116 |
 
 ## Where it falls short
 

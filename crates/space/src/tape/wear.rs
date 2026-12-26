@@ -3,6 +3,7 @@
 use crate::kit::{Drift, Ring};
 use wright_core::SLICE;
 use wright_dsp::osc::sine;
+use wright_dsp::store::Reach;
 use wright_dsp::{Pole, Rng, corner, db, mix};
 
 /// Samples to each side that a swing of `cents` at `freq` needs.
@@ -12,7 +13,7 @@ pub fn reach(cents: f32, freq: f32, rate: f32) -> f32 {
 
 /// Speed that is not steady.
 pub struct Wobble {
-    ring: [Ring; 2],
+    ring: Reach<[Ring; 2]>,
     wow: f32,
     flutter: f32,
     chance: [Drift; 4],
@@ -31,8 +32,7 @@ pub struct Unsteady {
 
 impl Wobble {
     pub fn new(rate: f32) -> Self {
-        let ring = || Ring::new((0.35 * rate) as usize);
-        Self { ring: [ring(), ring()], wow: 0.0, flutter: 0.0, chance: [31, 32, 33, 34].map(Drift::new), last: [0.0; 2] }
+        Self { ring: Reach::new((0.35 * rate) as usize), wow: 0.0, flutter: 0.0, chance: [31, 32, 33, 34].map(Drift::new), last: [0.0; 2] }
     }
 
     /// Returns how far the left channel is off now, in seconds, for the picture.
@@ -48,6 +48,9 @@ impl Wobble {
         let c: [f32; 4] = std::array::from_fn(|k| self.chance[k].step(steps[k % 2] * now));
         let middle = far[0].max(wide[0] * u.chance) + far[1].max(wide[1] * u.chance) + SLICE as f32 + 12.0;
         let mut off = 0.0;
+        // The tape swings as far to one side as to the other.
+        let room = (2.0 * middle).max(self.last[0]).max(self.last[1]) as usize + 6 * SLICE;
+        let Some(rings) = self.ring.need(room) else { return off };
         for (ear, x) in [l, r].into_iter().enumerate() {
             let p = ear as f32 * 0.25 * u.apart;
             let lone = if ear == 0 { 0.0 } else { u.apart };
@@ -59,9 +62,9 @@ impl Wobble {
             }
             // Knobs that are turned must not tear the tape.
             let new = self.last[ear] + (goal - self.last[ear]).clamp(-0.5 * n as f32, 0.5 * n as f32);
-            self.ring[ear].push(x);
+            rings[ear].push(x);
             // The slice was just written, so the delay counts from its end.
-            self.ring[ear].bend(self.last[ear] + n as f32, new + n as f32, x);
+            rings[ear].bend(self.last[ear] + n as f32, new + n as f32, x);
             self.last[ear] = new;
             if ear == 0 {
                 off = (new - middle) / rate;
@@ -71,13 +74,18 @@ impl Wobble {
     }
 
     pub fn clear(&mut self) {
-        self.ring.iter_mut().for_each(Ring::clear);
+        self.ring.clear();
+    }
+
+    /// It is switched off.
+    pub fn rest(&mut self) {
+        self.ring.rest();
     }
 }
 
 /// A tape that has lost some of its coat.
 pub struct Worn {
-    ring: [Ring; 2],
+    ring: Reach<[Ring; 2]>,
     rng: Rng,
     /// The hole that passes now: place 0 to 1, length in s, depth, side.
     hole: (f32, f32, f32, f32),
@@ -99,15 +107,15 @@ pub struct Wear {
     pub dull: f32,
     /// Crooked head: left and right come at different times.
     pub skew: f32,
-    /// The layer below shines through.
+    /// The layer below shines through, and whether it ever may with this setting.
     pub print: f32,
+    pub prints: bool,
 }
 
 impl Worn {
     pub fn new(rate: f32) -> Self {
-        let ring = || Ring::new((1.3 * rate) as usize);
         Self {
-            ring: [ring(), ring()],
+            ring: Reach::new((1.3 * rate) as usize),
             rng: Rng::new(5),
             hole: (1.0, 0.1, 0.0, 0.0),
             ripple: [Drift::new(51), Drift::new(52)],
@@ -120,7 +128,12 @@ impl Worn {
     }
 
     pub fn clear(&mut self) {
-        self.ring.iter_mut().for_each(Ring::clear);
+        self.ring.clear();
+    }
+
+    /// It is switched off.
+    pub fn rest(&mut self) {
+        self.ring.rest();
     }
 
     /// Returns how much is left at the head, for the picture.
@@ -141,9 +154,11 @@ impl Worn {
             self.hole.0 += now / self.hole.1.max(0.004);
         }
         let shape = if self.hole.0 < 1.0 { (0.5 - 0.5 * (std::f32::consts::TAU * self.hole.0).cos()).sqrt() } else { 0.0 };
-        self.ring[0].push(l);
-        self.ring[1].push(r);
         let crooked = w.skew * self.skew.step(0.6 * now) * 0.0009 * rate;
+        let far = if w.prints { old } else { (0.0009 * rate) as usize };
+        let Some(rings) = self.ring.need(far + 6 * SLICE) else { return 0.0 };
+        rings[0].push(l);
+        rings[1].push(r);
         let mut left = 0.0;
         for (ear, x) in [l, r].into_iter().enumerate() {
             // Both channels lie on the same tape, but a hole is seldom as wide as both.
@@ -154,9 +169,9 @@ impl Worn {
             let from = self.shift[ear];
             self.shift[ear] = shift;
             if from > 0.0 || shift > 0.0 {
-                self.ring[ear].bend(least + n as f32 + from, least + n as f32 + shift, x);
+                rings[ear].bend(least + n as f32 + from, least + n as f32 + shift, x);
             } else {
-                self.ring[ear].read(least as usize + n, x);
+                rings[ear].read(least as usize + n, x);
             }
             let top = 20_000.0 * (1.0 - 0.96 * w.dull) * (1.0 - 0.94 * lost).max(0.03);
             let c = corner(top, rate);
@@ -174,7 +189,7 @@ impl Worn {
             if w.print > 0.005 {
                 // One turn of the reel later, quiet and without treble.
                 let mut turn = [0f32; SLICE];
-                self.ring[ear].read(old, &mut turn[..n]);
+                rings[ear].read(old, &mut turn[..n]);
                 let (c, g) = (corner(2400.0, rate), db(-44.0 + 30.0 * w.print));
                 for (v, y) in x.iter_mut().zip(&turn) {
                     *v += self.print[ear].low(*y, c) * g;
@@ -187,7 +202,7 @@ impl Worn {
 
 /// How a tape comes to a stand and starts again.
 pub struct Halt {
-    ring: [Ring; 2],
+    ring: Reach<[Ring; 2]>,
     speed: f32,
     /// 0 to 1 on the way down or up.
     way: f32,
@@ -209,8 +224,15 @@ enum State {
 
 impl Halt {
     pub fn new(rate: f32) -> Self {
-        let ring = || Ring::new((10.0 * rate) as usize);
-        Self { ring: [ring(), ring()], speed: 1.0, way: 0.0, behind: 8.0, fade: 0.0, state: State::Runs, tone: Default::default() }
+        Self {
+            ring: Reach::new((10.0 * rate) as usize),
+            speed: 1.0,
+            way: 0.0,
+            behind: 8.0,
+            fade: 0.0,
+            state: State::Runs,
+            tone: Default::default(),
+        }
     }
 
     /// Speed of the tape, 1 when it runs.
@@ -221,9 +243,15 @@ impl Halt {
     /// `bend` says whether the motor gives up at once (-1) or at the end (1).
     pub fn run(&mut self, stop: bool, times: (f32, f32), bend: f32, l: &mut [f32], r: &mut [f32], rate: f32) {
         let n = l.len();
-        self.ring[0].push(l);
-        self.ring[1].push(r);
-        if self.state == State::Runs && !stop {
+        // A tape that stops falls back from the present, always slower than the present goes on, so
+        // it needs no more than it will read in the next moment.
+        let runs = self.state == State::Runs && !stop;
+        let far = if runs || self.state == State::Stands { 0.0 } else { self.behind + 4000.0 };
+        if let Some(rings) = self.ring.need(far as usize + 4 * SLICE) {
+            rings[0].push(l);
+            rings[1].push(r);
+        }
+        if runs {
             return;
         }
         let k = (1.6 * -bend).exp2();
@@ -282,11 +310,13 @@ impl Halt {
                 self.fade = (self.fade - now / 0.04).max(0.0);
                 if self.fade == 0.0 {
                     self.state = State::Runs;
+                    self.behind = 8.0;
                 }
             }
             State::Runs => {}
         }
-        let most = self.ring[0].longest() as f32 - 2.0 * SLICE as f32;
+        let Some(rings) = self.ring.peek() else { return };
+        let most = rings[0].longest() as f32 - 2.0 * SLICE as f32;
         let from = self.behind;
         self.behind = (from + (1.0 - 0.5 * (was + self.speed)) * n as f32).min(most);
         // A slow tape gives less, and hardly any treble.
@@ -294,7 +324,7 @@ impl Halt {
         let c = corner(20_000.0 * self.speed.max(0.01).powf(0.8), rate);
         for (ear, x) in [l, r].into_iter().enumerate() {
             let mut old = [0f32; SLICE];
-            self.ring[ear].bend(from + n as f32, self.behind + n as f32, &mut old[..n]);
+            rings[ear].bend(from + n as f32, self.behind + n as f32, &mut old[..n]);
             for (i, v) in x.iter_mut().enumerate() {
                 let t = (i + 1) as f32 / n as f32;
                 let y = if self.speed < 0.98 { self.tone[ear].low(old[i], c) } else { self.tone[ear].low(old[i], 1.0) };

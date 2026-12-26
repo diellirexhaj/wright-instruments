@@ -105,6 +105,11 @@ impl Matrix {
         }
     }
 
+    /// Whether anything moves this control.
+    pub fn moves(&self, control: usize) -> bool {
+        self.targets[..self.m].iter().any(|t| t.0 == control)
+    }
+
     /// Whether a source is used at all.
     pub fn uses(&self, source: usize) -> bool {
         self.routes[..self.n].iter().any(|r| r.from == source || r.via == source)

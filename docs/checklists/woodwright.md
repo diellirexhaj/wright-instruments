@@ -18,7 +18,7 @@ Both are pedals: ToneDexter learns the difference between pickup and microphone,
 | Microphone | As recorded | 6 places, distance and stereo for the calculated bodies |
 | Phase, tuner, mute | Yes | Yes |
 | Instruments | ToneDexter: settings for general, high and bass; Aura: guitar | Guitar, harp guitar, lap steel, ukulele, mandolin, banjo, oud, lute, sitar, harp, violin, viola, cello, bass |
-| Finished sounds | Not counted | 42 |
+| Finished sounds | Not counted | 74 |
 | On stage without a computer | Yes | **No**, it is a plugin and a program |
 | Delay | A few milliseconds | None from the plugin itself, only that of the audio device |
 

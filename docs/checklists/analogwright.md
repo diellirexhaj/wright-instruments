@@ -16,7 +16,7 @@ Compared mainly with Diva (u-he), the best known synthesizer that calculates its
 | Quality | several, up to very heavy | two: worked out at 2 or 4 times the rate |
 | Display | oscilloscope | oscilloscope with the wave of the newest note, curve of the filter |
 | Touch and tuning | MPE, MTS-ESP | MPE, temperaments and Scala files. No MTS-ESP |
-| Sounds | over 1200 | 60 |
+| Sounds | over 1200 | 170 |
 
 Processor load of the slowest sound (Poly parade): 4.5 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 11.9 %.
 

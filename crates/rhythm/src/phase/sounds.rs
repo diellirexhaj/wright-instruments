@@ -237,5 +237,140 @@ pub fn all() -> Vec<Preset> {
             0,
             "Fall",
         ),
+        // Phasers.
+        s(ph, "Neo-soul keys", U("Lamp phaser", 6.0, 0.5, 0.6, 0.25, 0.7, 0.42), None, &[(S1_HZ, 0.7), (KEEP, 180.0), (A_DARK, 0.25)]),
+        s(ph, "Trap flute, slow smoke", U("Smooth phaser", 8.0, 0.62, 0.45, 0.45, 0.8, 0.5), None, &[(S1_HZ, 0.06), (A_DARK, 0.3)]),
+        s(
+            ph,
+            "Funk guitar, up on toes",
+            U("Dirty phaser", 4.0, 0.64, 0.5, 0.45, 0.1, 0.5),
+            None,
+            &[(S1_HZ, 2.2), (A_HEAT, 0.5), (KEEP, 200.0)],
+        ),
+        s(
+            ph,
+            "Detuned bass, deep holes",
+            U("Smooth phaser", 14.0, 0.34, 0.5, 0.55, 0.6, 0.5),
+            None,
+            &[(S1_HZ, 0.22), (KEEP, 90.0), (A_HEAT, 0.4)],
+        ),
+        s(ph, "Glass overtones", U("Overtone phaser", 16.0, 0.66, 0.35, 0.6, 0.5, 0.5), None, &[(S1_HZ, 0.15)]),
+        s(ph, "The treble flickers", U("Odd phaser", 5.0, 0.7, 0.6, 0.3, 0.4, 0.5), None, &[(S1_HZ, 5.5)]),
+        s(ph, "Ring inside the loop", U("Inner loop phaser", 12.0, 0.5, 0.5, 0.88, 0.2, 0.42), None, &[(S1_HZ, 0.11), (A_DARK, 0.35)]),
+        // Flangers.
+        s(fl, "Drum fill through a tube", U("Clean flanger", 4.0, 0.45, 0.8, 0.8, 0.2, 0.5), None, &[(S1_HZ, 0.35), (KEEP, 120.0)]),
+        s(fl, "Pad in a wind tunnel", U("Crossing flanger", 4.0, 0.4, 0.8, 0.55, 0.9, 0.5), None, &[(S1_HZ, 0.08), (A_DARK, 0.3)]),
+        s(fl, "Bucket on a rope", U("Bucket flanger", 4.0, 0.6, 0.9, 0.7, 0.3, 0.5), None, &[(S1_HZ, 0.9), (A_HEAT, 0.6), (A_DARK, 0.3)]),
+        s(fl, "Snare off a tin roof", U("Metal flanger", 4.0, 0.72, 0.2, 0.75, 0.4, 0.38), None, &[(S1_HZ, 0.5), (KEEP, 250.0)]),
+        s(fl, "Hollow pipe, one length", U("Clean flanger", 4.0, 0.3, 0.0, -0.85, 0.15, 0.45), None, &[(A_DARK, 0.2)]),
+        // Choruses.
+        s(ch, "R&B guitar, silky", U("Two-sided chorus", 4.0, 0.5, 0.4, 0.0, 1.0, 0.45), None, &[(S1_HZ, 0.45), (KEEP, 150.0)]),
+        s(ch, "Voice stands twice", U("Double", 4.0, 0.45, 0.35, 0.0, 1.0, 0.4), None, &[(KEEP, 160.0), (S1_HZ, 0.3)]),
+        s(ch, "Bass, wide only on top", U("Ensemble", 4.0, 0.35, 0.45, 0.0, 1.0, 0.6), None, &[(S1_HZ, 0.4), (KEEP, 300.0), (PUSH, 0.3)]),
+        s(
+            ch,
+            "Synths from the eighties",
+            U("Ensemble", 4.0, 0.55, 0.65, 0.0, 1.0, 0.55),
+            None,
+            &[(S1_HZ, 0.55), (A_HEAT, 0.25), (A_DARK, 0.15)],
+        ),
+        s(
+            ch,
+            "Tape seasick, no dry",
+            U("Vibrato", 4.0, 0.6, 0.85, 0.0, 0.15, 1.0),
+            None,
+            &[(S1_HZ, 0.55), (S1_WANDER, 0.7), (A_DARK, 0.4)],
+        ),
+        s(
+            ch,
+            "Twelve strings out of six",
+            U("Three voices", 4.0, 0.3, 0.3, 0.2, 0.8, 0.5),
+            None,
+            &[(S1_HZ, 1.1), (KEEP, 250.0), (A_DARK, 0.0)],
+        ),
+        s(ch, "Swarm above the pad", U("Cloud", 4.0, 0.7, 0.9, 0.25, 1.0, 0.7), None, &[(S1_HZ, 0.9), (KEEP, 200.0)]),
+        // Endless.
+        s(end, "Falls through every floor", U("Endless phaser", 12.0, 0.5, 0.8, 0.5, 0.3, 0.55), None, &[(F_SPEED, -0.35)]),
+        s(end, "Riser without a top", U("Endless flanger", 4.0, 0.5, 0.9, 0.7, 0.5, 0.5), None, &[(F_SPEED, 0.45)]),
+        s(end, "Stairs, wide and slow", U("Stairs phaser", 14.0, 0.45, 0.8, 0.4, 0.9, 0.5), None, &[(F_SPEED, 0.12), (KEEP, 100.0)]),
+        // Two at once.
+        s(
+            two,
+            "Chorus into a dark phaser",
+            U("Two-sided chorus", 4.0, 0.5, 0.5, 0.0, 1.0, 0.5),
+            Some(U("Warm phaser", 6.0, 0.4, 0.4, 0.5, 0.2, 0.5)),
+            &[(S1_HZ, 0.5), (S2_HZ, 0.13), (B_DARK, 0.5), (B_FROM, 1.0)],
+        ),
+        s(
+            two,
+            "Phaser left, flanger right",
+            U("Smooth phaser", 8.0, 0.52, 0.5, 0.5, 0.0, 0.5),
+            Some(U("Tape flanger", 4.0, 0.45, 0.7, 0.3, 0.0, 0.5)),
+            &[(S1_HZ, 0.2), (S2_HZ, 0.31), (ROUTE, 2.0), (B_FROM, 1.0)],
+        ),
+        // Follows the playing.
+        s(
+            play,
+            "Bass opens its mouth",
+            U("Vowel phaser", 6.0, 0.35, 0.1, 0.65, 0.0, 0.55),
+            None,
+            &[(A_ENV, 0.8), (F_SENSE, -46.0), (S1_HZ, 0.1), (KEEP, 80.0)],
+        ),
+        s(
+            play,
+            "Loud ones sink",
+            U("Warm phaser", 10.0, 0.7, 0.05, 0.6, 0.4, 0.5),
+            None,
+            &[(A_ENV, -0.75), (F_SENSE, -46.0), (A_HEAT, 0.5)],
+        ),
+        r(
+            s(
+                play,
+                "Every stroke starts a sweep",
+                U("Clean flanger", 4.0, 0.4, 0.8, 0.65, 0.2, 0.5),
+                None,
+                &[(S1_BY, 2.0), (S1_LEN, l("1/4")), (KEEP, 100.0)],
+            ),
+            0,
+            "Fall",
+        ),
+        // In time.
+        r(
+            s(beat, "Slow sweep, eight bars", U("Wide phaser", 16.0, 0.45, 0.9, 0.5, 0.35, 0.5), None, &[(S1_LEN, l("8 bars"))]),
+            0,
+            "Triangle",
+        ),
+        r(
+            s(beat, "Phaser in sixteen steps", U("Smooth phaser", 6.0, 0.5, 0.8, 0.75, 0.0, 0.55), None, &[(S1_LEN, l("1 bar"))]),
+            0,
+            "Sixteen stairs up",
+        ),
+        r(
+            s(
+                beat,
+                "Flanger pumps in quarters",
+                U("Bucket flanger", 4.0, 0.55, 0.8, 0.6, 0.6, 0.5),
+                None,
+                &[(S1_LEN, l("1/4")), (KEEP, 130.0)],
+            ),
+            0,
+            "One pluck",
+        ),
+        r(
+            s(beat, "Triplet shimmer", U("Octave phaser", 8.0, 0.66, 0.4, 0.5, 0.9, 0.5), None, &[(S1_LEN, l("1/8 T")), (KEEP, 300.0)]),
+            0,
+            "Sine",
+        ),
+        r(
+            s(
+                beat,
+                "Chorus nods with the half",
+                U("Bucket chorus", 4.0, 0.65, 0.95, 0.35, 0.8, 0.55),
+                None,
+                &[(S1_LEN, l("1/2")), (KEEP, 120.0)],
+            ),
+            0,
+            "Humps",
+        ),
     ]
 }

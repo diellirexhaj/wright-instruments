@@ -63,7 +63,8 @@ impl BowedString {
     pub fn new(longest: usize) -> Self {
         Self {
             nut: Line::new(longest),
-            bridge: Line::new(longest),
+            // The bow never comes further than the middle of the string.
+            bridge: Line::new((longest + 8) / 2 - 8),
             low: [0.0; 2],
             sticks: true,
             noise: [0.0; 2],
@@ -74,6 +75,15 @@ impl BowedString {
             goal: 0.0,
             ear: 1.0,
         }
+    }
+
+    /// Goes on with the movement of a string with longer or shorter memory.
+    pub fn follow(&mut self, old: &Self) {
+        let Self { nut, bridge, low, sticks, noise, wound, since, count, span, goal, ear } = old;
+        self.nut.follow(nut);
+        self.bridge.follow(bridge);
+        (self.low, self.sticks, self.noise, self.wound, self.since) = (*low, *sticks, *noise, *wound, *since);
+        (self.count, self.span, self.goal, self.ear) = (*count, *span, *goal, *ear);
     }
 
     pub fn clear(&mut self) {

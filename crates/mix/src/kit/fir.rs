@@ -6,6 +6,7 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 use wright_dsp::realfft::num_complex::{Complex32, Complex64};
 use wright_dsp::realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
+use wright_dsp::store::{Bin, Later, back, forth};
 
 /// Numbers side by side, which the vector unit likes better than pairs.
 #[derive(Clone, Default)]
@@ -24,6 +25,8 @@ impl Bins {
 pub struct Kernel {
     /// `[to][from]`; the ways across exist only if sides are treated differently from the middle.
     ways: [[Option<Bins>; 2]; 2],
+    /// Right is treated like left and has no filter of its own.
+    same: bool,
     parts: usize,
     block: usize,
     pub len: usize,
@@ -36,8 +39,7 @@ impl Kernel {
         let size = 2 * len;
         let mut plan = RealFftPlanner::<f64>::new();
         let back = plan.plan_fft_inverse(size);
-        let mut plan32 = RealFftPlanner::<f32>::new();
-        let forth = plan32.plan_fft_forward(2 * block);
+        let forth = forth(2 * block);
         let mut spectra: [[Vec<Complex64>; 2]; 2] = Default::default();
         for k in 0..=len {
             let h = want(k as f64 * rate / size as f64);
@@ -54,6 +56,10 @@ impl Kernel {
                     }
                 }
             }
+        }
+        let same = !cross && spectra[0][0] == spectra[1][1];
+        if same {
+            spectra[1][1] = Vec::new();
         }
         let parts = len.div_ceil(block);
         let mut time = back.make_output_vec();
@@ -82,7 +88,11 @@ impl Kernel {
                 Some(all)
             })
         });
-        Self { ways, parts, block, len }
+        Self { ways, same, parts, block, len }
+    }
+
+    fn way(&self, to: usize, from: usize) -> Option<&Bins> {
+        if self.same && to == 1 && from == 1 { self.ways[0][0].as_ref() } else { self.ways[to][from].as_ref() }
     }
 
     pub fn block(&self) -> usize {
@@ -95,8 +105,9 @@ pub struct FirBank {
     fft: Arc<dyn RealToComplex<f32>>,
     ifft: Arc<dyn ComplexToReal<f32>>,
     input: [Vec<f32>; 2],
-    past: [Bins; 2],
-    parts: usize,
+    /// As many pieces as the longest filter that may run now, see [`Self::need`].
+    past: Later<[Bins; 2]>,
+    most: usize,
     newest: usize,
     fill: usize,
     output: [Vec<f32>; 2],
@@ -107,19 +118,18 @@ pub struct FirBank {
     kernel: Option<Box<Kernel>>,
     next: Option<Box<Kernel>>,
     waste: Option<Box<Kernel>>,
+    bin: Bin<Kernel>,
 }
 
 impl FirBank {
     pub fn new(block: usize, longest: usize) -> Self {
-        let mut plan = RealFftPlanner::<f32>::new();
-        let (fft, ifft) = (plan.plan_fft_forward(2 * block), plan.plan_fft_inverse(2 * block));
-        let parts = longest.div_ceil(block);
+        let (fft, ifft) = (forth(2 * block), back(2 * block));
         let bins = block + 1;
         Self {
             block,
             input: std::array::from_fn(|_| vec![0.0; 2 * block]),
-            past: std::array::from_fn(|_| Bins::new(parts * bins)),
-            parts,
+            past: Later::new(move |parts| std::array::from_fn(|_| Bins::new(parts * bins))),
+            most: longest.div_ceil(block),
             newest: 0,
             fill: 0,
             output: std::array::from_fn(|_| vec![0.0; block]),
@@ -132,12 +142,42 @@ impl FirBank {
             kernel: None,
             next: None,
             waste: None,
+            bin: Bin::new(),
+        }
+    }
+
+    /// Once for every slice in which it runs or is about to: `len` is the length of the filter
+    /// that was asked for.
+    pub fn need(&mut self, len: usize) {
+        let (was, newest, bins) = (self.past.size(), self.newest, self.block + 1);
+        let running = self.kernel.iter().chain(&self.next).map(|k| k.parts).max().unwrap_or(0);
+        self.past.need_room(len.div_ceil(self.block).min(self.most).max(running), |old, new| {
+            for (old, new) in old.iter().zip(new) {
+                for (p, (re, im)) in new.re.chunks_exact_mut(bins).zip(new.im.chunks_exact_mut(bins)).enumerate().take(was) {
+                    let slot = (newest + p) % was * bins;
+                    re.copy_from_slice(&old.re[slot..slot + bins]);
+                    im.copy_from_slice(&old.im[slot..slot + bins]);
+                }
+            }
+        });
+        if self.past.size() != was {
+            self.newest = 0;
+        }
+    }
+
+    /// Once for every slice in which it does not run. After a while its memory goes away.
+    pub fn rest(&mut self) {
+        self.past.rest();
+        if self.past.size() == 0
+            && let Some(old) = [&mut self.kernel, &mut self.next, &mut self.waste].into_iter().find(|k| k.is_some())
+        {
+            self.bin.throw(old);
         }
     }
 
     /// Takes a new filter and gives back one that is not needed any more.
     pub fn swap(&mut self, new: Box<Kernel>) -> Option<Box<Kernel>> {
-        if new.block != self.block || new.parts > self.parts {
+        if new.block != self.block || new.parts > self.most {
             return Some(new);
         }
         match self.next.replace(new) {
@@ -147,7 +187,7 @@ impl FirBank {
     }
 
     pub fn ready(&self) -> bool {
-        self.kernel.is_some() || self.next.is_some()
+        self.next.as_ref().or(self.kernel.as_ref()).is_some_and(|k| k.parts <= self.past.size())
     }
 
     /// Length of the filter that is running or about to run.
@@ -168,7 +208,7 @@ impl FirBank {
         for x in self.input.iter_mut().chain(&mut self.output) {
             x.fill(0.0);
         }
-        for p in &mut self.past {
+        for p in self.past.get().into_iter().flatten() {
             p.re.fill(0.0);
             p.im.fill(0.0);
         }
@@ -193,7 +233,12 @@ impl FirBank {
 
     fn turn(&mut self) {
         let bins = self.block + 1;
-        self.newest = (self.newest + self.parts - 1) % self.parts;
+        let parts = self.past.size();
+        let Some(past) = self.past.get() else {
+            self.output.iter_mut().for_each(|o| o.fill(0.0));
+            return;
+        };
+        self.newest = (self.newest + parts - 1) % parts;
         for c in 0..2 {
             for (t, x) in self.time.iter_mut().zip(&self.input[c]) {
                 *t = if x.abs() < 1e-20 { 0.0 } else { *x };
@@ -201,8 +246,8 @@ impl FirBank {
             let _ = self.fft.process_with_scratch(&mut self.time, &mut self.bins, &mut self.scratch);
             let slot = self.newest * bins;
             for (k, b) in self.bins.iter().enumerate() {
-                self.past[c].re[slot + k] = b.re;
-                self.past[c].im[slot + k] = b.im;
+                past[c].re[slot + k] = b.re;
+                past[c].im[slot + k] = b.im;
             }
             self.input[c].copy_within(self.block.., 0);
         }
@@ -211,7 +256,7 @@ impl FirBank {
             Some(k) => self.apply(k, |o, x, _| *o = x),
             None => self.output.iter_mut().for_each(|o| o.fill(0.0)),
         }
-        self.kernel = match self.next.take() {
+        self.kernel = match self.next.take_if(|k| k.parts <= parts) {
             Some(new) => {
                 let n = self.block as f32;
                 let fresh = old.is_none();
@@ -224,17 +269,20 @@ impl FirBank {
     }
 
     fn apply(&mut self, k: &Kernel, put: impl Fn(&mut f32, f32, usize)) {
-        let bins = self.block + 1;
+        let (bins, parts) = (self.block + 1, self.past.size());
+        let Some(past) = self.past.peek() else {
+            return;
+        };
         for to in 0..2 {
             self.sum.re.fill(0.0);
             self.sum.im.fill(0.0);
             for from in 0..2 {
-                let Some(way) = &k.ways[to][from] else {
+                let Some(way) = k.way(to, from) else {
                     continue;
                 };
                 for p in 0..k.parts {
-                    let slot = (self.newest + p) % self.parts * bins;
-                    let (xr, xi) = (&self.past[from].re[slot..slot + bins], &self.past[from].im[slot..slot + bins]);
+                    let slot = (self.newest + p) % parts * bins;
+                    let (xr, xi) = (&past[from].re[slot..slot + bins], &past[from].im[slot..slot + bins]);
                     let (hr, hi) = (&way.re[p * bins..(p + 1) * bins], &way.im[p * bins..(p + 1) * bins]);
                     let (sr, si) = (&mut self.sum.re[..bins], &mut self.sum.im[..bins]);
                     for i in 0..bins {

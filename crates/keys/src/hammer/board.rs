@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 use wright_dsp::Rng;
-use wright_dsp::convolver::Convolver;
+use wright_dsp::convolver::{Convolver, Mark, mark};
 use wright_dsp::realfft::num_complex::Complex;
-use wright_dsp::realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
+use wright_dsp::realfft::{ComplexToReal, RealToComplex};
 use wright_dsp::spectrum::fade_tail;
+use wright_dsp::store::{Pool, back, forth};
 
 pub const VIEWS: &[&str] = &["Player", "Audience", "Close", "Under the lid", "Mono room", "Spaced pair"];
 
@@ -118,7 +119,7 @@ struct Long {
     fft: Arc<dyn RealToComplex<f32>>,
     ifft: Arc<dyn ComplexToReal<f32>>,
     /// Spectra of the parts of the response and of the blocks that were played, real parts first.
-    taps: Vec<[Vec<f32>; 2]>,
+    taps: Arc<Vec<[Vec<f32>; 2]>>,
     past: Vec<[Vec<f32>; 2]>,
     newest: usize,
     /// The block before and the one that is being filled.
@@ -135,22 +136,24 @@ impl Long {
     /// `turn` from 0 to 1 moves the moment in which the large blocks are worked on, so that several
     /// of these do not take their time at once.
     fn new(ir: &[f32], turn: f32) -> Self {
-        let mut planner = RealFftPlanner::<f32>::new();
-        let (fft, ifft) = (planner.plan_fft_forward(2 * BLOCK), planner.plan_fft_inverse(2 * BLOCK));
+        let (fft, ifft) = (forth(2 * BLOCK), back(2 * BLOCK));
         let mut scratch = vec![Complex::default(); fft.get_scratch_len().max(ifft.get_scratch_len())];
         let (mut time, mut bins) = (vec![0f32; 2 * BLOCK], vec![Complex::default(); BINS]);
+        // Pianos with the same board read the same table.
+        static ALL: Pool<Mark, Vec<[Vec<f32>; 2]>> = Pool::new();
         let split = |bins: &[Complex<f32>]| [bins.iter().map(|z| z.re).collect(), bins.iter().map(|z| z.im).collect()];
-        let taps: Vec<[Vec<f32>; 2]> = ir
-            .get(BLOCK..)
-            .unwrap_or(&[])
-            .chunks(BLOCK)
-            .map(|part| {
-                time.fill(0.0);
-                time.iter_mut().zip(part).for_each(|(t, x)| *t = x / (2 * BLOCK) as f32);
-                fft.process_with_scratch(&mut time, &mut bins, &mut scratch).expect("buffer sizes come from the plan");
-                split(&bins)
-            })
-            .collect();
+        let rest = ir.get(BLOCK..).unwrap_or(&[]);
+        let split_all = || {
+            rest.chunks(BLOCK)
+                .map(|part| {
+                    time.fill(0.0);
+                    time.iter_mut().zip(part).for_each(|(t, x)| *t = x / (2 * BLOCK) as f32);
+                    fft.process_with_scratch(&mut time, &mut bins, &mut scratch).expect("buffer sizes come from the plan");
+                    split(&bins)
+                })
+                .collect::<Vec<_>>()
+        };
+        let taps = ALL.get(mark(rest), split_all);
         Self {
             head: Convolver::new(&ir[..ir.len().min(BLOCK)]),
             fft,

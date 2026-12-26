@@ -3,11 +3,12 @@
 //! phase, with or without looking ahead.
 
 use realfft::num_complex::Complex32;
-use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
+use realfft::{ComplexToReal, RealToComplex};
 use std::f32::consts::TAU;
 use std::sync::Arc;
 use wright_core::Shared;
 use wright_dsp::realfft;
+use wright_dsp::store::{back, forth};
 
 /// How the changes reach the sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,8 +102,7 @@ impl Shaper {
     /// `at48` is the window at 48 kHz, a power of two.
     pub fn new(rate: f32, at48: usize, way: Way) -> Self {
         let size = size_for(rate, at48);
-        let mut plan = RealFftPlanner::new();
-        let (fft, ifft) = (plan.plan_fft_forward(size), plan.plan_fft_inverse(size));
+        let (fft, ifft) = (forth(size), back(size));
         let window: Vec<f32> = (0..size)
             .map(|i| {
                 let t = i as f32 / size as f32;

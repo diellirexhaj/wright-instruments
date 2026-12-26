@@ -19,6 +19,7 @@ use wright_dsp::delay::Line;
 use wright_dsp::dynamics::{Ballistics, Bands, Gate, squeeze};
 use wright_dsp::filters::{Biquad, Coeffs};
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::{Later, Reach};
 use wright_dsp::{db, glide, mix, to_db};
 
 pub const AMPS: &[&str] = &[
@@ -357,7 +358,8 @@ struct Stack {
     gate: Gate,
     comp: Hold,
     low_comp: Hold,
-    shifter: Shifter,
+    /// Only there while somebody looks at the tuner or plays in another key.
+    shifter: Later<Shifter>,
     octaver: Octaver,
     follower: Follower,
     bands: Bands,
@@ -373,7 +375,7 @@ struct Stack {
     line: Line,
     low_part: [f32; 2],
     wave: f32,
-    echo: Line,
+    echo: Reach,
     echo_low: f32,
     echo_len: f32,
     space: Space,
@@ -388,7 +390,7 @@ impl Stack {
             gate: Gate::default(),
             comp: Hold::default(),
             low_comp: Hold::default(),
-            shifter: Shifter::new(rate),
+            shifter: Later::new(move |_| Shifter::new(rate)),
             octaver: Octaver::new(rate),
             follower: Follower::new(rate),
             bands: Bands::new(&[220.0, 1600.0], rate),
@@ -404,7 +406,7 @@ impl Stack {
             line: Line::new((rate * 0.05) as usize),
             low_part: [0.0; 2],
             wave: 0.0,
-            echo: Line::new((rate * 1.3) as usize),
+            echo: Reach::new((rate * 1.3) as usize),
             echo_low: 0.0,
             echo_len: rate * 0.38,
             space: Space::new(rate),
@@ -415,6 +417,20 @@ impl Stack {
     /// The pedals, the amp and their delays: everything that waits for something else waits here.
     fn delays(&self) -> (usize, usize) {
         (self.pedals[0].latency(), self.amp.latency())
+    }
+}
+
+/// The room it stands in.
+fn hall(v: &Values) -> Room {
+    let size = v[P::ROOM_SIZE];
+    Room {
+        size: 0.12 + 0.9 * size,
+        decay: 0.25 * 8f32.powf(size),
+        predelay: 0.004 + 0.02 * size,
+        damp: 4000.0,
+        low: 160.0,
+        early: 0.6,
+        ..Room::default()
     }
 }
 
@@ -461,11 +477,17 @@ impl Engine for Stack {
         let semis = v[P::TRANSPOSE].round();
         let ratio = (semis / 12.0).exp2();
         let mut heard = Default::default();
-        for s in &mut x[..n] {
-            heard = self.shifter.listen(*s as f32);
-            if semis != 0.0 {
-                *s = self.shifter.tick(*s as f32, ratio) as f64;
+        if semis != 0.0 || ctx.watched() {
+            if let Some(shifter) = self.shifter.need(1) {
+                for s in &mut x[..n] {
+                    heard = shifter.listen(*s as f32);
+                    if semis != 0.0 {
+                        *s = shifter.tick(*s as f32, ratio) as f64;
+                    }
+                }
             }
+        } else {
+            self.shifter.rest();
         }
         ctx.probe(0, loudest);
         ctx.probe(1, if heard.clarity > 0.8 && heard.level > 6e-4 { heard.freq } else { 0.0 });
@@ -683,6 +705,12 @@ impl Engine for Stack {
         let k = glide(0.0009, rate);
         let goal = v[P::ECHO_TIME] * rate;
         let (mut a, mut b) = ([0f32; SLICE], [0f32; SLICE]);
+        let mut echoes = if echo > 0.0 {
+            self.echo.need(goal.max(self.echo_len) as usize + SLICE)
+        } else {
+            self.echo.rest();
+            None
+        };
         for i in 0..n {
             let (mut left, mut right) = ((m[i] + s[i]) as f32, (m[i] - s[i]) as f32);
             if chorus > 0.0 {
@@ -696,11 +724,11 @@ impl Engine for Stack {
                 left += 0.8 * chorus * self.line.curve(at(0.0));
                 right += 0.8 * chorus * self.line.curve(at(0.25));
             }
-            if echo > 0.0 {
+            if let Some(line) = &mut echoes {
                 self.echo_len += (goal - self.echo_len) * 0.0004;
-                let e = self.echo.curve(self.echo_len);
+                let e = line.curve(self.echo_len);
                 self.echo_low += (e - self.echo_low) * 0.35;
-                self.echo.push(0.5 * (left + right) + back * 0.92 * self.echo_low);
+                line.push(0.5 * (left + right) + back * 0.92 * self.echo_low);
                 left += echo * self.echo_low;
                 right += echo * self.echo_low;
             }
@@ -710,21 +738,13 @@ impl Engine for Stack {
         let room = v[P::ROOM];
         if room > 0.0 {
             let (dl, dr) = (a, b);
-            let size = v[P::ROOM_SIZE];
-            let what = Room {
-                size: 0.12 + 0.9 * size,
-                decay: 0.25 * 8f32.powf(size),
-                predelay: 0.004 + 0.02 * size,
-                damp: 4000.0,
-                low: 160.0,
-                early: 0.6,
-                ..Room::default()
-            };
-            self.space.process(&mut a[..n], &mut b[..n], &what);
+            self.space.process(&mut a[..n], &mut b[..n], &hall(v));
             for i in 0..n {
                 a[i] = dl[i] + room * a[i];
                 b[i] = dr[i] + room * b[i];
             }
+        } else {
+            self.space.rest();
         }
         // Every knob at its end can add up to a level that harms ears and loudspeakers. Above
         // +6 dB it is rounded, and +12 dB is never passed.

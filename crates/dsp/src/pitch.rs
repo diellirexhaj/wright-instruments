@@ -3,8 +3,9 @@
 //! McLeod's normalised difference: robust against missing fundamentals, and the height of the
 //! peak says how sure it is.
 
+use crate::store::{back, forth};
 use realfft::num_complex::Complex32;
-use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
+use realfft::{ComplexToReal, RealToComplex};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -40,8 +41,7 @@ impl Tracker {
         let longest = (rate / lowest).ceil() as usize + 4;
         let size = (longest * 2).next_multiple_of(64);
         let n = (size * 2).next_power_of_two();
-        let mut plan = RealFftPlanner::new();
-        let (fft, ifft) = (plan.plan_fft_forward(n), plan.plan_fft_inverse(n));
+        let (fft, ifft) = (forth(n), back(n));
         let scratch = vec![Complex32::default(); fft.get_scratch_len().max(ifft.get_scratch_len())];
         let hop = (rate / per_second) as usize;
         Self {

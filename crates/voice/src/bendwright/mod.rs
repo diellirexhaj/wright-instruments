@@ -8,12 +8,14 @@ mod sounds;
 use crate::pitch::{Ear, Sinc, Splicer, Tape, ratio};
 use crate::scales::{SCALES, climb, closest};
 use chords::{Chords, VOICES, Voice};
+use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Family, Io, NOTES, SLICE, Spec, Unit, Values, params};
 use wright_dsp::delay::Line;
 use wright_dsp::osc::sine;
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::Reach;
 use wright_dsp::{Pole, corner, db, glide, hz, mix, pan, soft};
 
 params! { P {
@@ -160,15 +162,16 @@ impl Quarter {
 
 /// The first pedals: two heads that run over a short piece of tape and take turns.
 struct Heads {
-    tape: [Line; 2],
+    tape: Reach<[Line; 2]>,
     turn: [f32; VOICES],
 }
 
 impl Heads {
     fn run(&mut self, input: [&[f32]; 2], long: f32, voices: &[Voice; VOICES], out: &mut [[&mut [f32]; 2]; VOICES]) {
+        let Some(tape) = self.tape.need(long as usize + 8) else { return };
         for i in 0..input[0].len() {
-            self.tape[0].push(input[0][i]);
-            self.tape[1].push(input[1][i]);
+            tape[0].push(input[0][i]);
+            tape[1].push(input[1][i]);
             for ((v, turn), out) in voices.iter().zip(&mut self.turn).zip(out.iter_mut()) {
                 *turn += (1.0 - v.ratio) / long;
                 *turn -= turn.floor();
@@ -178,8 +181,8 @@ impl Heads {
                 for k in 0..2 {
                     let t = (*turn + 0.5 * k as f32).fract();
                     let w = (0.5 - 0.5 * sine(t + 0.25)) * v.level;
-                    out[0][i] += self.tape[0].read(2.0 + t * long) * w;
-                    out[1][i] += self.tape[1].read(2.0 + t * long) * w;
+                    out[0][i] += tape[0].read(2.0 + t * long) * w;
+                    out[1][i] += tape[1].read(2.0 + t * long) * w;
                 }
             }
         }
@@ -188,7 +191,7 @@ impl Heads {
 
 /// Pieces of the last moments, played forwards or backwards at another speed and thrown in again.
 struct Shards {
-    tape: [Line; 2],
+    tape: Reach<[Line; 2]>,
     at: f32,
     long: f32,
     last: [f32; 2],
@@ -201,7 +204,7 @@ struct Bend {
     ear: Ear,
     tapes: [Tape; 2],
     calm: Tape,
-    sinc: Sinc,
+    sinc: Arc<Sinc>,
     splicers: [Splicer; VOICES],
     levels: [f32; VOICES],
     heads: Heads,
@@ -246,12 +249,12 @@ impl Bend {
             ear: Ear::fast(rate, 55.0, 1400.0),
             tapes: std::array::from_fn(|_| Tape::new(long)),
             calm: Tape::new(long),
-            sinc: Sinc::default(),
+            sinc: Sinc::shared(),
             splicers: std::array::from_fn(|_| Splicer::new(rate)),
             levels: [0.0; VOICES],
-            heads: Heads { tape: std::array::from_fn(|_| Line::new((rate * 0.1) as usize)), turn: [0.0; VOICES] },
+            heads: Heads { tape: Reach::new((rate * 0.1) as usize), turn: [0.0; VOICES] },
             shards: Shards {
-                tape: std::array::from_fn(|_| Line::new((rate * 10.0) as usize)),
+                tape: Reach::new((rate * 10.0) as usize),
                 at: 0.0,
                 long: 0.3 * rate,
                 last: [0.0; 2],
@@ -466,6 +469,9 @@ impl Engine for Bend {
         let was = self.fade;
         self.fade = (self.fade + if same { seconds / 0.012 } else { -seconds / 0.006 }).clamp(0.0, 1.0);
 
+        if self.method != 2 {
+            self.heads.tape.rest();
+        }
         let mut parts = [[[0f32; SLICE]; 2]; VOICES];
         {
             let mut out = parts.each_mut().map(|p| p.each_mut().map(|c| &mut c[..n]));
@@ -545,10 +551,18 @@ impl Engine for Bend {
             k => quarter * [0.25, 0.25, 0.5, 0.75, 1.0, 2.0][k.min(5)],
         } * self.rate;
         let speed = ratio(v[P::SHARD_PITCH]);
-        let most = self.shards.tape[0].longest() - 8.0;
+        // What the longest tape holds.
+        let most = ((self.rate * 10.0) as usize + 8).next_power_of_two() as f32 - 13.0;
+        if amount > 0.0 {
+            let next = long.min(most / (1.0 + speed) * 0.6).max(64.0);
+            self.shards.tape.need((self.shards.long.max(next) * (1.0 + speed)) as usize + 1000);
+        } else {
+            self.shards.tape.rest();
+        }
         let dull = corner(9000.0, self.rate);
         for i in 0..n {
             let s = &mut self.shards;
+            let mut tape = s.tape.get();
             s.at += 1.0 / s.long;
             if s.at >= 1.0 {
                 s.at -= 1.0;
@@ -557,7 +571,7 @@ impl Engine for Bend {
             }
             let mut wet = [0f32; 2];
             // While nobody can hear it, the tape only runs on with silence.
-            let heads = if amount > 0.0 { 2 } else { 0 };
+            let heads = if amount > 0.0 && tape.is_some() { 2 } else { 0 };
             for k in 0..heads {
                 let t = (s.at + 0.5 * k as f32).fract();
                 let w = 0.5 - 0.5 * sine(t + 0.25);
@@ -566,13 +580,17 @@ impl Engine for Bend {
                     if v.on(P::BACK) { 8.0 + gone * (1.0 + speed) } else { 8.0 + (speed - 1.0).max(0.0) * s.long + gone * (1.0 - speed) };
                 // One piece more on the left, the next more on the right.
                 let side = if k == 0 { (1.0, 0.55) } else { (0.55, 1.0) };
-                wet[0] += s.tape[0].curve(behind.clamp(4.0, most)) * w * side.0;
-                wet[1] += s.tape[1].curve(behind.clamp(4.0, most)) * w * side.1;
+                if let Some(tape) = &tape {
+                    wet[0] += tape[0].curve(behind.clamp(4.0, most)) * w * side.0;
+                    wet[1] += tape[1].curve(behind.clamp(4.0, most)) * w * side.1;
+                }
             }
             let back = v[P::REPEAT] * 0.95;
             for (c, x) in [&mut l[i], &mut r[i]].into_iter().enumerate() {
                 let y = s.soft[c].low(s.last[c], dull);
-                s.tape[c].push(if amount > 0.0 { soft((*x + y * back) * 0.5) * 2.0 } else { 0.0 });
+                if let Some(tape) = &mut tape {
+                    tape[c].push(if amount > 0.0 { soft((*x + y * back) * 0.5) * 2.0 } else { 0.0 });
+                }
                 s.last[c] = wet[c] * 1.15;
                 *x = *x * (1.0 - 0.5 * amount) + wet[c] * amount * 1.15;
             }
@@ -614,6 +632,8 @@ impl Engine for Bend {
                 l[i] += a[i];
                 r[i] += b[i];
             }
+        } else {
+            self.room.rest();
         }
         let off = |x: f32| if x <= -59.5 { 0.0 } else { db(x) };
         let (dry, wet) = (off(v[P::DRY]), off(v[P::WET]));

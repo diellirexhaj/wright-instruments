@@ -3,10 +3,12 @@
 //! to chance, so that nothing ever repeats audibly; bells and drops are struck one by one.
 
 use std::f32::consts::{PI, TAU};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use wright_core::Shared;
 use wright_dsp::realfft::RealFftPlanner;
 use wright_dsp::realfft::num_complex::Complex32;
+use wright_dsp::store::{Pool, is_live};
 use wright_dsp::{Rng, db, hz};
 
 pub const RATE: f32 = 48_000.0;
@@ -21,38 +23,213 @@ const ROOTS: [f32; 6] = [36.0, 48.0, 60.0, 72.0, 84.0, 96.0];
 const TOP: f32 = 18_500.0;
 pub const OWN: [&str; 2] = ["recording 1", "recording 2"];
 
-/// One key range of a sound. Behind the end stand a few samples of the beginning.
+/// One key range of a sound while it is made. Behind the end stand a few samples of the beginning.
+struct Raw {
+    data: Vec<f32>,
+    len: usize,
+    rate: f32,
+    root: f32,
+}
+
+/// One key range of a sound as it is read: half as large. The numbers are the roots of the values,
+/// so that quiet places are as fine as loud ones: what is left out lies 85 to 95 dB below the sound.
 pub struct Zone {
-    pub data: Vec<f32>,
+    data: Vec<i16>,
     pub len: usize,
     pub rate: f32,
     pub root: f32,
+    scale: f32,
+}
+
+impl Zone {
+    fn new(z: Raw) -> Self {
+        let peak = z.data.iter().fold(1e-9f32, |m, x| m.max(x.abs()));
+        let fine = i16::MAX as f32;
+        let data = z.data.iter().map(|x| ((x.abs() / peak).sqrt().copysign(*x) * fine).round() as i16).collect();
+        Self { data, len: z.len, rate: z.rate, root: z.root, scale: peak.sqrt() / fine }
+    }
+
+    #[cfg(test)]
+    pub fn test(data: Vec<f32>, len: usize) -> Self {
+        Self::new(Raw { data, len, rate: RATE, root: 60.0 })
+    }
+
+    /// Whether everything is there that can be read up to the end.
+    #[inline]
+    pub fn is_whole(&self) -> bool {
+        self.data.len() >= self.len + 4
+    }
+
+    /// What the values of [`Self::four`] and [`Self::columns`] have to be multiplied with.
+    #[inline]
+    pub fn gain(&self) -> f32 {
+        self.scale * self.scale
+    }
+
+    /// Four neighbours.
+    #[inline]
+    pub fn four(&self, at: usize) -> [f32; 4] {
+        let raw: [i16; 4] = self.data.get(at..at + 4).and_then(|p| p.first_chunk()).copied().unwrap_or([0; 4]);
+        raw.map(|x| x as f32 * (x as f32).abs())
+    }
+
+    /// Four neighbours from each of four places: first the first ones of all, then the second ones
+    /// and so on. All together, two in one number, because that is quicker.
+    #[inline(always)]
+    pub fn columns(&self, at: [usize; 4]) -> [[f32; 4]; 4] {
+        let pair = |a: i16, b: i16| (a as u16 as u32 | (b as u16 as u32) << 16) as i32;
+        let raw: [[i32; 2]; 4] = at.map(|j| match self.data.get(j..j + 4).and_then(|p| p.first_chunk::<4>()) {
+            Some([a, b, c, d]) => [pair(*a, *b), pair(*c, *d)],
+            None => [0; 2],
+        });
+        let (one, two) = (raw.map(|r| r[0]), raw.map(|r| r[1]));
+        let low = |p: [i32; 4]| p.map(|p| ((p << 16) >> 16) as f32).map(|x| x * x.abs());
+        let high = |p: [i32; 4]| p.map(|p| (p >> 16) as f32).map(|x| x * x.abs());
+        [low(one), high(one), low(two), high(two)]
+    }
 }
 
 pub struct Source {
-    pub zones: Vec<Zone>,
-    /// How loud it is from place to place, for the window.
-    pub outline: [f32; 128],
+    /// Those that are there. The others are made when a note asks for them.
+    zones: Vec<OnceLock<Zone>>,
+    outline: OnceLock<[f32; 128]>,
     /// A recording is read at its own pitch, whatever key is played, unless one asks for it.
     pub own: bool,
+    /// Length in seconds at the original pitch.
+    pub seconds: f32,
+    /// Place in the list of calculated sounds.
+    which: usize,
+    /// One bit for each zone that a note has missed.
+    wanted: AtomicU32,
+    /// Stands in for a sound that nobody hears: everything about it is known, but it is not made.
+    silent: bool,
+}
+
+fn there<T>(x: T) -> OnceLock<T> {
+    let cell = OnceLock::new();
+    let _ = cell.set(x);
+    cell
 }
 
 impl Source {
-    pub fn silence() -> Self {
-        Self { zones: vec![Zone { data: vec![0.0; 68], len: 64, rate: RATE, root: 60.0 }], outline: [0.0; 128], own: false }
+    fn finished(zones: Vec<Raw>, outline: [f32; 128], own: bool) -> Self {
+        Self {
+            seconds: zones[0].len as f32 / zones[0].rate,
+            zones: zones.into_iter().map(|z| there(Zone::new(z))).collect(),
+            outline: there(outline),
+            own,
+            which: 0,
+            wanted: AtomicU32::new(0),
+            silent: false,
+        }
+    }
+
+    /// A calculated sound of which no zone is there yet.
+    fn planned(which: usize, silent: bool) -> Self {
+        Self {
+            zones: ROOTS.iter().map(|_| OnceLock::new()).collect(),
+            outline: OnceLock::new(),
+            own: false,
+            seconds: LONG as f32 / RATE,
+            which,
+            wanted: AtomicU32::new(0),
+            silent,
+        }
+    }
+
+    fn silence() -> Self {
+        Self::finished(vec![Raw { data: vec![0.0; 68], len: 64, rate: RATE, root: 60.0 }], [0.0; 128], false)
     }
 
     /// The zone for a pitch, and how fast it has to be read there, in samples for each second.
     #[inline]
     pub fn at(&self, pitch: f32) -> (usize, f32) {
-        if self.own {
-            // Copies at half the rate, one after the other, so that high notes do not fold back.
-            let k = ((pitch - self.zones[0].root - 3.0) / 12.0).ceil().clamp(0.0, (self.zones.len() - 1) as f32) as usize;
-            return (k, self.zones[k].rate * ((pitch - self.zones[k].root) / 12.0).exp2());
-        }
-        let k = ((pitch - ROOTS[0] + 8.0) / 12.0).floor().clamp(0.0, (self.zones.len() - 1) as f32) as usize;
-        (k, self.zones[k].rate * ((pitch - self.zones[k].root) / 12.0).exp2())
+        // Of recordings there are copies at half the rate, one after the other, so that high notes
+        // do not fold back.
+        let k = if self.own { ((pitch - 63.0) / 12.0).ceil() } else { number_at(pitch) };
+        let k = k.clamp(0.0, (self.zones.len() - 1) as f32) as usize;
+        let k = if self.silent || self.zones[k].get().is_some() { k } else { self.missing(k) };
+        let (rate, root) = self.zones[k].get().map_or_else(|| (2.0 * RATE, root(self.which, k)), |z| (z.rate, z.root));
+        (k, rate * ((pitch - root) / 12.0).exp2())
     }
+
+    /// Samples in this zone, also if it is not there.
+    #[inline]
+    pub fn len(&self, k: usize) -> usize {
+        self.zones[k].get().map_or(2 * LONG, |z| z.len)
+    }
+
+    /// The zone with this number. A grain can ask for one that no note has asked for, if it began
+    /// with another sound: while somebody plays it gets the next one, else its own. None if this
+    /// sound is only planned.
+    #[inline]
+    pub fn zone(&self, k: usize) -> Option<&Zone> {
+        let k = k.min(self.zones.len() - 1);
+        self.zones[k].get().or_else(|| self.instead(k))
+    }
+
+    #[cold]
+    fn instead(&self, k: usize) -> Option<&Zone> {
+        if self.silent {
+            return None;
+        }
+        if !is_live() {
+            self.fill(1 << k);
+        }
+        self.zones[k].get().or_else(|| self.nearest(k).and_then(|k| self.zones[k].get()))
+    }
+
+    fn nearest(&self, k: usize) -> Option<usize> {
+        (0..self.zones.len()).filter(|j| self.zones[*j].get().is_some()).min_by_key(|j| j.abs_diff(k))
+    }
+
+    /// Before the sound starts and in files the zone is made here. While somebody plays, the next
+    /// one stands in for it until it is there.
+    #[cold]
+    fn missing(&self, k: usize) -> usize {
+        if !is_live() {
+            self.fill(1 << k);
+            return k;
+        }
+        self.wanted.fetch_or(1 << k, Relaxed);
+        self.nearest(k).unwrap_or(k)
+    }
+
+    /// The zones that notes have missed, for the next order.
+    pub fn wanted(&self) -> f32 {
+        self.wanted.load(Relaxed) as f32
+    }
+
+    /// Makes what is not there yet of these zones, two side by side: each takes 5 MB for a moment.
+    fn fill(&self, zones: u32) {
+        let missing: Vec<usize> = (0..self.zones.len()).filter(|k| zones >> k & 1 == 1 && self.zones[*k].get().is_none()).collect();
+        for two in missing.chunks(2) {
+            std::thread::scope(|s| {
+                for k in two.iter().copied() {
+                    s.spawn(move || {
+                        let raw = make(self.which, k);
+                        if k == MIDDLE {
+                            let _ = self.outline.set(outline(&raw));
+                        }
+                        let _ = self.zones[k].set(Zone::new(splined(raw)));
+                    });
+                }
+            });
+        }
+    }
+}
+
+/// The zone whose sound the window shows.
+const MIDDLE: usize = 2;
+
+fn number_at(pitch: f32) -> f32 {
+    ((pitch - ROOTS[0] + 8.0) / 12.0).floor()
+}
+
+/// The first of the four zones that are made for the start, for a sound that is moved by so many
+/// semitones: the keys from 40 to 88. The rest comes with the first note that needs it.
+pub fn first_zone(semitones: f32) -> f32 {
+    number_at(40.0 + semitones).clamp(0.0, 2.0)
 }
 
 /// The spectrum of a station while it is drawn: power for each line of the transform.
@@ -634,7 +811,7 @@ fn rain(root: f32, seed: u32) -> Vec<f32> {
     out
 }
 
-fn finish(mut data: Vec<f32>, rate: f32, root: f32) -> Zone {
+fn finish(mut data: Vec<f32>, rate: f32, root: f32) -> Raw {
     let len = data.len();
     let mean = data.iter().sum::<f32>() / len as f32;
     let power = (data.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / len as f32).sqrt().max(1e-6);
@@ -643,7 +820,7 @@ fn finish(mut data: Vec<f32>, rate: f32, root: f32) -> Zone {
     let g = (0.2 / power).min(1.1 / peak);
     data.iter_mut().for_each(|x| *x = (*x - mean) * g);
     data.extend_from_within(..4);
-    Zone { data, len, rate, root }
+    Raw { data, len, rate, root }
 }
 
 /// The same loop with twice as many samples. Reading between samples leaves mirror images of
@@ -666,7 +843,7 @@ fn finer(data: &[f32]) -> Vec<f32> {
 /// Turns the samples of a loop into the weights of the cubic spline that goes through them, which
 /// is what the grains read: with the same four values it leaves mirror images 20 dB weaker than a
 /// curve that is laid through the samples themselves.
-fn splined(mut z: Zone) -> Zone {
+fn splined(mut z: Raw) -> Raw {
     const POLE: f32 = -0.267_949_2;
     let n = z.len;
     let d = &mut z.data[..n];
@@ -691,7 +868,7 @@ fn splined(mut z: Zone) -> Zone {
     z
 }
 
-fn outline(z: &Zone) -> [f32; 128] {
+fn outline(z: &Raw) -> [f32; 128] {
     let n = z.len / 128;
     let mut out: [f32; 128] =
         std::array::from_fn(|k| (z.data[k * n..(k + 1) * n].iter().map(|x| x * x).sum::<f32>() / n.max(1) as f32).sqrt());
@@ -700,26 +877,21 @@ fn outline(z: &Zone) -> [f32; 128] {
     out
 }
 
-fn make(which: usize) -> Source {
-    let zone = |k: usize| {
-        let (root, seed) = (ROOTS[k], (which * 100 + k) as u32 * 7919 + 13);
-        let data = match &ALL[which].1 {
-            Pad(draw) => pad(*draw, root, seed),
-            Hits { ring, count, parts, thud } => hits(*ring, *count, parts, *thud, root, (which * 100) as u32 * 7919 + 13),
-            Drops => drops(root, seed),
-            Rain => rain(root, seed),
-        };
-        finish(finer(&data), 2.0 * RATE, if let Pad(_) = &ALL[which].1 { on_line(root).1 } else { root })
+/// Makes one zone of a calculated sound, not yet as a spline.
+fn make(which: usize, k: usize) -> Raw {
+    let (root, seed) = (ROOTS[k], (which * 100 + k) as u32 * 7919 + 13);
+    let data = match &ALL[which].1 {
+        Pad(draw) => pad(*draw, root, seed),
+        Hits { ring, count, parts, thud } => hits(*ring, *count, parts, *thud, root, (which * 100) as u32 * 7919 + 13),
+        Drops => drops(root, seed),
+        Rain => rain(root, seed),
     };
-    // The zones have nothing to do with each other, so they are made side by side.
-    let zones: Vec<Zone> = std::thread::scope(|s| {
-        let all: Vec<_> = (0..ROOTS.len()).map(|k| s.spawn(move || zone(k))).collect();
-        all.into_iter().filter_map(|h| h.join().ok()).collect()
-    });
-    if zones.len() < ROOTS.len() {
-        return Source::silence();
-    }
-    Source { outline: outline(&zones[2]), zones: zones.into_iter().map(splined).collect(), own: false }
+    finish(finer(&data), 2.0 * RATE, self::root(which, k))
+}
+
+/// The pitch at which a zone of a calculated sound was made.
+fn root(which: usize, k: usize) -> f32 {
+    if let Pad(_) = &ALL[which].1 { on_line(ROOTS[k]).1 } else { ROOTS[k] }
 }
 
 /// A recording of the player, with copies at lower rates for high notes.
@@ -756,15 +928,37 @@ pub fn own(raw: &[f32]) -> Source {
         let len = half.len();
         let mut half = half;
         half.extend_from_within(..4);
-        zones.push(Zone { data: half, len, rate: last.rate * 0.5, root: 60.0 });
+        zones.push(Raw { data: half, len, rate: last.rate * 0.5, root: 60.0 });
     }
-    Source { outline: outline(&zones[0]), zones: zones.into_iter().map(splined).collect(), own: true }
+    let outline = outline(&zones[0]);
+    Source::finished(zones.into_iter().map(splined).collect(), outline, true)
 }
 
 static CACHE: Mutex<Vec<(u64, Weak<Source>)>> = Mutex::new(Vec::new());
 
+/// Silence, as long as nothing else is there. The clouds already wander through it, and very
+/// quickly, because it is so short. That decides where they are when their sound comes.
+pub fn nothing() -> Arc<Source> {
+    static NONE: Pool<(), Source> = Pool::new();
+    NONE.get((), Source::silence)
+}
+
+/// The number in the order for a sound that nobody hears. Of calculated ones only the measures are
+/// needed, so that its cloud can come back at any time.
+pub fn unheard(which: f32) -> f32 {
+    if (which as usize) < ALL.len() { -1.0 - which } else { which }
+}
+
 /// The sound with this number. Several windows and layers share what is already there.
-pub fn get(which: usize, shared: &Shared) -> Arc<Source> {
+/// `first` is the first of four zones that have to be there, `wanted` has a bit for each further one.
+pub fn get(which: f32, first: f32, wanted: f32, shared: &Shared) -> Arc<Source> {
+    if which < 0.0 {
+        static PLANNED: Pool<usize, Source> = Pool::new();
+        let which = (-1.0 - which) as usize;
+        return PLANNED.get(which, || Source::planned(which, true));
+    }
+    let which = which as usize;
+    let zones = 0b1111 << first as u32 | 1 << MIDDLE | wanted as u32;
     let raw = if which >= ALL.len() { shared.array(OWN[(which - ALL.len()).min(1)]).unwrap_or_default() } else { Vec::new() };
     let key = if which < ALL.len() {
         which as u64
@@ -776,18 +970,19 @@ pub fn get(which: usize, shared: &Shared) -> Arc<Source> {
         all.retain(|c| c.1.strong_count() > 0);
         all.iter().find(|c| c.0 == key).and_then(|c| c.1.upgrade())
     };
-    if let Some(s) = find() {
-        return s;
-    }
-    let s = Arc::new(if which < ALL.len() { make(which) } else { own(&raw) });
-    CACHE.lock().unwrap_or_else(PoisonError::into_inner).push((key, Arc::downgrade(&s)));
+    let s = find().unwrap_or_else(|| {
+        let s = Arc::new(if which < ALL.len() { Source::planned(which, false) } else { own(&raw) });
+        CACHE.lock().unwrap_or_else(PoisonError::into_inner).push((key, Arc::downgrade(&s)));
+        s
+    });
+    s.fill(zones);
     s
 }
 
 /// The outline of a calculated sound for the window, if it is there already.
 pub fn peek(which: usize) -> Option<[f32; 128]> {
     let all = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    all.iter().find(|c| c.0 == which as u64).and_then(|c| c.1.upgrade()).map(|s| s.outline)
+    all.iter().find(|c| c.0 == which as u64).and_then(|c| c.1.upgrade()).and_then(|s| s.outline.get().copied())
 }
 
 /// The outline of a recording, straight from what was loaded.
@@ -809,14 +1004,19 @@ pub fn own_number(which: usize) -> Option<usize> {
 mod tests {
     use super::*;
 
+    fn sound(z: &Zone) -> Raw {
+        let data = (0..z.len).map(|i| z.four(i)).map(|p| z.gain() * (p[0] + 4.0 * p[1] + p[2]) / 6.0).collect();
+        Raw { data, len: z.len, rate: z.rate, root: z.root }
+    }
+
     #[test]
     fn every_source_is_full_and_has_no_seam() {
         for (k, name) in NAMES.iter().enumerate().take(ALL.len()) {
-            let s = make(k);
-            assert_eq!(s.zones.len(), 6, "{name}");
-            for z in &s.zones {
+            let s = get(k as f32, 0.0, 63.0, &Shared::new(1));
+            assert_eq!(s.zones.iter().filter(|z| z.get().is_some()).count(), 6, "{name}");
+            for z in s.zones.iter().filter_map(OnceLock::get) {
                 // The zone holds the weights of a spline; the sound is what goes through them.
-                let z = Zone { data: (0..z.len).map(|i| (z.data[i] + 4.0 * z.data[i + 1] + z.data[i + 2]) / 6.0).collect(), ..*z };
+                let z = sound(z);
                 let power = (z.data[..z.len].iter().map(|x| x * x).sum::<f32>() / z.len as f32).sqrt();
                 let peak = z.data.iter().fold(0f32, |m, x| m.max(x.abs()));
                 assert!(power > 0.02 && peak < 1.2 && peak.is_finite(), "{name}, key {}: {power} {peak}", z.root);
@@ -836,9 +1036,10 @@ mod tests {
             raw.extend([x, x]);
         }
         let s = own(&raw);
-        let level = |z: &Zone| (z.data[..z.len].iter().map(|x| x * x).sum::<f32>() / z.len as f32).sqrt();
-        assert!(s.own && s.zones.len() == 4 && s.zones[3].rate == 6000.0);
-        assert!(level(&s.zones[1]) > 0.8 * level(&s.zones[0]) && level(&s.zones[2]) > 0.5 * level(&s.zones[0]));
-        assert!(level(&s.zones[3]) < 0.01 * level(&s.zones[0]), "{}", level(&s.zones[3]));
+        assert!(s.own && s.zones.len() == 4 && s.zone(3).unwrap().rate == 6000.0);
+        let level = [0, 1, 2, 3].map(|k| sound(s.zone(k).unwrap()).data.iter().map(|x| x * x).sum::<f32>()).map(f32::sqrt);
+        // Each copy has half as many samples as the one before.
+        assert!(level[1] > 0.56 * level[0] && level[2] > 0.25 * level[0]);
+        assert!(level[3] < 0.0035 * level[0], "{level:?}");
     }
 }

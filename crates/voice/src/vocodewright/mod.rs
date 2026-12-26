@@ -20,6 +20,7 @@ use wright_core::{Ctx, Def, Engine, Event, Family, Io, NOTES as TWELVE, SLICE, S
 use wright_dsp::delay::Line;
 use wright_dsp::osc::sine;
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::Reach;
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{Pole, Rng, corner, db, glide, mix, soft, to_db};
 
@@ -252,8 +253,11 @@ struct Robot {
     chip_in: f32,
     crowd: [Line; 2],
     sway: f32,
-    echo: [Line; 2],
+    /// As long as it rings.
+    echo: Reach<[Line; 2]>,
     echo_long: f32,
+    /// For how many samples nothing has gone into the echo or come out of it.
+    echo_quiet: f32,
     echo_dull: [Pole; 2],
     room: Space,
     roomy: f32,
@@ -312,8 +316,9 @@ impl Robot {
             chip_in: 0.0,
             crowd: std::array::from_fn(|_| Line::new((rate * 0.04) as usize)),
             sway: 0.0,
-            echo: std::array::from_fn(|_| Line::new((rate * 2.6) as usize)),
+            echo: Reach::new((rate * 2.6) as usize),
             echo_long: 0.3 * rate,
+            echo_quiet: f32::MAX,
             echo_dull: Default::default(),
             room: Space::new(rate),
             roomy: 0.0,
@@ -440,19 +445,33 @@ impl Robot {
             }
         }
         let quarter = 60.0 / ctx.tempo.max(20.0) * self.rate;
-        let long = (quarter * [0.25, 0.5, 0.75, 1.0, 1.5, 2.0][v.pick(P::ECHO_TIME).min(5)]).min(self.echo[0].longest() - 4.0);
+        let long = quarter * [0.25, 0.5, 0.75, 1.0, 1.5, 2.0][v.pick(P::ECHO_TIME).min(5)];
+        // What the longest line holds.
+        let long = long.min(((self.rate * 2.6) as usize + 8).next_power_of_two() as f32 - 9.0);
         let (level, back) = (v[P::ECHO], v[P::ECHO_BACK] * 0.92);
         let dull = corner(3200.0, self.rate);
+        let far = long.max(self.echo_long);
+        if level > 0.0 || self.echo_quiet <= far + n as f32 {
+            self.echo.need(far as usize + 8);
+        } else {
+            self.echo.rest();
+        }
+        let mut echo = self.echo.get();
+        let mut loudest = 0f32;
         for i in 0..n {
             self.echo_long += (long - self.echo_long) * 0.0004;
-            let (a, b) = (self.echo[0].read(self.echo_long), self.echo[1].read(self.echo_long));
+            let Some(echo) = echo.as_deref_mut() else { continue };
+            let (a, b) = (echo[0].read(self.echo_long), echo[1].read(self.echo_long));
             let (a, b) = (self.echo_dull[0].low(a, dull), self.echo_dull[1].low(b, dull));
             // From side to side.
-            self.echo[0].push(0.5 * (l[i] + r[i]) * level + b * back);
-            self.echo[1].push(a);
+            let x = 0.5 * (l[i] + r[i]) * level + b * back;
+            echo[0].push(x);
+            echo[1].push(a);
+            loudest = loudest.max(x.abs()).max(a.abs());
             l[i] += a;
             r[i] += b * 0.9;
         }
+        self.echo_quiet = if loudest > 1e-7 { 0.0 } else { self.echo_quiet + n as f32 };
         let room = v[P::ROOM];
         if room > 0.0 {
             self.roomy = 6.0;
@@ -471,6 +490,8 @@ impl Robot {
                 l[i] = l[i] * (1.0 - 0.35 * room) + a[i];
                 r[i] = r[i] * (1.0 - 0.35 * room) + b[i];
             }
+        } else {
+            self.room.rest();
         }
     }
 }

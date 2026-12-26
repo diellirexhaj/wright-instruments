@@ -3,7 +3,9 @@
 
 use crate::kit::frac;
 use std::f32::consts::TAU;
+use std::sync::Arc;
 use wright_dsp::Rng;
+use wright_dsp::store::Pool;
 
 pub const WAVES: &[&str] = &[
     "Sine",
@@ -115,6 +117,12 @@ fn formula(kind: usize, p: f32) -> f32 {
 }
 
 impl Tables {
+    /// All windows of the program read the same ones.
+    pub fn shared() -> Arc<Self> {
+        static ALL: Pool<(), Tables> = Pool::new();
+        ALL.get((), Self::new)
+    }
+
     pub fn new() -> Self {
         let mut all = Vec::with_capacity(WAVES.len() * (SIZE + 1));
         for kind in 0..WAVES.len() {

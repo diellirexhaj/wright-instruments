@@ -30,7 +30,7 @@ https://www.fabfilter.com/help/pro-q/using/dynamic-eq, https://www.fabfilter.com
 | Edit other instances from one window | yes | no |
 | Surround up to 9.1.6 | yes | no, stereo |
 | Full screen | yes | no, the window can be made larger |
-| Presets | about 100 | 42 |
+| Presets | about 100 | 121 |
 | Modulation (2 LFOs, macros, matrix), MIDI learn | no | yes, from the common part |
 
 ## Where it falls short

@@ -2,7 +2,8 @@
 //! and things that are broken.
 
 use crate::shape::{self, Shape, corner, fold, soft, starved, steps};
-use std::sync::LazyLock;
+use std::sync::Arc;
+use wright_dsp::store::{Later, Pool};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
@@ -389,4 +390,9 @@ pub const NAMES: &[&str] = &{
     out
 };
 
-pub static SHAPES: LazyLock<Vec<Shape>> = LazyLock::new(|| STYLES.iter().map(|s| Shape::new(s.curve)).collect());
+/// The curve of one style, which all who use it read together. The size to ask for is one more than
+/// the place of the style.
+pub fn shape() -> Later<Arc<Shape>> {
+    static SHAPES: Pool<usize, Shape> = Pool::new();
+    Later::new(|size| SHAPES.get(size - 1, || Shape::new(STYLES[size - 1].curve)))
+}

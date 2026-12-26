@@ -6,6 +6,7 @@ use super::pipe::{Blow, Family, Pipe, low};
 use crate::lanes::{Moves, Tuned};
 use crate::line::Line;
 use crate::player::{Slide, Sway, TRILL_STEPS};
+use wright_dsp::crew::Member;
 use wright_dsp::{Rng, corner, db, glide, mix, soft, span};
 
 pub const TONGUES: &[&str] = &["By touch", "Soft", "Firm", "Short", "Breath alone", "Slap", "Flutter", "Repeated", "Only air"];
@@ -99,6 +100,24 @@ pub struct Player {
     pub at: (f32, f32),
     pub cents: f32,
     pub level: f32,
+    /// The wave in the tube, in samples.
+    pub round: f32,
+}
+
+impl Member for Player {
+    fn follow(&mut self, old: &Self) {
+        macro_rules! same {
+            ($($name:ident),*) => {
+                let Self { line, $($name),* } = old;
+                self.line.follow(line);
+                $(self.$name = *$name;)*
+            };
+        }
+        same!(
+            aim, pipe, note, busy, down, wait, act, tongue, t, moved, vel, e, press, ending, slide, sway, upper, trill_t, beat, growl, rng,
+            own, form, out, wind, click, last, os, choose, at, cents, level, round
+        );
+    }
 }
 
 impl Player {
@@ -138,6 +157,7 @@ impl Player {
             at: (0.7, 0.7),
             cents: 0.0,
             level: 0.0,
+            round: 0.0,
             rng,
         }
     }
@@ -428,7 +448,8 @@ impl Player {
             blow.drive *= 0.25;
             blow.lips *= if k.family == Family::Cone { 1.0 } else { 0.35 };
         }
-        self.line.fit((period * 1.12) as usize + 2);
+        self.round = period * 1.12;
+        self.line.fit(self.round as usize + 2);
         let size = st.size;
         let blown = air
             * self.press.min(1.5)

@@ -1,6 +1,8 @@
 //! The last seconds of the sound, and heads that read them from any place at any speed.
 
 use std::f64::consts::PI;
+use std::sync::Arc;
+use wright_dsp::store::{Later, Pool};
 
 /// Points on each side of a place that are read. The plugin is late by as many samples, so that
 /// the present can be read as exactly as the past.
@@ -9,44 +11,84 @@ const TAPS: usize = 2 * AHEAD;
 const PARTS: usize = 512;
 
 pub struct Tape {
-    data: Vec<[f32; 2]>,
+    /// As long as somebody looks back.
+    data: Later<Vec<[f32; 2]>>,
     /// Samples written since the start. The newest one is `written - 1`.
     pub written: u64,
     /// A curve through 16 points for every 512th of a sample.
-    table: Vec<[f32; TAPS]>,
+    table: Arc<Curves>,
+}
+
+type Curves = Vec<[f32; TAPS]>;
+
+fn curves() -> Curves {
+    (0..=PARTS)
+        .map(|p| {
+            let t = p as f64 / PARTS as f64;
+            let mut row = [0f64; TAPS];
+            for (k, x) in row.iter_mut().enumerate() {
+                let d = k as f64 - (AHEAD as f64 - 1.0) - t;
+                let sinc = if d.abs() < 1e-9 { 1.0 } else { (PI * d).sin() / (PI * d) };
+                let u = d / AHEAD as f64;
+                let window = if u.abs() < 1.0 { 0.42 + 0.5 * (PI * u).cos() + 0.08 * (2.0 * PI * u).cos() } else { 0.0 };
+                *x = sinc * window;
+            }
+            // A level that stands still comes out as it is.
+            let sum: f64 = row.iter().sum();
+            row.map(|x| (x / sum) as f32)
+        })
+        .collect()
 }
 
 impl Tape {
-    pub fn new(seconds: f32, rate: f32) -> Self {
-        let size = ((seconds * rate) as usize).next_power_of_two();
-        let table = (0..=PARTS)
-            .map(|p| {
-                let t = p as f64 / PARTS as f64;
-                let mut row = [0f64; TAPS];
-                for (k, x) in row.iter_mut().enumerate() {
-                    let d = k as f64 - (AHEAD as f64 - 1.0) - t;
-                    let sinc = if d.abs() < 1e-9 { 1.0 } else { (PI * d).sin() / (PI * d) };
-                    let u = d / AHEAD as f64;
-                    let window = if u.abs() < 1.0 { 0.42 + 0.5 * (PI * u).cos() + 0.08 * (2.0 * PI * u).cos() } else { 0.0 };
-                    *x = sinc * window;
-                }
-                // A level that stands still comes out as it is.
-                let sum: f64 = row.iter().sum();
-                row.map(|x| (x / sum) as f32)
-            })
-            .collect();
-        Self { data: vec![[0.0; 2]; size], written: 0, table }
+    /// A tape on which one can look back by so many samples. [`Tape::need`] changes that.
+    pub fn new(samples: usize) -> Self {
+        static CURVES: Pool<(), Curves> = Pool::new();
+        let mut tape = Self { data: Later::new(|size| vec![[0.0; 2]; size]), written: 0, table: CURVES.get((), curves) };
+        tape.need(samples);
+        tape
+    }
+
+    /// Says once for every slice how far back somebody looks. When the tape gets longer, what was
+    /// already forgotten stays silent.
+    pub fn need(&mut self, samples: usize) {
+        let written = self.written as usize;
+        self.data.need_room((samples + 2 * TAPS).next_power_of_two(), |old, new| {
+            let least = old.len().min(new.len());
+            // In both of them all of this lies in one or two pieces.
+            let from = written.saturating_sub(least);
+            let seam = (written & !(least - 1)).max(from);
+            for (a, b) in [(from, seam), (seam, written)] {
+                let (i, j) = (a & (old.len() - 1), a & (new.len() - 1));
+                new[j..j + b - a].copy_from_slice(&old[i..i + b - a]);
+            }
+            const SOFT: usize = 256;
+            if from > 0 && new.len() > old.len() {
+                let mask = new.len() - 1;
+                (0..SOFT).for_each(|k| new[(from + k) & mask] = new[(from + k) & mask].map(|x| x * k as f32 / SOFT as f32));
+            }
+        });
     }
 
     #[inline]
     pub fn push(&mut self, x: [f32; 2]) {
-        let mask = self.data.len() - 1;
-        self.data[self.written as usize & mask] = x;
+        if let Some(data) = self.data.get() {
+            let mask = data.len() - 1;
+            data[self.written as usize & mask] = x;
+        }
         self.written += 1;
     }
 
     pub fn clear(&mut self) {
-        self.data.fill([0.0; 2]);
+        if let Some(data) = self.data.get() {
+            data.fill([0.0; 2]);
+        }
+    }
+
+    /// What was written as this sample.
+    #[inline]
+    fn sample(&self, k: usize) -> [f32; 2] {
+        self.data.peek().map_or([0.0; 2], |d| d[k & (d.len() - 1)])
     }
 
     /// The present, as the heads see it.
@@ -57,7 +99,7 @@ impl Tape {
 
     /// Longest way back.
     pub fn longest(&self) -> f64 {
-        (self.data.len() - 2 * TAPS) as f64
+        self.data.peek().map_or(0.0, |d| (d.len() - 2 * TAPS) as f64)
     }
 
     #[inline]
@@ -66,10 +108,11 @@ impl Tape {
         let place = place.clamp((now - self.longest()).max(0.0), now.max(0.0));
         let whole = place as u64;
         let part = place - whole as f64;
-        let mask = self.data.len() - 1;
         if part < 1e-6 {
-            return self.data[whole as usize & mask];
+            return self.sample(whole as usize);
         }
+        let Some(data) = self.data.peek() else { return [0.0; 2] };
+        let mask = data.len() - 1;
         let fine = part * PARTS as f64;
         let row = fine as usize;
         let t = (fine - row as f64) as f32;
@@ -77,7 +120,7 @@ impl Tape {
         let first = (whole as usize).wrapping_sub(AHEAD - 1);
         let mut out = [0f32; 2];
         for k in 0..TAPS {
-            let x = self.data[first.wrapping_add(k) & mask];
+            let x = data[first.wrapping_add(k) & mask];
             let g = a[k] + (b[k] - a[k]) * t;
             out[0] += x[0] * g;
             out[1] += x[1] * g;
@@ -305,7 +348,8 @@ pub struct Bend {
 impl Bend {
     pub fn new(rate: f32) -> Self {
         Self {
-            tape: Tape::new(0.2, rate),
+            // The head is never more than one and a half grains and a fade behind.
+            tape: Tape::new((0.06 * rate) as usize),
             behind: 0.0,
             old: 0.0,
             fade: 0.0,
@@ -360,7 +404,7 @@ impl Bend {
         const WIN: usize = 48;
         let every = self.grain * 0.28 / WIN as f64;
         let mono = |p: f64| {
-            let x = self.tape.data[p.max(0.0) as usize & (self.tape.data.len() - 1)];
+            let x = self.tape.sample(p.max(0.0) as usize);
             x[0] + x[1]
         };
         let here = now - self.behind;

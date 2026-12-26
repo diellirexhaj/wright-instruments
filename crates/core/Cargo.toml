@@ -9,6 +9,7 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+wright-same = { path = "../same" } # REMOVE BEFORE A RELEASE
 wright-dsp.workspace = true
 egui.workspace = true
 rfd = "0.18.0"
@@ -17,6 +18,7 @@ serde_json = "1.0.157"
 image = { version = "0.25.10", default-features = false, features = ["png"], optional = true }
 
 [features]
+default = ["pictures"] # REMOVE BEFORE A RELEASE
 pictures = ["dep:image"]
 
 [lints]

@@ -20,7 +20,7 @@ https://www.fabfilter.com/help/pro-l/using/advancedsettings
 | Clipper before it | no | yes, with its curve, soft corner and inner rate |
 | Surround up to 9.1.6 | yes | no, stereo |
 | Small and full screen view | yes | no, the window can be resized |
-| Presets | many | 29 |
+| Presets | many | 66 |
 
 ## Where it falls short
 

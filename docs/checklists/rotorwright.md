@@ -18,7 +18,7 @@ What the paid ones do was read on the pages below, not tried by hand. "Measured"
 | Lamp phaser and tremolo | separate plugins | yes; five kinds of tremolo, alone or in front of the rotor | more |
 | Window | photo of the cabinet | walnut cabinet cut open, horn and drum turn as fast as they sound | own |
 | Real cabinet as reference | T-RackS Leslie: approved by the maker | **no**, only published speeds, sizes and the border | missing |
-| Presets | T-RackS Leslie: own ones | 48 in 8 banks | |
+| Presets | T-RackS Leslie: own ones | 79 in 8 banks | |
 | Load | – | 4.5 % of one core at most (measured) | |
 | Stereo input | – | folded to one for the rotor; the sides can be added again | |
 

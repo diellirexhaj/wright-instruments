@@ -3,6 +3,7 @@
 use super::P::{self, *};
 use super::bodies::{KINDS, PICKUPS};
 use wright_core::Preset;
+use wright_core::common::C;
 
 /// Corrections in dB that bring every sound to the loudness of what goes in, measured with the bench.
 const LEVELS: &[(&str, f32)] = &[
@@ -46,10 +47,43 @@ const LEVELS: &[(&str, f32)] = &[
     ("Sitar, plugged in", 6.5),
     ("Harp with a glued pickup", 5.5),
     ("Thin body made deep", 3.5),
+    ("Guitar loop, dark and small", 5.0),
+    ("Trap nylon, wide and wet", 2.5),
+    ("Guitar for house, thin and quick", 4.5),
+    ("Old sample, wooden box", 4.0),
+    ("Strums that breathe with the bar", 7.5),
+    ("Slope shoulders, round and dark", 2.0),
+    ("Jumbo in rosewood, two microphones", 2.5),
+    ("Travel guitar grows up", 2.0),
+    ("Close enough to hear the wood", 4.0),
+    ("Half as large as usual", 2.5),
+    ("Lullaby, one lamp on", 4.0),
+    ("Flamenco in a stone yard", 5.0),
+    ("Tenor ukulele, soft thumb", 4.5),
+    ("Baritone ukulele, two players", 4.0),
+    ("Octave mandolin in the pub", 5.0),
+    ("Bouzouki by an open window", 2.5),
+    ("Oud, deep belly", 1.0),
+    ("Violin on a small stage", 10.0),
+    ("Cello in the chapel", 7.0),
+    ("Double bass, gut and growl", 3.0),
+    ("Festival at noon", 3.0),
+    ("One guitar fills the room", 3.5),
+    ("Pickup only, repaired", 4.0),
+    ("High strings for a chorus", 6.0),
+    ("Pressed flat, fifties radio", 1.5),
+    ("Four players in a hall", 1.5),
+    ("Any string in a banjo", 1.5),
+    ("Strings in a tin cone", 11.0),
+    ("Body made of ice", 3.0),
+    ("A box as large as a door", -5.5),
+    ("Wood that opens and closes", 7.0),
+    ("Heard through the floor", 4.0),
 ];
 
 pub fn all() -> Vec<Preset> {
     let mut all = list();
+    all.extend(more());
     for p in &mut all {
         if let Some((_, level)) = LEVELS.iter().find(|l| l.0 == p.name) {
             p.values.push((LEVEL as usize, *level));
@@ -287,6 +321,399 @@ fn list() -> Vec<Preset> {
             studio,
             "Church, late in the evening",
             &[wood("Concert guitar, spruce"), (MIC, 4.0), (DISTANCE, 0.9), (ROOM_KIND, 4.0), (ROOM, 0.6), (SOFT, 0.4)],
+        ),
+    ]
+}
+
+/// Sounds for songs, beats and stages of today.
+fn more() -> Vec<Preset> {
+    let own = super::DEFS.len();
+    let s = |bank: &str, name: &str, set: &[(P, f32)]| {
+        // On all of these macro 1 adds air, macro 2 the second player and macro 3 the room.
+        Preset::new(bank, name).with(set).moved(own, 3, 10, AIR, 0.35).moved(own, 4, 11, DOUBLE, 0.7).moved(own, 5, 12, ROOM, 0.6)
+    };
+    let (steel, nylon, others, stage, studio) = ("Steel strings", "Nylon strings", "Other instruments", "On stage", "Studio and more");
+    let (beats, odd) = ("For beats", "Wrong boxes and far places");
+    vec![
+        // ---- beats ----
+        s(
+            beats,
+            "Guitar loop, dark and small",
+            &[
+                wood("Travel guitar"),
+                (BRIGHT, -0.8),
+                (HIGHS, -9.0),
+                (AIR, -12.0),
+                (LOWS, -4.0),
+                (LOW_CUT, 110.0),
+                (PRESS, 0.7),
+                (ROOM, 0.0),
+            ],
+        ),
+        s(
+            beats,
+            "Trap nylon, wide and wet",
+            &[
+                wood("Concert guitar, cedar"),
+                (DOUBLE, 0.8),
+                (DOUBLE_LATE, 0.03),
+                (HIGHS, -4.0),
+                (ROOM_KIND, 3.0),
+                (ROOM, 0.7),
+                (ROOM_SIZE, 1.6),
+                (LOW_CUT, 90.0),
+            ],
+        ),
+        s(
+            beats,
+            "Guitar for house, thin and quick",
+            &[
+                wood("Thin, for the stage"),
+                (LOW_CUT, 260.0),
+                (LOWS, -8.0),
+                (HIGHS, 5.0),
+                (AIR, 6.0),
+                (PRESS, 0.8),
+                (PRESS_TIME, 0.1),
+                (ROOM, 0.0),
+            ],
+        ),
+        s(
+            beats,
+            "Old sample, wooden box",
+            &[
+                wood("Ladder braced, 1930"),
+                (MIDS, 8.0),
+                (MIDS_AT, 1100.0),
+                (HIGHS, -12.0),
+                (AIR, -12.0),
+                (LOW_CUT, 220.0),
+                (PRESS, 0.9),
+                (ROOM, 0.2),
+                (ROOM_KIND, 0.0),
+            ],
+        ),
+        s(beats, "Strums that breathe with the bar", &[wood("Jumbo, maple"), (PRESS, 0.5), (HIGHS, 2.0), (LOW_CUT, 120.0), (ROOM, 0.2)])
+            .fx(own, &[(C::LFO1_SYNC, 5.0), (C::LFO1_SHAPE, 2.0)])
+            .moved(own, 0, 1, LEVEL, 0.14),
+        // ---- steel ----
+        s(
+            steel,
+            "Slope shoulders, round and dark",
+            &[wood("Slope shoulders"), (BRIGHT, -0.4), (LOWS, 2.0), (HIGHS, -3.0), (DISTANCE, 0.2), (MIC, 2.0)],
+        ),
+        s(
+            steel,
+            "Jumbo in rosewood, two microphones",
+            &[wood("Jumbo, rosewood"), (MIC, 5.0), (MIC_WIDTH, 1.0), (RING, 1.5), (LOWS, 3.0), (AIR, 4.0), (ROOM_KIND, 2.0), (ROOM, 0.15)],
+        ),
+        s(
+            steel,
+            "Travel guitar grows up",
+            &[wood("Travel guitar"), (SIZE, 1.35), (RING, 1.4), (LOWS, 5.0), (LOW_CUT, 40.0), (DISTANCE, 0.3), (ROOM, 0.18)],
+        ),
+        s(
+            steel,
+            "Close enough to hear the wood",
+            &[
+                wood("Orchestra size"),
+                (DISTANCE, 0.0),
+                (MIC, 1.0),
+                (BLEND, 1.0),
+                (RING, 1.7),
+                (LOWS, -9.0),
+                (MIDS, 10.0),
+                (MIDS_AT, 1900.0),
+                (AIR, 6.0),
+                (ROOM, 0.0),
+                (DETAIL, 1.0),
+            ],
+        ),
+        s(
+            steel,
+            "Half as large as usual",
+            &[
+                wood("Parlour"),
+                (BLEND, 1.0),
+                (SIZE, 0.7),
+                (RING, 0.35),
+                (BRIGHT, 0.7),
+                (LOWS, -9.0),
+                (LOW_CUT, 160.0),
+                (ROOM_KIND, 0.0),
+                (ROOM, 0.45),
+                (ROOM_SIZE, 0.6),
+            ],
+        ),
+        // ---- nylon ----
+        s(
+            nylon,
+            "Lullaby, one lamp on",
+            &[
+                wood("Concert guitar, spruce"),
+                (HIGHS, -11.0),
+                (AIR, -12.0),
+                (LOWS, 3.0),
+                (SOFT, 0.9),
+                (PRESS, 0.9),
+                (PRESS_TIME, 0.8),
+                (DISTANCE, 0.2),
+                (ROOM_KIND, 3.0),
+                (ROOM, 0.45),
+                (ROOM_SIZE, 0.8),
+            ],
+        ),
+        s(
+            nylon,
+            "Flamenco in a stone yard",
+            &[wood("Flamenco"), (MIC, 4.0), (DISTANCE, 0.7), (RING, 0.5), (HIGHS, 3.0), (ROOM_KIND, 2.0), (ROOM, 0.55), (ROOM_SIZE, 1.8)],
+        ),
+        // ---- others ----
+        s(
+            others,
+            "Tenor ukulele, soft thumb",
+            &[wood("Tenor ukulele"), (SOFT, 0.6), (HIGHS, -4.0), (LOW_CUT, 90.0), (DISTANCE, 0.3), (PRESS, 0.3)],
+        ),
+        s(
+            others,
+            "Baritone ukulele, two players",
+            &[wood("Baritone ukulele"), (DOUBLE, 0.7), (DOUBLE_LOOSE, 0.8), (MIC_WIDTH, 0.9), (LOW_CUT, 70.0), (ROOM, 0.2)],
+        ),
+        s(
+            others,
+            "Octave mandolin in the pub",
+            &[wood("Octave mandolin"), (MIDS, 3.0), (MIDS_AT, 900.0), (ROOM_KIND, 0.0), (ROOM, 0.45), (ROOM_SIZE, 1.5)],
+        ),
+        s(
+            others,
+            "Bouzouki by an open window",
+            &[
+                wood("Bouzouki"),
+                (MIC, 1.0),
+                (DOUBLE, 0.6),
+                (DOUBLE_LATE, 0.018),
+                (HIGHS, 7.0),
+                (AIR, 10.0),
+                (LOWS, -11.0),
+                (DISTANCE, 0.5),
+                (ROOM_KIND, 2.0),
+                (ROOM, 0.35),
+                (LOW_CUT, 160.0),
+            ],
+        ),
+        s(
+            others,
+            "Oud, deep belly",
+            &[wood("Oud"), (SIZE, 1.3), (LOWS, 4.0), (HIGHS, -4.0), (RING, 1.4), (LOW_CUT, 35.0), (ROOM_KIND, 2.0), (ROOM, 0.25)],
+        ),
+        s(
+            others,
+            "Violin on a small stage",
+            &[
+                wood("Violin"),
+                pickup("In the bridge, bowed"),
+                (LOW_CUT, 170.0),
+                (HIGHS, -3.0),
+                (DISTANCE, 0.6),
+                (ROOM_KIND, 1.0),
+                (ROOM, 0.3),
+                (GUARD, 1.0),
+            ],
+        ),
+        s(
+            others,
+            "Cello in the chapel",
+            &[wood("Cello"), pickup("In the bridge, bowed"), (MIC, 4.0), (DISTANCE, 0.9), (ROOM_KIND, 4.0), (ROOM, 0.6), (LOWS, 2.0)],
+        ),
+        s(
+            others,
+            "Double bass, gut and growl",
+            &[
+                wood("Double bass"),
+                (LOW_CUT, 28.0),
+                (MIDS, 5.0),
+                (MIDS_AT, 800.0),
+                (PRESS, 0.6),
+                (DISTANCE, 0.1),
+                (ROOM, 0.08),
+                (SIZE, 1.15),
+            ],
+        ),
+        // ---- stage ----
+        s(
+            stage,
+            "Festival at noon",
+            &[
+                wood("Dreadnought, spruce"),
+                (BLEND, 0.5),
+                (LOW_CUT, 90.0),
+                (LOWS, 5.0),
+                (MIDS, -13.0),
+                (MIDS_AT, 480.0),
+                (HIGHS, 8.0),
+                (AIR, 6.0),
+                (PRESS, 1.0),
+                (PRESS_TIME, 0.1),
+                (GUARD, 1.0),
+                (DEEP, -24.0),
+                (ROOM, 0.0),
+            ],
+        ),
+        s(
+            stage,
+            "One guitar fills the room",
+            &[
+                wood("Harp guitar"),
+                (DOUBLE, 0.5),
+                (DOUBLE_LATE, 0.045),
+                (LOWS, 5.0),
+                (LOW_CUT, 30.0),
+                (PRESS, 0.5),
+                (ROOM, 0.3),
+                (ROOM_KIND, 3.0),
+            ],
+        ),
+        s(
+            stage,
+            "Pickup only, repaired",
+            &[
+                wood("Grand auditorium"),
+                (BLEND, 0.1),
+                (QUACK, 1.0),
+                (SOFT, 1.0),
+                (COLOUR, 1.0),
+                (LOWS, 5.0),
+                (HIGHS, -8.0),
+                (PRESS, 0.6),
+                (ROOM, 0.05),
+            ],
+        ),
+        // ---- studio ----
+        s(
+            studio,
+            "High strings for a chorus",
+            &[
+                wood("Twelve frets, small"),
+                (LOW_CUT, 300.0),
+                (LOWS, -12.0),
+                (AIR, 10.0),
+                (HIGHS, 5.0),
+                (DOUBLE, 0.9),
+                (DOUBLE_LATE, 0.012),
+                (MIC_WIDTH, 1.0),
+            ],
+        ),
+        s(
+            studio,
+            "Pressed flat, fifties radio",
+            &[
+                wood("Archtop"),
+                (PRESS, 1.0),
+                (PRESS_TIME, 0.8),
+                (MIC, 3.0),
+                (MIC_WIDTH, 0.0),
+                (HIGHS, -8.0),
+                (AIR, -12.0),
+                (LOWS, -6.0),
+                (ROOM_KIND, 1.0),
+                (ROOM, 0.35),
+            ],
+        ),
+        s(
+            studio,
+            "Four players in a hall",
+            &[
+                wood("Dreadnought, mahogany"),
+                (DOUBLE, 1.0),
+                (DOUBLE_LATE, 0.055),
+                (DOUBLE_LOOSE, 1.0),
+                (ROOM_KIND, 3.0),
+                (ROOM, 0.45),
+                (ROOM_SIZE, 1.3),
+            ],
+        ),
+        // ---- wrong boxes ----
+        s(
+            odd,
+            "Any string in a banjo",
+            &[
+                wood("Banjo"),
+                (BLEND, 1.0),
+                (SIZE, 0.7),
+                (RING, 0.3),
+                (MIDS, 10.0),
+                (MIDS_AT, 2600.0),
+                (LOWS, -10.0),
+                (ROOM, 0.0),
+                (PRESS, 0.6),
+            ],
+        ),
+        s(
+            odd,
+            "Strings in a tin cone",
+            &[
+                wood("Resonator"),
+                (BLEND, 1.0),
+                (SIZE, 0.7),
+                (RING, 1.8),
+                (MIDS, 8.0),
+                (MIDS_AT, 1900.0),
+                (LOW_CUT, 200.0),
+                (ROOM_KIND, 2.0),
+                (ROOM, 0.2),
+            ],
+        ),
+        s(
+            odd,
+            "Body made of ice",
+            &[
+                wood("Harp"),
+                (BLEND, 1.0),
+                (RING, 2.0),
+                (SIZE, 1.4),
+                (AIR, 10.0),
+                (LOWS, -6.0),
+                (ROOM_KIND, 4.0),
+                (ROOM, 0.75),
+                (ROOM_SIZE, 2.0),
+            ],
+        ),
+        s(
+            odd,
+            "A box as large as a door",
+            &[
+                wood("Double bass"),
+                (BLEND, 1.0),
+                (SIZE, 1.4),
+                (RING, 1.6),
+                (LOWS, 6.0),
+                (HIGHS, -10.0),
+                (LOW_CUT, 20.0),
+                (ROOM_KIND, 0.0),
+                (ROOM, 0.4),
+                (ROOM_SIZE, 2.0),
+            ],
+        ),
+        s(odd, "Wood that opens and closes", &[wood("Sitar"), (BLEND, 0.8), (ROOM, 0.25), (RING, 1.5)])
+            .fx(own, &[(C::LFO1_SYNC, 3.0), (C::LFO1_SHAPE, 0.0), (C::LFO2_SYNC, 4.0), (C::LFO2_SHAPE, 1.0)])
+            .moved(own, 0, 1, MIDS_AT, 0.45)
+            .moved(own, 1, 2, HIGHS, 0.4)
+            .with(&[(MIDS, 12.0)]),
+        s(
+            odd,
+            "Heard through the floor",
+            &[
+                wood("Cello"),
+                (BLEND, 0.9),
+                (BRIGHT, -1.0),
+                (HIGHS, -15.0),
+                (AIR, -12.0),
+                (LOWS, 8.0),
+                (DISTANCE, 1.0),
+                (MIC, 4.0),
+                (ROOM_KIND, 1.0),
+                (ROOM, 0.5),
+            ],
         ),
     ]
 }

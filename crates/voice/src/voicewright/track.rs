@@ -156,10 +156,16 @@ impl Track {
     }
 }
 
+/// While nobody plays or looks, only what was heard is kept.
+enum Kept {
+    Whole(Arc<Track>),
+    Heard(Vec<(u32, u32)>),
+}
+
 struct Entry {
     place: usize,
     owner: Option<Weak<Shared>>,
-    track: Arc<Track>,
+    track: Kept,
 }
 
 static ALL: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
@@ -169,18 +175,43 @@ fn find(place: usize, owner: Option<Weak<Shared>>) -> Arc<Track> {
     all.retain(|e| e.owner.as_ref().is_none_or(|o| o.strong_count() > 0));
     if let Some(e) = all.iter_mut().find(|e| e.place == place) {
         if e.owner.is_none() {
-            e.owner = owner;
+            e.owner = owner.clone();
         }
-        return e.track.clone();
+        if let Kept::Heard(all) = &e.track {
+            let track = Track::new();
+            for (k, (sung, out)) in all.iter().enumerate() {
+                track.sung[k].store(*sung, Relaxed);
+                track.out[k].store(*out, Relaxed);
+            }
+            track.end.store(all.len(), Relaxed);
+            e.track = Kept::Whole(Arc::new(track));
+        }
+        if let Kept::Whole(track) = &e.track {
+            return track.clone();
+        }
     }
     let track = Arc::new(Track::new());
-    all.push(Entry { place, owner, track: track.clone() });
+    all.push(Entry { place, owner, track: Kept::Whole(track.clone()) });
     track
 }
 
 /// The track of this plugin, for its sound.
 pub fn mine(shared: &Arc<Shared>) -> Arc<Track> {
     find(Arc::as_ptr(shared) as usize, Some(Arc::downgrade(shared)))
+}
+
+/// The sound of this plugin ends. Its track may be wanted again, but not all of its room.
+pub fn leave(track: &Arc<Track>) {
+    let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|e| e.owner.as_ref().is_none_or(|o| o.strong_count() > 0));
+    if let Some(e) = all.iter_mut().find(|e| matches!(&e.track, Kept::Whole(t) if Arc::ptr_eq(t, track)))
+        // Besides this list and the one who leaves there is nobody.
+        && Arc::strong_count(track) == 2
+    {
+        let end = track.end.load(Relaxed).min(PLACES);
+        e.track = Kept::Heard((0..end).map(|k| (track.sung[k].load(Relaxed), track.out[k].load(Relaxed))).collect());
+    }
+    all.shrink_to_fit();
 }
 
 /// The same for the window and the helper, who only see what is shared.

@@ -2,7 +2,8 @@
 
 use crate::lanes::{less, sines};
 use std::f32::consts::{PI, TAU};
-use std::sync::OnceLock;
+use std::sync::Arc;
+use wright_dsp::store::Pool;
 
 pub const WIDE: usize = 8;
 /// Formants, the open nose, and what is above the formants that make vowels.
@@ -23,9 +24,10 @@ pub fn open_part(k: f32) -> f32 {
 }
 
 /// One round of every source, with fewer partials for every octave: `[shape][level][LONG + 1]`.
-pub fn waves() -> &'static [f32] {
-    static WAVES: OnceLock<Vec<f32>> = OnceLock::new();
-    WAVES.get_or_init(|| {
+/// All choirs read the same ones, and the last one takes them away.
+pub fn waves() -> Arc<Vec<f32>> {
+    static MADE: Pool<(), Vec<f32>> = Pool::new();
+    MADE.get((), || {
         let sin: Vec<f32> = (0..LONG).map(|i| (TAU * i as f32 / LONG as f32).sin()).collect();
         let mut out = vec![0.0; ALL * LEVELS * (LONG + 1)];
         for shape in 0..ALL {
@@ -78,15 +80,18 @@ pub fn waves() -> &'static [f32] {
 /// One round of a source, and its beginning once more.
 pub type Round = [f32; LONG + 1];
 
-/// The tables for two shapes and a step of phase per sample.
-pub fn tables(shapes: [usize; 2], step: f32) -> [&'static Round; 2] {
+/// Which tables are right for two shapes and a step of phase per sample, see [`round`].
+pub fn tables(shapes: [usize; 2], step: f32) -> [usize; 2] {
     // The exponent of a number is the whole part of its logarithm.
     let partials = less(0.46 / step.max(1e-5), 1e6).max(1.0);
     let level = ((partials.to_bits() >> 23) as usize - 127).min(LEVELS - 1);
-    shapes.map(|shape| {
-        let at = (shape.min(ALL - 1) * LEVELS + level) * (LONG + 1);
-        waves()[at..at + LONG + 1].try_into().expect("the slice has this length")
-    })
+    shapes.map(|shape| shape.min(ALL - 1) * LEVELS + level)
+}
+
+/// One of the tables of [`waves`].
+pub fn round(waves: &[f32], which: usize) -> &Round {
+    let at = which * (LONG + 1);
+    waves[at..at + LONG + 1].try_into().expect("the slice has this length")
 }
 
 /// Reads the tables of eight singers.
@@ -310,7 +315,8 @@ mod tests {
     #[test]
     fn loose_folds_have_less_treble() {
         let power = |shape: usize, k: usize| {
-            let [t, _] = tables([shape, shape], 1.0 / 1200.0);
+            let all = waves();
+            let t = round(&all, tables([shape, shape], 1.0 / 1200.0)[0]);
             let (mut a, mut b) = (0.0, 0.0);
             for (i, x) in t[..LONG].iter().enumerate() {
                 let (s, c) = (TAU * (i * k % LONG) as f32 / LONG as f32).sin_cos();
