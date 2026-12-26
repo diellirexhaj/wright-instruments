@@ -1,0 +1,24 @@
+[package]
+name = "wright-haze"
+description = "Clouds and frozen sound, a tape keyboard, and a player of chords"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wright-dsp.workspace = true
+wright-core.workspace = true
+egui.workspace = true
+
+[features]
+pictures = ["wright-core/pictures"]
+
+[lints]
+workspace = true
+
+[[example]]
+name = "bench-haze"
+required-features = ["pictures"]
