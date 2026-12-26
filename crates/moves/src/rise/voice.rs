@@ -582,7 +582,7 @@ impl Voice {
                 }
                 2 => (0..n).for_each(|k| top[k] = sine(t[k]) + 0.22 * sine(2.0 * t[k]) + 0.10 * sine(3.0 * t[k])),
                 5 => {
-                    let (ratio, deep) = (1.4142 * if j % 2 == 0 { 1.0 } else { 2.51 }, 0.06 + 0.42 * q);
+                    let (ratio, deep) = (std::f32::consts::SQRT_2 * if j % 2 == 0 { 1.0 } else { 2.51 }, 0.06 + 0.42 * q);
                     for k in 0..n {
                         o = turn(o + d[k] * ratio);
                         other[k] = o;
