@@ -29,6 +29,24 @@ pub const NAMES: &[&str] = &[
     "Guiro",
     "Palms",
     "Triangle",
+    "Tupan",
+    "Dhol",
+    "Taiko",
+    "Timbales",
+    "Talking drum",
+    "Cuica",
+    "Surdo",
+    "Tamborim",
+    "Bodhran",
+    "Castanets",
+    "Finger cymbals",
+    "Janggu",
+    "Mridangam",
+    "Riq",
+    "Finger snap",
+    "Stomp",
+    "Shekere",
+    "Shime daiko",
 ];
 
 pub const CONGA: f32 = 0.0;
@@ -49,11 +67,48 @@ pub const AGOGO: f32 = 14.0;
 pub const GUIRO: f32 = 15.0;
 pub const PALMS: f32 = 16.0;
 pub const TRIANGLE: f32 = 17.0;
+pub const TUPAN: f32 = 18.0;
+pub const DHOL: f32 = 19.0;
+pub const TAIKO: f32 = 20.0;
+pub const TIMBALES: f32 = 21.0;
+pub const TALKING: f32 = 22.0;
+pub const CUICA: f32 = 23.0;
+pub const SURDO: f32 = 24.0;
+pub const TAMBORIM: f32 = 25.0;
+pub const BODHRAN: f32 = 26.0;
+pub const CASTANETS: f32 = 27.0;
+pub const CYMBALS: f32 = 28.0;
+pub const JANGGU: f32 = 29.0;
+pub const MRIDANGAM: f32 = 30.0;
+pub const RIQ: f32 = 31.0;
+pub const SNAP: f32 = 32.0;
+pub const STOMP: f32 = 33.0;
+pub const SHEKERE: f32 = 34.0;
+pub const SHIME: f32 = 35.0;
 
 enum Modes {
     /// Radius in metres, weight of the air, spring of the air inside, brightness, stiffness.
     Skin(f32, f32, f32, f32, f32),
     /// Ratio, strength, length.
+    List(&'static [(f32, f32, f32)]),
+    /// Several things in one: the two skins of a barrel, a skin and its shell, two drums and a bell.
+    Parts(&'static [Part]),
+}
+
+/// Most parts that an instrument has.
+const PARTS: usize = 4;
+
+struct Part {
+    /// Pitch, seconds until 60 dB are lost, and how loud it is beside the others.
+    hz: f32,
+    ring: f32,
+    level: f32,
+    what: What,
+}
+
+enum What {
+    /// As in [`Modes::Skin`], and how many of its shapes are calculated.
+    Skin(f32, f32, f32, f32, f32, usize),
     List(&'static [(f32, f32, f32)]),
 }
 
@@ -99,8 +154,14 @@ pub struct Stroke {
     /// Semitones: at once, and slowly while it rings.
     pitch: f32,
     slide: f32,
+    /// Seconds in which most of the slide is done.
+    pace: f32,
     /// More blows after the first: how many, and seconds between them.
     more: (u32, f32),
+    /// How strongly the blow meets each part of an instrument that has several.
+    on: [f32; PARTS],
+    /// Seconds for which a wet cloth rubs instead of a blow: it sticks and slips once in a round.
+    rub: f32,
 }
 
 const S: Stroke = Stroke {
@@ -117,7 +178,10 @@ const S: Stroke = Stroke {
     over: 0.004,
     pitch: 0.0,
     slide: 0.0,
+    pace: 0.11,
     more: (0, 0.0),
+    on: [1.0, 0.0, 0.0, 0.0],
+    rub: 0.0,
 };
 const NO_AIR: Cavity = (0.0, 0.1, 0.0);
 const NO_SEEDS: (f32, f32, f32, f32, f32, bool) = (0.0, 0.1, 1000.0, 5000.0, 1.0, false);
@@ -151,7 +215,7 @@ const fn sticks(names: [&'static str; STROKES], touch: f32, low: f32, damp: f32)
     ]
 }
 
-pub static KINDS: [Kind; 18] = [
+pub static KINDS: [Kind; 36] = [
     Kind {
         name: "Conga",
         hz: 196.0,
@@ -470,6 +534,470 @@ pub static KINDS: [Kind; 18] = [
             Stroke { name: "Soft", touch: 0.2, level: 0.4, damp: 0.05, ..S },
         ],
     },
+    // The big drum of the Balkans: a thick stick on the heavy skin, a thin rod on the light one.
+    Kind {
+        name: "Tupan",
+        hz: 74.0,
+        ring: 0.75,
+        modes: Modes::Parts(&[
+            Part { hz: 74.0, ring: 0.75, level: 1.0, what: What::Skin(0.26, 0.9, 0.5, 3.0, 0.0004, 44) },
+            Part { hz: 152.0, ring: 0.38, level: 0.55, what: What::Skin(0.26, 1.3, 0.0, 7.0, 0.0001, 36) },
+        ]),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.10,
+        strokes: [
+            Stroke { name: "Stick", at: 0.35, touch: 4.2, on: [1.0, 0.18, 0.0, 0.0], snap: 0.08, snap_hz: 1100.0, ..S },
+            Stroke {
+                name: "Switch",
+                at: 0.85,
+                touch: 0.25,
+                level: 0.8,
+                low: 0.5,
+                on: [0.02, 1.0, 0.0, 0.0],
+                snap: 0.45,
+                snap_hz: 4200.0,
+                ..S
+            },
+            Stroke { name: "Deep", at: 0.08, touch: 6.0, level: 1.1, on: [1.0, 0.22, 0.0, 0.0], snap: 0.04, snap_hz: 700.0, ..S },
+            Stroke {
+                name: "Pressed",
+                at: 0.35,
+                touch: 4.5,
+                level: 0.9,
+                damp: 0.09,
+                on: [1.0, 0.1, 0.0, 0.0],
+                snap: 0.1,
+                snap_hz: 900.0,
+                ..S
+            },
+            Stroke {
+                name: "Light switch",
+                at: 0.9,
+                touch: 0.3,
+                level: 0.42,
+                low: 0.5,
+                on: [0.0, 1.0, 0.0, 0.0],
+                snap: 0.4,
+                snap_hz: 3800.0,
+                ..S
+            },
+        ],
+    },
+    // A paste inside the bass skin makes it heavy; a hard blow stretches it, and its pitch falls back.
+    Kind {
+        name: "Dhol",
+        hz: 78.0,
+        ring: 0.6,
+        modes: Modes::Parts(&[
+            Part { hz: 78.0, ring: 0.6, level: 1.0, what: What::Skin(0.19, 0.6, 0.35, 2.6, 0.0002, 40) },
+            Part { hz: 330.0, ring: 0.22, level: 0.6, what: What::Skin(0.17, 0.15, 0.0, 6.0, 0.0005, 40) },
+        ]),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.30,
+        strokes: [
+            Stroke {
+                name: "Ge",
+                at: 0.4,
+                touch: 3.2,
+                pitch: 3.0,
+                slide: -3.0,
+                pace: 0.07,
+                on: [1.0, 0.1, 0.0, 0.0],
+                snap: 0.06,
+                snap_hz: 900.0,
+                ..S
+            },
+            Stroke { name: "Na", at: 0.9, touch: 0.22, level: 0.75, low: 0.6, on: [0.0, 1.0, 0.0, 0.0], snap: 0.5, snap_hz: 3600.0, ..S },
+            Stroke {
+                name: "Dha",
+                at: 0.45,
+                touch: 1.4,
+                level: 0.85,
+                pitch: 3.0,
+                slide: -3.0,
+                pace: 0.07,
+                on: [1.0, 0.9, 0.0, 0.0],
+                snap: 0.4,
+                snap_hz: 3600.0,
+                ..S
+            },
+            Stroke { name: "Ke", at: 0.4, touch: 2.6, level: 0.8, damp: 0.05, on: [1.0, 0.1, 0.0, 0.0], snap: 0.2, snap_hz: 1000.0, ..S },
+            Stroke { name: "Ti", at: 0.92, touch: 0.3, level: 0.42, low: 0.6, on: [0.0, 1.0, 0.0, 0.0], snap: 0.35, snap_hz: 4000.0, ..S },
+        ],
+    },
+    // Thick hide on both ends of a hollow trunk. The rim is struck as well and sounds of wood.
+    Kind {
+        name: "Taiko",
+        hz: 66.0,
+        ring: 1.4,
+        modes: Modes::Parts(&[
+            Part { hz: 66.0, ring: 1.4, level: 1.0, what: What::Skin(0.38, 0.55, 1.0, 3.2, 0.0012, 60) },
+            Part {
+                hz: 540.0,
+                ring: 0.07,
+                level: 0.6,
+                what: What::List(&[
+                    (1.0, 1.0, 1.0),
+                    (1.47, 0.8, 0.8),
+                    (2.1, 0.7, 0.6),
+                    (2.9, 0.5, 0.5),
+                    (4.2, 0.35, 0.35),
+                    (6.1, 0.2, 0.25),
+                ]),
+            },
+        ]),
+        cavity: (95.0, 0.35, 0.35),
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.00,
+        strokes: [
+            Stroke { name: "Don", at: 0.34, touch: 7.0, air: 0.4, on: [1.0, 0.05, 0.0, 0.0], snap: 0.1, snap_hz: 700.0, ..S },
+            Stroke { name: "Ka", at: 0.96, touch: 0.35, level: 0.5, on: [0.04, 1.0, 0.0, 0.0], snap: 0.3, snap_hz: 1900.0, ..S },
+            Stroke { name: "Deep don", at: 0.25, touch: 10.0, level: 1.25, air: 1.0, snap: 0.06, snap_hz: 500.0, ..S },
+            Stroke { name: "Tsu", at: 0.34, touch: 6.0, level: 0.85, damp: 0.12, air: 0.2, snap: 0.12, snap_hz: 800.0, ..S },
+            Stroke { name: "Ko", at: 0.36, touch: 6.0, level: 0.42, air: 0.2, snap: 0.1, snap_hz: 900.0, ..S },
+        ],
+    },
+    // Two drums with steel shells, the shell itself and the bell between them.
+    Kind {
+        name: "Timbales",
+        hz: 330.0,
+        ring: 0.45,
+        modes: Modes::Parts(&[
+            Part { hz: 330.0, ring: 0.45, level: 1.0, what: What::Skin(0.178, 0.15, 0.0, 9.0, 0.0006, 27) },
+            Part { hz: 247.0, ring: 0.5, level: 1.0, what: What::Skin(0.19, 0.18, 0.0, 9.0, 0.0006, 27) },
+            Part {
+                hz: 1250.0,
+                ring: 0.12,
+                level: 0.5,
+                what: What::List(&[(1.0, 0.8, 1.0), (1.37, 1.0, 0.9), (1.9, 0.8, 0.8), (2.6, 0.7, 0.6), (3.7, 0.5, 0.5), (5.2, 0.3, 0.4)]),
+            },
+            Part {
+                hz: 760.0,
+                ring: 0.28,
+                level: 0.7,
+                what: What::List(&[(1.0, 1.0, 1.0), (1.51, 0.8, 0.8), (2.6, 0.5, 0.6), (3.4, 0.35, 0.5), (4.7, 0.25, 0.35)]),
+            },
+        ]),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 0.95,
+        strokes: [
+            Stroke { name: "High", at: 0.4, touch: 0.9, on: [1.0, 0.1, 0.06, 0.0], snap: 0.12, snap_hz: 2600.0, ..S },
+            Stroke { name: "Rim shot", at: 0.9, touch: 0.35, level: 1.0, on: [1.0, 0.1, 0.3, 0.0], snap: 0.4, snap_hz: 2800.0, ..S },
+            Stroke { name: "Low", at: 0.4, touch: 1.1, on: [0.1, 1.0, 0.06, 0.0], snap: 0.12, snap_hz: 2200.0, ..S },
+            Stroke { name: "Shell", at: 0.5, touch: 0.25, level: 0.45, on: [0.02, 0.02, 1.0, 0.0], snap: 0.1, snap_hz: 4500.0, ..S },
+            Stroke { name: "Bell", at: 0.5, touch: 0.3, level: 0.7, on: [0.0, 0.0, 0.0, 1.0], snap: 0.05, snap_hz: 4000.0, ..S },
+        ],
+    },
+    // Pressing the cords under the arm stretches both skins, and the drum speaks.
+    Kind {
+        name: "Talking drum",
+        hz: 165.0,
+        ring: 0.45,
+        modes: Modes::Skin(0.08, 0.2, 0.9, 4.5, 0.0003),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.20,
+        strokes: [
+            Stroke { name: "Middle", at: 0.4, touch: 1.8, snap: 0.08, snap_hz: 1600.0, ..S },
+            Stroke { name: "Rising", at: 0.4, touch: 1.6, pitch: -3.0, slide: 10.0, pace: 0.09, snap: 0.08, snap_hz: 1600.0, ..S },
+            Stroke {
+                name: "Falling",
+                at: 0.4,
+                touch: 1.6,
+                level: 1.05,
+                pitch: 7.0,
+                slide: -12.0,
+                pace: 0.10,
+                snap: 0.08,
+                snap_hz: 1600.0,
+                ..S
+            },
+            Stroke { name: "High, held", at: 0.4, touch: 1.4, level: 0.9, pitch: 7.0, damp: 0.09, snap: 0.14, snap_hz: 1900.0, ..S },
+            Stroke { name: "Light", at: 0.5, touch: 1.6, level: 0.42, pitch: 2.0, damp: 0.2, snap: 0.12, snap_hz: 1900.0, ..S },
+        ],
+    },
+    // A wet cloth pulls at a reed that is tied to the skin from inside, and lets go once in a round.
+    Kind {
+        name: "Cuica",
+        hz: 311.13,
+        ring: 0.10,
+        modes: Modes::List(&[
+            (1.0, 1.0, 1.0),
+            (2.0, 0.8, 0.9),
+            (3.0, 0.45, 0.8),
+            (4.0, 0.35, 0.7),
+            (5.0, 0.2, 0.6),
+            (6.0, 0.14, 0.5),
+            (7.0, 0.1, 0.45),
+            (8.0, 0.08, 0.4),
+        ]),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 0.20,
+        strokes: [
+            Stroke { name: "High", touch: 0.7, level: 0.5, pitch: 7.0, rub: 0.16, snap: 0.03, snap_hz: 2400.0, ..S },
+            Stroke { name: "Rising", touch: 0.7, level: 0.5, pitch: 1.0, slide: 9.0, pace: 0.08, rub: 0.24, snap: 0.03, ..S },
+            Stroke { name: "Low", touch: 0.9, level: 0.5, rub: 0.20, snap: 0.03, snap_hz: 1600.0, ..S },
+            Stroke { name: "Falling", touch: 0.7, level: 0.5, pitch: 9.0, slide: -8.0, pace: 0.09, rub: 0.26, snap: 0.03, ..S },
+            Stroke { name: "Short", touch: 0.9, level: 0.26, pitch: 5.0, rub: 0.07, snap: 0.04, ..S },
+        ],
+    },
+    // The heart of the samba: a wide light drum and a soft beater, and the other hand on the skin.
+    Kind {
+        name: "Surdo",
+        hz: 55.0,
+        ring: 1.5,
+        modes: Modes::Skin(0.28, 0.8, 0.6, 2.6, 0.0002),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.05,
+        strokes: [
+            Stroke { name: "Open", at: 0.3, touch: 6.0, snap: 0.05, snap_hz: 700.0, ..S },
+            Stroke { name: "Rim", at: 0.97, touch: 0.6, level: 0.8, low: 0.05, damp: 0.06, snap: 0.6, snap_hz: 1800.0, ..S },
+            Stroke { name: "Deep", at: 0.05, touch: 8.0, level: 1.1, ..S },
+            Stroke { name: "Closed", at: 0.3, touch: 6.0, level: 0.95, damp: 0.09, snap: 0.07, snap_hz: 700.0, ..S },
+            Stroke { name: "Hand", at: 0.5, touch: 5.0, level: 0.42, damp: 0.12, snap: 0.2, snap_hz: 800.0, ..S },
+        ],
+    },
+    Kind {
+        name: "Tamborim",
+        hz: 620.0,
+        ring: 0.12,
+        modes: Modes::Skin(0.075, 0.05, 0.0, 8.0, 0.0008),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.50,
+        strokes: [
+            Stroke { name: "Open", at: 0.4, touch: 0.5, snap: 0.4, snap_hz: 3000.0, ..S },
+            Stroke { name: "Accent", at: 0.7, touch: 0.3, level: 1.2, snap: 0.6, snap_hz: 3600.0, ..S },
+            Stroke { name: "Turned", at: 0.3, touch: 0.9, level: 0.9, pitch: -2.0, snap: 0.25, snap_hz: 2400.0, ..S },
+            Stroke { name: "Pressed", at: 0.4, touch: 0.5, level: 0.9, pitch: 2.0, damp: 0.035, snap: 0.45, snap_hz: 3200.0, ..S },
+            Stroke { name: "Finger", at: 0.3, touch: 1.2, level: 0.3, damp: 0.04, snap: 0.3, snap_hz: 1800.0, ..S },
+        ],
+    },
+    // One hand strikes with a short stick that has two ends, the other presses the skin from inside.
+    Kind {
+        name: "Bodhran",
+        hz: 98.0,
+        ring: 0.5,
+        modes: Modes::Skin(0.22, 1.1, 0.0, 3.4, 0.0002),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.25,
+        strokes: [
+            Stroke { name: "Down", at: 0.5, touch: 2.4, damp: 0.6, snap: 0.14, snap_hz: 1700.0, ..S },
+            Stroke { name: "Rim", at: 0.96, touch: 0.6, level: 0.8, low: 0.15, damp: 0.12, snap: 0.5, snap_hz: 2300.0, ..S },
+            Stroke { name: "Low", at: 0.2, touch: 4.2, level: 1.1, snap: 0.05, snap_hz: 800.0, ..S },
+            Stroke { name: "Pressed", at: 0.5, touch: 2.2, level: 0.9, pitch: 5.0, damp: 0.10, snap: 0.2, snap_hz: 1900.0, ..S },
+            Stroke { name: "Up, light", at: 0.55, touch: 2.0, level: 0.42, damp: 0.16, snap: 0.25, snap_hz: 1900.0, ..S },
+        ],
+    },
+    Kind {
+        name: "Castanets",
+        hz: 1750.0,
+        ring: 0.035,
+        modes: Modes::List(&[(1.0, 1.0, 1.0), (1.32, 0.8, 0.9), (1.9, 0.7, 0.7), (2.8, 0.6, 0.5), (4.1, 0.4, 0.4)]),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.80,
+        strokes: [
+            Stroke { name: "Click", touch: 0.18, ..S },
+            Stroke { name: "Both hands", touch: 0.15, level: 1.1, more: (1, 0.012), ..S },
+            Stroke { name: "Low pair", touch: 0.2, pitch: -4.0, ..S },
+            Stroke { name: "Roll", touch: 0.18, level: 0.7, more: (5, 0.05), ..S },
+            Stroke { name: "Light", touch: 0.22, level: 0.4, ..S },
+        ],
+    },
+    Kind {
+        name: "Finger cymbals",
+        hz: 2650.0,
+        ring: 1.6,
+        modes: Modes::List(&[(1.0, 1.0, 1.0), (1.83, 0.55, 0.8), (2.74, 0.6, 0.7), (3.61, 0.35, 0.5), (4.9, 0.25, 0.35)]),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 0.85,
+        strokes: [
+            Stroke { name: "Ring", touch: 0.12, ..S },
+            Stroke { name: "Clap", touch: 0.15, level: 1.1, damp: 0.04, snap: 0.4, snap_hz: 5500.0, ..S },
+            Stroke { name: "Low one", touch: 0.16, pitch: -1.2, ..S },
+            Stroke { name: "Choked", touch: 0.14, level: 0.9, damp: 0.09, ..S },
+            Stroke { name: "Light", touch: 0.18, level: 0.4, damp: 0.6, ..S },
+        ],
+    },
+    // An hourglass with a thick skin for the soft mallet and a thin one for the bamboo stick.
+    Kind {
+        name: "Janggu",
+        hz: 96.0,
+        ring: 0.5,
+        modes: Modes::Parts(&[
+            Part { hz: 96.0, ring: 0.5, level: 1.0, what: What::Skin(0.2, 0.5, 0.3, 2.6, 0.0003, 40) },
+            Part { hz: 262.0, ring: 0.3, level: 0.6, what: What::Skin(0.2, 0.3, 0.0, 6.0, 0.0003, 40) },
+        ]),
+        cavity: (118.0, 0.2, 0.3),
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.15,
+        strokes: [
+            Stroke { name: "Gung", at: 0.3, touch: 4.0, air: 0.5, on: [1.0, 0.1, 0.0, 0.0], snap: 0.05, snap_hz: 800.0, ..S },
+            Stroke {
+                name: "Deok",
+                at: 0.7,
+                touch: 0.3,
+                level: 0.75,
+                air: 0.05,
+                on: [0.04, 1.0, 0.0, 0.0],
+                snap: 0.35,
+                snap_hz: 3200.0,
+                ..S
+            },
+            Stroke { name: "Deong", at: 0.4, touch: 1.8, level: 0.85, air: 0.5, on: [1.0, 0.9, 0.0, 0.0], snap: 0.3, snap_hz: 3000.0, ..S },
+            Stroke { name: "Gung, closed", at: 0.3, touch: 4.0, level: 0.9, damp: 0.07, air: 0.3, snap: 0.1, snap_hz: 900.0, ..S },
+            Stroke { name: "Gi", at: 0.85, touch: 0.35, level: 0.42, on: [0.0, 1.0, 0.0, 0.0], snap: 0.3, snap_hz: 3400.0, ..S },
+        ],
+    },
+    // One long drum: the right skin has a black spot and sings in whole partials, the left one is bass.
+    Kind {
+        name: "Mridangam",
+        hz: 261.63,
+        ring: 1.0,
+        modes: Modes::Parts(&[
+            Part {
+                hz: 261.63,
+                ring: 1.0,
+                level: 1.0,
+                what: What::List(&[
+                    (1.0, 0.5, 0.9),
+                    (2.0, 1.0, 1.0),
+                    (3.0, 0.85, 0.85),
+                    (4.01, 0.5, 0.6),
+                    (5.03, 0.35, 0.45),
+                    (6.1, 0.2, 0.3),
+                    (8.2, 0.14, 0.2),
+                    (11.0, 0.08, 0.12),
+                ]),
+            },
+            Part {
+                hz: 130.81,
+                ring: 0.55,
+                level: 1.1,
+                what: What::List(&[(1.0, 1.0, 1.0), (1.95, 0.4, 0.6), (2.9, 0.25, 0.4), (3.9, 0.15, 0.25), (5.2, 0.1, 0.15)]),
+            },
+        ]),
+        cavity: (120.0, 0.12, 0.3),
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 0.85,
+        strokes: [
+            Stroke { name: "Dhin", at: 0.5, touch: 1.3, air: 0.1, on: [1.0, 0.1, 0.0, 0.0], snap: 0.05, ..S },
+            Stroke { name: "Nam", at: 0.95, touch: 0.4, low: 0.2, snap: 0.25, snap_hz: 3600.0, ..S },
+            Stroke { name: "Thom", at: 0.3, touch: 4.0, air: 0.5, on: [0.0, 1.0, 0.0, 0.0], snap: 0.05, snap_hz: 700.0, ..S },
+            Stroke { name: "Ta", at: 0.3, touch: 0.8, damp: 0.03, air: 0.2, on: [1.0, 0.2, 0.0, 0.0], snap: 0.5, snap_hz: 1800.0, ..S },
+            Stroke { name: "Ki", at: 0.3, touch: 0.8, level: 0.45, damp: 0.03, air: 0.1, snap: 0.4, snap_hz: 2400.0, ..S },
+        ],
+    },
+    // A small tight frame drum with five pairs of heavy cymbals.
+    Kind {
+        name: "Riq",
+        hz: 210.0,
+        ring: 0.35,
+        modes: Modes::Skin(0.11, 0.2, 0.0, 7.0, 0.0003),
+        cavity: NO_AIR,
+        rattle: (0.95, 0.16, 650.0, 8300.0, 2.2, false),
+        extra: "Rings",
+        loud: 1.10,
+        strokes: [
+            Stroke { name: "Dum", at: 0.3, touch: 3.0, snap: 0.05, snap_hz: 900.0, seeds: 0.35, ..S },
+            Stroke { name: "Tak", at: 0.94, touch: 0.45, low: 0.3, snap: 0.35, snap_hz: 3600.0, seeds: 0.7, ..S },
+            Stroke { name: "Slap", at: 0.15, touch: 0.8, level: 0.8, damp: 0.05, snap: 0.6, snap_hz: 1500.0, seeds: 0.9, ..S },
+            Stroke { name: "Rings", level: 0.0, seeds: 0.8, ..S },
+            Stroke { name: "Shake", level: 0.0, seeds: 0.35, over: 0.04, ..S },
+        ],
+    },
+    Kind {
+        name: "Finger snap",
+        hz: 1750.0,
+        ring: 0.028,
+        modes: Modes::List(&[(1.0, 1.0, 1.0), (1.7, 0.6, 0.7), (2.6, 0.5, 0.5), (3.9, 0.3, 0.4)]),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.90,
+        strokes: [
+            Stroke { name: "Snap", touch: 0.18, snap: 0.8, snap_hz: 2600.0, ..S },
+            Stroke { name: "Loud", touch: 0.14, level: 1.25, snap: 1.0, snap_hz: 3000.0, ..S },
+            Stroke { name: "Low", touch: 0.25, pitch: -4.0, snap: 0.6, snap_hz: 1600.0, ..S },
+            Stroke { name: "Two hands", touch: 0.18, level: 0.8, snap: 0.7, snap_hz: 2500.0, more: (1, 0.014), ..S },
+            Stroke { name: "Soft", touch: 0.25, level: 0.42, snap: 0.6, snap_hz: 2200.0, ..S },
+        ],
+    },
+    // A foot on a floor of boards.
+    Kind {
+        name: "Stomp",
+        hz: 62.0,
+        ring: 0.22,
+        modes: Modes::List(&[(1.0, 1.0, 1.0), (1.7, -0.7, 0.7), (2.6, 0.5, 0.5), (3.9, -0.35, 0.35), (6.3, 0.2, 0.2), (9.5, -0.12, 0.12)]),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.00,
+        strokes: [
+            Stroke { name: "Stomp", touch: 5.0, snap: 0.15, snap_hz: 500.0, ..S },
+            Stroke { name: "Heel", touch: 0.8, level: 0.8, low: 0.3, pitch: 2.0, snap: 0.4, snap_hz: 1400.0, ..S },
+            Stroke { name: "Both feet", touch: 6.0, level: 0.8, snap: 0.12, snap_hz: 400.0, more: (1, 0.016), ..S },
+            Stroke { name: "Muffled", touch: 6.0, level: 0.9, damp: 0.06, snap: 0.1, snap_hz: 400.0, ..S },
+            Stroke { name: "Toe", touch: 1.4, level: 0.42, low: 0.5, pitch: 3.0, snap: 0.3, snap_hz: 1100.0, ..S },
+        ],
+    },
+    // A gourd in a net of beads; the palm on its bottom moves the air in it.
+    Kind {
+        name: "Shekere",
+        hz: 165.0,
+        ring: 0.16,
+        modes: Modes::List(&[(1.0, 1.0, 1.0), (2.1, 0.3, 0.6), (3.4, 0.2, 0.4)]),
+        cavity: NO_AIR,
+        rattle: (1.0, 0.075, 2600.0, 4600.0, 1.3, false),
+        extra: "Beads",
+        loud: 0.80,
+        strokes: [
+            Stroke { name: "Shake", level: 0.0, seeds: 1.0, over: 0.03, ..S },
+            Stroke { name: "Accent", touch: 4.0, level: 0.15, seeds: 1.05, over: 0.018, ..S },
+            Stroke { name: "Bottom", touch: 5.0, seeds: 0.6, ..S },
+            Stroke { name: "Catch", touch: 3.0, level: 0.1, seeds: 0.8, over: 0.006, ..S },
+            Stroke { name: "Back", level: 0.0, seeds: 0.5, over: 0.05, ..S },
+        ],
+    },
+    // The small taiko that keeps the time: thick hide, stretched as hard as the ropes allow.
+    Kind {
+        name: "Shime daiko",
+        hz: 520.0,
+        ring: 0.17,
+        modes: Modes::Skin(0.13, 0.12, 0.5, 5.0, 0.0025),
+        cavity: NO_AIR,
+        rattle: NO_SEEDS,
+        extra: "Air",
+        loud: 1.60,
+        strokes: [
+            Stroke { name: "Ten", at: 0.2, touch: 1.1, snap: 0.18, snap_hz: 2200.0, ..S },
+            Stroke { name: "Edge", at: 0.85, touch: 0.6, level: 1.1, low: 0.4, snap: 0.4, snap_hz: 2900.0, ..S },
+            Stroke { name: "Deep ten", at: 0.05, touch: 1.7, level: 1.05, snap: 0.1, snap_hz: 1500.0, ..S },
+            Stroke { name: "Pressed", at: 0.3, touch: 1.2, level: 0.85, damp: 0.04, snap: 0.25, snap_hz: 1800.0, ..S },
+            Stroke { name: "Tsuku", at: 0.3, touch: 1.2, level: 0.42, snap: 0.2, snap_hz: 2300.0, ..S },
+        ],
+    },
 ];
 
 /// What the player has set for one instrument.
@@ -498,6 +1026,14 @@ pub struct Hand {
     count: usize,
     /// Modes from here on are the air inside.
     air_from: usize,
+    /// Where the modes of each part end, and the seconds in which a hand ends its sound.
+    ends: [u8; PARTS],
+    held: [f32; PARTS],
+    /// The cloth that rubs: samples left and at the beginning, part of a round, force, contact.
+    rub: (f32, f32, f32, f32, f32),
+    pace: f32,
+    /// What does not move in the sound of the newer kinds: a blow pushes to one side only.
+    still: [f32; 2],
     blows: Blows,
     rattle: Rattle,
     rng: Rng,
@@ -516,6 +1052,13 @@ pub struct Hand {
     pub alive: bool,
 }
 
+/// How loud a shape of a skin is beside the drum.
+fn heard(t: &Tone, radius: f32) -> f32 {
+    let size = std::f32::consts::TAU * t.freq * radius / 343.0;
+    let far = (size / (1.0 + size)).powi(shapes()[t.shape].m.min(6) as i32);
+    0.35 * t.close + 0.65 * t.over * far
+}
+
 fn fall(seconds: f32, rate: f32) -> f32 {
     (-6.907_755 / (seconds.max(1e-4) * rate)).exp()
 }
@@ -529,6 +1072,11 @@ impl Hand {
             tones: [Tone::default(); MOST],
             count: 0,
             air_from: 0,
+            ends: [MOST as u8; PARTS],
+            held: [0.0; PARTS],
+            rub: (0.0, 1.0, 0.0, 0.0, 0.0),
+            pace: S.pace,
+            still: [0.0; 2],
             blows: Blows::default(),
             rattle: Rattle::new(seed),
             rng: Rng::new(seed + 1),
@@ -553,6 +1101,9 @@ impl Hand {
         self.rattle.stop();
         self.snap = 0.0;
         self.more.0 = 0;
+        self.rub.0 = 0.0;
+        self.held = [0.0; PARTS];
+        self.still = [0.0; 2];
         self.alive = false;
     }
 
@@ -571,7 +1122,58 @@ impl Hand {
         let long = 9f32.powf(2.0 * s.ring - 1.0);
         let bright = 3f32.powf(2.0 * s.tone - 1.0);
         self.count = 0;
+        self.ends = [MOST as u8; PARTS];
         match k.modes {
+            Modes::Parts(all) => {
+                for (p, part) in all.iter().enumerate() {
+                    let from = self.count;
+                    match part.what {
+                        What::Skin(radius, air, spring, dull, stiff, most) => {
+                            let skin = Skin {
+                                freq: part.hz * up,
+                                radius,
+                                air,
+                                spring,
+                                other: 1.1,
+                                ring: part.ring * long * 0.85,
+                                dull: dull * bright,
+                                stiff,
+                                near: 0.05 / bright.sqrt(),
+                                mic: 0.55,
+                            };
+                            self.count += skin.tones(&mut self.tones[from..(from + most).min(MOST - 1)]);
+                            for t in &mut self.tones[from..self.count] {
+                                t.close = heard(t, radius);
+                            }
+                        }
+                        What::List(list) => {
+                            for (i, (ratio, level, ring)) in list.iter().enumerate() {
+                                for j in 0..PAIRS {
+                                    let split = 1.0 + 0.004 * j as f32 * (0.5 + dice(i as u32, 5, 9));
+                                    let tilt = ratio.powf(0.9 * (2.0 * s.tone - 1.0));
+                                    self.tones[self.count] = Tone {
+                                        freq: part.hz * up * ratio * split,
+                                        t60: part.ring * ring * long,
+                                        close: level * tilt * if j == 0 { 1.0 } else { 0.45 },
+                                        over: 0.0,
+                                        shape: i,
+                                        share: 1.0,
+                                    };
+                                    self.count += 1;
+                                }
+                            }
+                        }
+                    }
+                    self.ends[p] = self.count as u8;
+                    // The same blow makes every part as loud as its table says.
+                    let all = (from..self.count).map(|i| {
+                        let d = self.feel(k, i, 0.5) * self.tones[i].close;
+                        d * d / (1.0 + (self.tones[i].freq * 0.0018).powi(4))
+                    });
+                    let share = part.level / all.sum::<f32>().sqrt().max(1e-6);
+                    self.tones[from..self.count].iter_mut().for_each(|t| t.close *= share);
+                }
+            }
             Modes::Skin(radius, air, spring, dull, stiff) => {
                 let skin = Skin {
                     freq: k.hz * up,
@@ -591,9 +1193,7 @@ impl Hand {
                 // is small beside the wave hardly sends that anywhere: this is why the round first
                 // shape is the note of a conga, although the hand strikes near the rim.
                 for t in &mut self.tones[..self.count] {
-                    let size = std::f32::consts::TAU * t.freq * radius / 343.0;
-                    let far = (size / (1.0 + size)).powi(shapes()[t.shape].m.min(6) as i32);
-                    t.close = 0.35 * t.close + 0.65 * t.over * far;
+                    t.close = heard(t, radius);
                 }
             }
             Modes::List(all) => {
@@ -652,10 +1252,30 @@ impl Hand {
             return s.air;
         }
         let k = &KINDS[self.set.map_or(0, |s| s.kind)];
+        if let Modes::Parts(_) = k.modes {
+            let p = self.part(i);
+            let first = if p == 0 { 0 } else { self.ends[p - 1] as usize };
+            let low = if t.freq < 1.25 * self.tones[first].freq { s.low } else { 1.0 };
+            return self.feel(k, i, at) * low * s.on[p];
+        }
         let low = if t.freq < 1.25 * self.tones[0].freq { s.low } else { 1.0 };
         match k.modes {
             Modes::Skin(..) => t.share * shapes()[t.shape].at(at) * low * 0.7,
-            Modes::List(_) => (0.35 + 0.65 * (at * 1.57 * (1.0 + 0.8 * t.shape as f32)).sin().abs()) * low,
+            _ => (0.35 + 0.65 * (at * 1.57 * (1.0 + 0.8 * t.shape as f32)).sin().abs()) * low,
+        }
+    }
+
+    /// Part of the instrument that a mode belongs to.
+    fn part(&self, i: usize) -> usize {
+        self.ends.iter().position(|e| i < *e as usize).unwrap_or(0)
+    }
+
+    /// How a mode of a part feels a blow at this place.
+    fn feel(&self, k: &Kind, i: usize, at: f32) -> f32 {
+        let (t, p) = (&self.tones[i], self.part(i));
+        match k.modes {
+            Modes::Parts(all) if matches!(all[p].what, What::Skin(..)) => t.share * shapes()[t.shape].at(at),
+            _ => 0.35 + 0.65 * (at * 1.57 * (1.0 + 0.8 * t.shape as f32)).sin().abs(),
         }
     }
 
@@ -678,13 +1298,31 @@ impl Hand {
             let x = self.reach(i, s, at);
             self.bank.drive(i, x);
         }
-        let (tones, air) = (self.tones, self.air_from);
-        // The hand that stays on it, or has left it.
-        self.bank.fade(|i| if s.damp > 0.0 && i < air { 1.0 / (1.0 / tones[i].t60.max(1e-4) + 1.0 / s.damp) } else { tones[i].t60 });
-        self.bend = ((s.pitch + 0.12 * d) / 12.0).exp2();
-        self.slide = s.slide;
-        self.slide_at = 0.0;
-        self.blows.add(0.0, touch * rate, force);
+        // The hand that stays on it, or has left it. What it does not touch goes on ringing.
+        let parts = matches!(k.modes, Modes::Parts(_));
+        for (held, on) in self.held.iter_mut().zip(s.on) {
+            if on > 0.2 || !parts {
+                *held = s.damp;
+            }
+        }
+        let (tones, air, held, ends) = (self.tones, self.air_from, self.held, self.ends);
+        self.bank.fade(|i| {
+            let damp = held[ends.iter().position(|e| i < *e as usize).unwrap_or(0)];
+            if damp > 0.0 && i < air { 1.0 / (1.0 / tones[i].t60.max(1e-4) + 1.0 / damp) } else { tones[i].t60 }
+        });
+        // A rod on the other skin leaves the pitch of the first one alone.
+        if !parts || s.on[0] > 0.2 || !self.alive {
+            self.bend = ((s.pitch + 0.12 * d) / 12.0).exp2();
+            self.slide = s.slide;
+            self.slide_at = 0.0;
+            self.pace = s.pace;
+        }
+        if s.rub > 0.0 {
+            self.rub = (s.rub * rate, s.rub * rate, 0.0, force, touch * rate);
+        } else {
+            self.rub.0 = 0.0;
+            self.blows.add(0.0, touch * rate, force);
+        }
         self.snap = s.snap * force * (0.35 + 0.9 * set.hand) * 0.55 * k.loud;
         self.snap_keep = fall(0.012 + 22.0 / s.snap_hz, rate);
         self.snap_tune = Tune::q((s.snap_hz * 2f32.powf(2.0 * set.tone - 1.0) * (1.0 + 0.08 * a)).min(rate * 0.4), 1.1, rate);
@@ -717,6 +1355,11 @@ impl Hand {
                     self.rattle.push(self.seeds_next.0 * (0.8 + 0.4 * self.rng.unit()), self.seeds_next.1);
                 }
             }
+        }
+        let mut tension = tension;
+        if self.rub.0 > 0.0 {
+            self.scrub(n, k.hz * (set.tune / 12.0).exp2());
+            tension = 0.0;
         }
         let mut force = [0f32; SLICE];
         let mut busy = self.blows.fill(&mut force[..n]);
@@ -757,7 +1400,7 @@ impl Hand {
             busy |= inside;
         }
         self.slide_at += n as f32 / rate;
-        let slide = self.slide * (1.0 - (-self.slide_at / 0.11).exp());
+        let slide = self.slide * (1.0 - (-self.slide_at / self.pace).exp());
         let swing = if tension > 0.003 {
             let s = self.bank.swing();
             1.0 + 0.10 * tension * s / (0.5 + s)
@@ -766,7 +1409,33 @@ impl Hand {
         };
         let bend = self.bend * (slide / 12.0).exp2() * swing;
         self.bank.process(busy.then_some(&force[..n]), bend, 1.0, &mut l[..n], &mut r[..n]);
-        self.alive = !self.bank.is_quiet() || self.blows.busy || self.snap > 0.0 || !self.rattle.is_quiet() || self.more.0 > 0;
+        if set.kind >= TUPAN as usize {
+            let slow = 88.0 / rate;
+            for t in 0..n {
+                self.still[0] += (l[t] - self.still[0]) * slow;
+                self.still[1] += (r[t] - self.still[1]) * slow;
+                l[t] -= self.still[0];
+                r[t] -= self.still[1];
+            }
+        }
+        self.alive =
+            !self.bank.is_quiet() || self.blows.busy || self.snap > 0.0 || !self.rattle.is_quiet() || self.more.0 > 0 || self.rub.0 > 0.0;
+    }
+
+    /// The cloth takes the skin along and slips, once in every round of the pitch it has now.
+    fn scrub(&mut self, n: usize, hz: f32) {
+        let (mut left, whole, mut at, force, touch) = self.rub;
+        let slide = self.slide * (1.0 - (-self.slide_at / self.pace).exp());
+        let round = self.rate / (hz * self.bend * (slide / 12.0).exp2());
+        // The hand moves slowly at both ends of its way.
+        let speed = (std::f32::consts::PI * (1.0 - left / whole)).sin().max(0.0).powf(0.6);
+        while at < n as f32 {
+            let level = force * speed * (1.0 + 0.10 * self.rng.both());
+            self.blows.add((at + 0.01 * round * self.rng.both()).max(0.0), touch.min(0.6 * round), level);
+            at += round;
+        }
+        left -= n as f32;
+        self.rub = (left, whole, at - n as f32, force, touch);
     }
 
     /// Loudness for the lamps.

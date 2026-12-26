@@ -5,6 +5,7 @@ mod face;
 pub mod grooves;
 pub mod hands;
 mod sounds;
+mod world;
 
 use crate::parts::bus::Bus;
 use crate::parts::clock::{Clock, RUN, Sent};
