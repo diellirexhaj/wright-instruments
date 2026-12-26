@@ -5,6 +5,7 @@ use super::P::*;
 use super::*;
 use crate::curve::LIBRARY;
 use crate::editor::{self, Look};
+use wright_core::face::light::{Camera, Scene, Shape, Stroke, p3};
 
 const BLACK: Color32 = rgb(0x111111);
 const RED: Color32 = rgb(0xe30613);
@@ -85,6 +86,103 @@ fn knobs(pn: &mut Panel, all: &[P], x: f32, y: f32, r: f32, step: f32, on: bool)
 
 const LOW: f32 = -80.0;
 
+/// Height of the skyline at 0 dB, and the depth of its rows, in units of the scene.
+const TALL: f32 = 2.75;
+const HALF: f32 = 4.05;
+/// So many columns of the display are one block. It divides their number.
+const BLOCK: usize = 6;
+
+/// The last seconds as a row of blocks on white paper: black is what got through, grey behind it
+/// what came in. The threshold is a sheet of red glass that lies in them, and it can be pulled.
+fn skyline(pn: &mut Panel, px: f32, py: f32, pw: f32, ph: f32, on: bool, mode: usize) {
+    let field = pn.rect(px, py, pw, ph);
+    let up = |db: f32| TALL * ((db - LOW) / -LOW).clamp(0.0, 1.06);
+    let sway = pn.sway(field);
+    let middle = pn.at(px + pw / 2.0, py + ph - 27.0);
+    let scale = field.width() / (2.0 * HALF + 0.35);
+    let cam = Camera::new(middle, scale).turn(0.035 * sway.x, 0.21 - 0.05 * sway.y).away(24.0);
+    let (front, back) = (1.0, -1.0);
+
+    let r = pn.touch("gate level", field, Sense::click_and_drag());
+    if (r.dragged() || r.clicked())
+        && let Some(at) = r.interact_pointer_pos()
+    {
+        // The level whose front edge lies under the mouse.
+        let (mut low, mut high) = (LOW, 0.0);
+        for _ in 0..12 {
+            let mid = 0.5 * (low + high);
+            if cam.see(p3(0.0, up(mid), front)).0.y > at.y { low = mid } else { high = mid }
+        }
+        pn.set(THR, (0.5 * (low + high)).round());
+    }
+    let thr = pn.v(THR);
+    let paint = pn.p.with_clip_rect(field.intersect(pn.p.clip_rect()));
+    light::field(&paint, field, 0.0, 1, 6, |_, v| between(rgb(0xe4e4e1), rgb(0xfafaf8), (v * 1.5).min(1.0)));
+
+    // Lines of the levels on the wall behind.
+    let mut wall = Scene::new(cam);
+    for db in [-60.0f32, -40.0, -20.0, 0.0] {
+        wall.path(&[p3(-HALF, up(db), back), p3(HALF, up(db), back)], 1.0, Color32::WHITE);
+    }
+    wall.show(&paint);
+
+    let newest = pn.probe(SHOW_COLUMN) as usize % COLUMNS;
+    let step = 2.0 * HALF / COLUMNS as f32;
+    let scene = || {
+        let mut s = Scene::new(cam);
+        (s.gloss, s.ambient) = (0.12, 0.46);
+        s
+    };
+    let (mut came, mut went) = (scene(), scene());
+    came.shadow(p3(0.0, 0.0, 0.0), 2.0 * HALF + 0.8, 2.6, 0.30);
+    let mut k = 0;
+    while k < COLUMNS {
+        let first = (newest + 1 + k) % COLUMNS;
+        let many = (BLOCK - first % BLOCK).min(COLUMNS - k);
+        let (mut level, mut after) = (LOW, LOW);
+        for at in (first..first + many).map(|at| at % COLUMNS) {
+            let (l, gain) = (pn.probe(SHOW_IN + at), pn.probe(SHOW_CUT + at));
+            // Zero is a place that nothing was written to yet.
+            if l > LOW && l < 6.0 && l != 0.0 {
+                level = level.max(l);
+                after = after.max(l + if on { gain } else { 0.0 });
+            }
+        }
+        let (x0, x1) = (-HALF + step * k as f32 + 0.02, -HALF + step * (k + many) as f32 - 0.02);
+        // Without sound there are flat stones.
+        let stone = 0.09;
+        came.block(p3(x0, 0.0, -0.85), p3(x1, up(level).max(stone), -0.12), if level > LOW { rgb(0xb4b4b0) } else { rgb(0xf4f4f2) });
+        went.block(p3(x0, 0.0, 0.12), p3(x1, up(after).max(stone), 0.85), if after > LOW { rgb(0x262626) } else { Color32::WHITE });
+        k += many;
+    }
+    came.show(&paint);
+    let sheet = |z0: f32, z1: f32, db: f32, strength: f32| {
+        let (y, c) = (up(db), clear(RED, strength));
+        let mut s = Scene::new(cam);
+        s.plain([p3(-HALF - 0.05, y, z0), p3(HALF + 0.05, y, z0), p3(HALF + 0.05, y, z1), p3(-HALF - 0.05, y, z1)], [c; 4]);
+        s.show(&paint);
+    };
+    sheet(back, 0.12, thr, 0.42);
+    went.show(&paint);
+    sheet(0.85, front, thr, 0.62);
+    let edge = |z: f32, db: f32| [cam.see(p3(-HALF - 0.05, up(db), z)).0, cam.see(p3(HALF + 0.05, up(db), z)).0];
+    paint.line_segment(edge(front, thr), Stroke::new(2.0, RED));
+    if mode == 0 || pn.v(HYST) > 0.0 {
+        paint.extend(Shape::dashed_line(&edge(front, thr - pn.v(HYST)), Stroke::new(1.0, RED), 4.0, 4.0));
+    }
+    let open = pn.probe(SHOW_OPEN) > 0.5;
+    let grip = edge(front, thr)[1] - pn.origin;
+    let (gx, gy) = (grip.x.min(px + pw) - 14.0, grip.y - 7.0);
+    pn.fill(gx, gy, 14.0, 14.0, 0.0, if open { RED } else { Color32::WHITE });
+    pn.frame(gx, gy, 14.0, 14.0, 0.0, 2.0, RED);
+    for db in [-60.0f32, -40.0, -20.0] {
+        // They belong to the front edge, where the threshold is read.
+        let at = cam.see(p3(-HALF, up(db), front)).0 - pn.origin;
+        pn.fill(px, at.y, 4.0, 1.0, 0.0, GREY);
+        small(pn, px + 7.0, at.y, Al::Left, &format!("{db:.0}"));
+    }
+}
+
 fn gate(pn: &mut Panel, x: f32, y: f32, w: f32) {
     let on = head(pn, G_ON, "Gate", x, y, w);
     let mode = pn.pick_of(MODE);
@@ -106,50 +204,8 @@ fn gate(pn: &mut Panel, x: f32, y: f32, w: f32) {
     small(pn, x + w - 96.0, y + 30.0, Al::Right, "threshold, dB");
 
     let (px, py, pw, ph) = (x, y + 48.0, 480.0, 196.0);
-    pn.fill(px, py, pw, ph, 0.0, PALE);
-    let place = |db: f32| py + ph * (1.0 - ((db - LOW) / -LOW).clamp(0.0, 1.0));
-    let r = pn.touch("gate level", pn.rect(px, py, pw, ph), Sense::click_and_drag());
-    if (r.dragged() || r.clicked())
-        && let Some(at) = r.interact_pointer_pos()
-    {
-        let t = 1.0 - ((at - pn.origin).y - py) / ph;
-        pn.set(THR, (LOW * (1.0 - t.clamp(0.0, 1.0))).round());
-    }
-    for db in [-60.0f32, -40.0, -20.0] {
-        pn.fill(px, place(db), pw, 1.0, 0.0, Color32::WHITE);
-        small(pn, px + 5.0, place(db) - 7.0, Al::Left, &format!("{db:.0}"));
-    }
-    let newest = pn.probe(SHOW_COLUMN) as usize % COLUMNS;
-    let step = pw / COLUMNS as f32;
-    let mut line = Vec::with_capacity(COLUMNS);
-    for k in 0..COLUMNS {
-        let at = (newest + k) % COLUMNS;
-        let (level, gain) = (pn.probe(SHOW_IN + at), pn.probe(SHOW_CUT + at));
-        let cx = px + step * k as f32;
-        if level > LOW && level < 6.0 && level != 0.0 {
-            let after = level + if on { gain } else { 0.0 };
-            // Grey is what came in, black what got through.
-            pn.fill(cx, place(level), step, py + ph - place(level), 0.0, MID);
-            if after > LOW {
-                pn.fill(cx, place(after), step, py + ph - place(after), 0.0, BLACK);
-            }
-        }
-        line.push((cx, py + 3.0 + (-gain / 60.0).clamp(-0.1, 1.0) * (ph - 6.0)));
-    }
-    if on {
-        pn.path(&line, 1.6, RED);
-    }
+    skyline(pn, px, py, pw, ph, on, mode);
     let close = thr - pn.v(HYST);
-    pn.fill(px, place(thr) - 1.0, pw, 2.0, 0.0, RED);
-    if mode == 0 || pn.v(HYST) > 0.0 {
-        let cy = place(close);
-        for k in 0..(pw / 8.0) as usize {
-            pn.fill(px + 8.0 * k as f32, cy, 4.0, 1.0, 0.0, RED);
-        }
-    }
-    let open = pn.probe(SHOW_OPEN) > 0.5;
-    pn.fill(px + pw - 14.0, place(thr) - 7.0, 14.0, 14.0, 0.0, if open { RED } else { Color32::WHITE });
-    pn.frame(px + pw - 14.0, place(thr) - 7.0, 14.0, 14.0, 0.0, 2.0, RED);
 
     // What comes out for what goes in.
     let (qx, qs) = (px + pw + 16.0, ph);
