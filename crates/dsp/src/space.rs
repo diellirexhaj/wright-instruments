@@ -2,6 +2,7 @@
 
 use crate::delay::{BLOCK, Line, Smear};
 use crate::osc::sine;
+use crate::store::{Later, PATIENCE};
 use crate::{Pole, corner};
 
 const N: usize = 16;
@@ -61,11 +62,49 @@ const EARLY: [(f32, f32, f32); 10] = [
     (61.9, 0.18, -0.3),
 ];
 
-pub struct Space {
-    rate: f32,
+/// The lines, which are large. They are only there while the room is heard, and only as long as
+/// its size needs them.
+struct Body {
     pre: Line,
     smear: [[Smear; 4]; 2],
     lines: Vec<Line>,
+    /// The largest room that they have space for.
+    fits: f32,
+}
+
+/// The largest rooms for which there are lines.
+const FITS: [f32; 4] = [2.91, 1.455, 0.727, 0.363];
+
+impl Body {
+    /// `what` is a place in [`FITS`] and, times eight, the logarithm of the length of the first line.
+    fn new(what: usize, rate: f32) -> Self {
+        let ms = rate / 1000.0;
+        let smear = |a: [f32; 4]| a.map(|x| Smear::new(x * ms));
+        let fits = FITS[what % 8];
+        Self {
+            pre: Line::new((1 << (what / 8)) - 8),
+            smear: [smear([4.77, 3.59, 12.73, 9.31]), smear([5.13, 3.17, 11.87, 10.03])],
+            // Room for the movement as well.
+            lines: LENGTHS.iter().map(|x| Line::new(((x * fits + 2.0) * ms) as usize + 64)).collect(),
+            fits,
+        }
+    }
+
+    fn follow(&mut self, old: &Self) {
+        self.pre.follow(&old.pre);
+        self.lines.iter_mut().zip(&old.lines).for_each(|(new, old)| new.follow(old));
+        self.smear.iter_mut().flatten().zip(old.smear.iter().flatten()).for_each(|(new, old)| new.follow(old));
+    }
+}
+
+pub struct Space {
+    rate: f32,
+    body: Later<Body>,
+    /// What the body was made for, and for how long a smaller one would have done.
+    what: usize,
+    calm: u32,
+    /// The lines may come a moment after the sound, which then has to come up slowly.
+    fade: f32,
     damp: [Pole; N],
     low: [Pole; N],
     cut: [Pole; 2],
@@ -74,14 +113,14 @@ pub struct Space {
 }
 
 impl Space {
+    /// This takes no memory yet: the lines come with the first sound.
     pub fn new(rate: f32) -> Self {
-        let ms = rate / 1000.0;
-        let smear = |a: [f32; 4]| a.map(|x| Smear::new(x * ms));
         Self {
             rate,
-            pre: Line::new((0.6 * rate) as usize),
-            smear: [smear([4.77, 3.59, 12.73, 9.31]), smear([5.13, 3.17, 11.87, 10.03])],
-            lines: LENGTHS.iter().map(|x| Line::new((x * ms * 3.0) as usize + 256)).collect(),
+            body: Later::new(move |what| Body::new(what, rate)),
+            what: 0,
+            calm: 0,
+            fade: 1.0,
             damp: Default::default(),
             low: Default::default(),
             cut: Default::default(),
@@ -91,11 +130,55 @@ impl Space {
     }
 
     pub fn clear(&mut self) {
-        self.pre.clear();
-        self.lines.iter_mut().for_each(Line::clear);
-        self.smear.iter_mut().flatten().for_each(Smear::clear);
+        if let Some(b) = self.body.get() {
+            b.pre.clear();
+            b.lines.iter_mut().for_each(Line::clear);
+            b.smear.iter_mut().flatten().for_each(Smear::clear);
+        }
         self.damp = Default::default();
         self.low = Default::default();
+    }
+
+    /// Says for a slice that nobody hears the room. After a few seconds of that it gives its
+    /// memory back, and the next sound starts in an empty room.
+    #[inline]
+    pub fn rest(&mut self) {
+        self.body.rest();
+    }
+
+    /// Says for a slice that the room is switched on but nothing sounds in it: everything it needs
+    /// is there when the next note comes, and nothing is calculated.
+    #[inline]
+    pub fn keep(&mut self, room: &Room) {
+        self.need(room.size.clamp(0.05, 2.9).max(self.size), (room.predelay.min(0.5) * self.rate).max(0.0));
+    }
+
+    /// Asks for lines that are long enough for a room of this size and a predelay in samples.
+    fn need(&mut self, size: f32, pre: f32) {
+        let far = pre + 62.0 * self.rate / 1000.0 * size.max(0.2) + 64.0;
+        let mut fit = (0..FITS.len()).rev().find(|k| size <= FITS[*k]).unwrap_or(0);
+        let mut long = (far as usize + 8).next_power_of_two().trailing_zeros() as usize;
+        if self.body.peek().is_some() {
+            // It grows at once, but gets smaller only after a while.
+            let have = (self.what % 8, self.what / 8);
+            if fit >= have.0 && long <= have.1 {
+                self.calm = if (fit, long) == have { 0 } else { self.calm + 1 };
+                if self.calm < PATIENCE {
+                    (fit, long) = have;
+                }
+            } else {
+                self.calm = 0;
+                (fit, long) = (fit.min(have.0), long.max(have.1));
+            }
+        }
+        let what = 8 * long + fit;
+        if self
+            .body
+            .need_with(what, |old, new| new.follow(old))
+            .is_some_and(|b| b.fits == FITS[fit] && b.pre.longest() as usize + 5 == 1 << long)
+        {
+            self.what = what;
+        }
     }
 
     /// Replaces the signal by its echo.
@@ -107,7 +190,27 @@ impl Space {
     /// It gets the two channels of what is fed back.
     pub fn process_with(&mut self, left: &mut [f32], right: &mut [f32], room: &Room, mut touch: impl FnMut(&mut [f32; 2])) {
         let ms = self.rate / 1000.0;
-        let size_step = (room.size.clamp(0.05, 2.9) - self.size) * 0.0002;
+        let wanted = room.size.clamp(0.05, 2.9);
+        let p = room.predelay.min(0.5) * self.rate;
+        self.need(wanted.max(self.size), p.max(0.0));
+        let Some(body) = self.body.get() else {
+            left.fill(0.0);
+            right.fill(0.0);
+            self.damp = Default::default();
+            self.low = Default::default();
+            self.fade = 0.0;
+            return;
+        };
+        if self.fade < 1.0 {
+            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                self.fade = (self.fade + 1.0 / (0.01 * self.rate)).min(1.0);
+                *l *= self.fade;
+                *r *= self.fade;
+            }
+        }
+        // While longer lines are on their way, the room stays as large as the old ones allow.
+        let p = p.min((body.pre.longest() - 62.0 * ms * self.size.max(0.2) - 60.0).max(0.0));
+        let size_step = (wanted.min(body.fits) - self.size) * 0.0002;
         let damp = corner(room.damp.clamp(200.0, 20_000.0), self.rate);
         let low = corner(room.low.clamp(10.0, 1000.0), self.rate);
         let mut gains = [0f32; N];
@@ -120,12 +223,11 @@ impl Space {
         let g = 0.35 + 0.35 * room.diffusion;
         let depth = room.motion * 0.9 * ms;
         let hall = 1.0 / (N as f32).sqrt();
-        let p = room.predelay.min(0.5) * self.rate;
         // Nothing comes back sooner than the shortest line, so a few samples can go through
         // everything together, which is many times quicker than one by one.
         let least = self.size.min(self.size + size_step * left.len() as f32).max(0.0);
         let line = LENGTHS[0] * ms * least - 0.01 * depth;
-        let smear = self.smear.iter().flatten().map(|s| s.len).fold(f32::MAX, f32::min) - 1.0 - 0.26 * depth;
+        let smear = body.smear.iter().flatten().map(|s| s.len).fold(f32::MAX, f32::min) - 1.0 - 0.26 * depth;
         let most = ((line.min(smear) - 2.0).max(1.0) as usize).min(BLOCK);
         for (left, right) in left.chunks_mut(most).zip(right.chunks_mut(most)) {
             let m = left.len();
@@ -143,12 +245,12 @@ impl Space {
             for i in 0..m {
                 x[i] = 0.5 * (left[i] + right[i]);
             }
-            self.pre.pushes(&x[..m]);
+            body.pre.pushes(&x[..m]);
             // The line is `m` samples ahead of the first one now.
             for (i, x) in x[..m].iter_mut().enumerate() {
-                let d = p.clamp(0.0, self.pre.longest());
+                let d = p.clamp(0.0, body.pre.longest());
                 let n = d as usize;
-                let (y, z) = (self.pre.at(n + m - 1 - i), self.pre.at(n + m - i));
+                let (y, z) = (body.pre.at(n + m - 1 - i), body.pre.at(n + m - i));
                 *x = y + (z - y) * (d - n as f32);
             }
             let (mut el, mut er) = ([0f32; BLOCK], [0f32; BLOCK]);
@@ -158,10 +260,10 @@ impl Space {
                     let far = |i: usize| (p + t * ms * size[i].max(0.2)) as usize;
                     let mut y = [0f32; BLOCK];
                     if far(0) == far(m - 1) {
-                        self.pre.piece(far(0) + m - 1, &mut y[..m]);
+                        body.pre.piece(far(0) + m - 1, &mut y[..m]);
                     } else {
                         for (i, y) in y[..m].iter_mut().enumerate() {
-                            *y = self.pre.at(far(i) + m - 1 - i);
+                            *y = body.pre.at(far(i) + m - 1 - i);
                         }
                     }
                     for i in 0..m {
@@ -180,8 +282,8 @@ impl Space {
                 wb[i] = (sine(phase[i] * 4.0 + 0.3) * depth * 0.25).min(0.0);
             }
             for k in 0..4 {
-                self.smear[0][k].run(&mut a[..m], g, &wa[..m]);
-                self.smear[1][k].run(&mut b[..m], g, &wb[..m]);
+                body.smear[0][k].run(&mut a[..m], g, &wa[..m]);
+                body.smear[1][k].run(&mut b[..m], g, &wb[..m]);
             }
             let mut v = [[0f32; BLOCK]; N];
             for (k, v) in v.iter_mut().enumerate() {
@@ -197,7 +299,7 @@ impl Space {
                         far[i] = long * size[i] + depth + 0.0;
                     }
                 }
-                self.lines[k].curves(&far[..m], &mut v[..m]);
+                body.lines[k].curves(&far[..m], &mut v[..m]);
             }
             if room.freeze {
                 v.iter_mut().zip(gains).for_each(|(v, g)| v.iter_mut().for_each(|y| *y *= g));
@@ -247,7 +349,7 @@ impl Space {
                 for (v, x) in v.iter_mut().zip(input) {
                     *v = *v * hall + x * feed;
                 }
-                self.lines[k].pushes(&v[..m]);
+                body.lines[k].pushes(&v[..m]);
             }
             for i in 0..m {
                 let (wl, wr) = (out[0][i] * 0.55 + el[i] * room.early * 0.6, out[1][i] * 0.55 + er[i] * room.early * 0.6);

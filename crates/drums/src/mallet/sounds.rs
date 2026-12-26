@@ -110,7 +110,7 @@ pub fn all() -> Vec<Preset> {
             .pair(0.25, FIRST, -0.3)
             .mallet(0.72, 0.15, 0.3)
             .at(0.8, 0.6)
-            .named(b, "Dry bones", 5.9),
+            .named(b, "Dry bones", 11.2),
         s().a(MARIMBA, [0.0, 9.0, 0.16, 10.0])
             .b(CLOSED, [0.0, 2.0, 0.4, 4.0])
             .pair(0.3, FIRST, -0.2)
@@ -147,7 +147,7 @@ pub fn all() -> Vec<Preset> {
             .pair(0.45, FIRST, 0.2)
             .mallet(0.6, 0.3, 0.35)
             .at(0.35, 0.5)
-            .named(b, "Bamboo on a string", 6.4),
+            .named(b, "Bamboo on a string", 11.4),
         s().a(BAR, [0.0, 0.9, 0.3, 14.0]).b(OPEN, [0.0, 0.8, 0.4, 8.0]).pair(0.8, FIRST, 0.4).mallet(0.55, 0.2, 0.2).at(0.9, 0.2).named(
             b,
             "Gourd under wood",
@@ -239,7 +239,7 @@ pub fn all() -> Vec<Preset> {
             .pair(0.3, FIRST, 0.0)
             .mallet(0.68, 0.1, 0.25)
             .at(0.3, 0.2)
-            .named(b, "Muted with the palm", 5.7),
+            .named(b, "Muted with the palm", 11.9),
     ]);
     let b = "Bells and bowls";
     out.extend([
@@ -350,7 +350,7 @@ pub fn all() -> Vec<Preset> {
             .at(0.3, 0.3)
             .damp(9.95)
             .set(&[(TENSION, 0.4)])
-            .named(b, "Hand on a goblet", 0.9),
+            .named(b, "Hand on a goblet", 9.2),
         s().a(KETTLE, [0.0, 0.7, 0.30, 20.0])
             .b(KETTLE, [12.0, 0.5, 0.35, 12.0])
             .pair(0.25, FIRST, -0.3)
@@ -358,14 +358,14 @@ pub fn all() -> Vec<Preset> {
             .at(0.4, 0.2)
             .damp(9.95)
             .set(&[(TENSION, 0.7)])
-            .named(b, "Bending drum", 3.7),
+            .named(b, "Bending drum", 7.2),
         s().a(SKIN, [0.0, 0.7, 0.38, 28.0])
             .b(STRING, [0.0, 0.9, 0.3, 24.0])
             .pair(0.6, FIRST, 0.2)
             .mallet(0.70, 0.45, 0.35)
             .at(0.5, 0.4)
             .damp(9.95)
-            .named(b, "Strings under skin", 0.5),
+            .named(b, "Strings under skin", 4.0),
         s().a(SKIN, [-24.0, 1.4, 0.55, 18.0])
             .b(CLOSED, [-24.0, 0.8, 0.5, 5.0])
             .pair(0.35, FIRST, 0.0)
@@ -631,7 +631,634 @@ pub fn all() -> Vec<Preset> {
             7.3,
         ),
     ]);
+    out.extend(more());
     // The wheel makes the mallet harder wherever a sound has no plan of its own for it.
     let own = super::DEFS.len();
-    out.into_iter().map(|p| if p.name == "Storm behind the hill" { p } else { p.moved(own, 3, 3, HARD, 0.35) }).collect()
+    let out = out.into_iter().map(|p| if p.name == "Storm behind the hill" { p } else { p.moved(own, 3, 3, HARD, 0.35) }).collect();
+    together(out)
+}
+
+/// The sounds of the second round.
+fn more() -> Vec<Preset> {
+    let s = || Sound(vec![], vec![], vec![], None);
+    let mut out = Vec::new();
+    let b = "Bars";
+    out.extend([
+        s().a(MARIMBA, [0.0, 7.0, 0.22, 8.0])
+            .b(CLOSED, [0.0, 2.5, 0.4, 4.0])
+            .pair(0.4, FIRST, 0.0)
+            .mallet(0.30, 0.0, 0.04)
+            .at(0.85, 0.8)
+            .damp(0.25)
+            .room(0.1, 1.4)
+            .named(b, "Aluminium with the motor off", 1.2),
+        s().a(XYLOPHONE, [0.0, 0.24, 0.2, 14.0])
+            .b(PLATE, [5.0, 0.12, 0.3, 20.0])
+            .pair(0.3, FIRST, 0.1)
+            .mallet(0.7, 0.2, 0.6)
+            .at(0.7, 0.4)
+            .named(b, "Short wood for quick notes", 14.1),
+        s().a(BAR, [12.0, 1.1, 0.12, 9.0])
+            .b(PLATE, [0.0, 0.25, 0.4, 16.0])
+            .pair(0.35, FIRST, -0.1)
+            .mallet(0.88, 0.1, 0.45)
+            .at(0.25, 0.3)
+            .damp(0.4)
+            .set(&[(A_STRETCH, -0.15), (WOBBLE, 0.02)])
+            .named(b, "Piano for a small child", 7.7),
+        s().a(MARIMBA, [0.0, 2.2, 0.55, 6.0])
+            .b(MARIMBA, [12.0, 1.6, 0.5, 5.0])
+            .pair(0.1, BOTH, BOTH)
+            .mallet(0.24, 0.0, 0.06)
+            .set(&[(SPREAD, 1.0)])
+            .fx(&[(C::DELAY, 1.0), (C::DELAY_MIX, 0.25), (C::DELAY_BACK, 0.4)])
+            .named(b, "Rosewood in octaves", 2.4),
+        s().a(MARIMBA, [0.0, 4.0, 0.2, 10.0])
+            .b(CLOSED, [0.0, 1.5, 0.4, 4.0])
+            .pair(0.3, FIRST, -0.1)
+            .mallet(0.5, 0.0, 0.1)
+            .at(0.8, 0.8)
+            .damp(0.6)
+            .set(&[(FAN, 0.95), (FAN_RATE, 7.6)])
+            .fx(&[(C::DRIVE, 1.0), (C::DRIVE_KIND, 1.0), (C::DRIVE_AMOUNT, 0.4), (C::REVERB, 1.0), (C::REVERB_MIX, 0.1)])
+            .named(b, "Vibes from a dusty record", 7.3),
+    ]);
+    let b = "Tongues and wires";
+    out.extend([
+        s().a(TONGUE, [0.0, 0.7, 0.35, 4.0])
+            .b(SKIN, [0.0, 0.3, 0.4, 14.0])
+            .pair(0.6, FIRST, 0.35)
+            .mallet(0.35, 0.0, 0.6)
+            .at(0.1, 0.1)
+            .damp(9.95)
+            .named(b, "Thumbs, close and warm", 6.7),
+        s().a(TONGUE, [0.0, 2.4, 0.10, 6.0])
+            .b(PLATE, [3.0, 0.9, 0.12, 30.0])
+            .pair(0.75, FIRST, 0.25)
+            .mallet(0.7, 0.7, 0.3)
+            .at(0.05, 0.1)
+            .damp(9.95)
+            .named(b, "Thumbs and bottle caps", -2.8),
+        s().a(TONGUE, [-12.0, 5.0, 0.35, 4.0])
+            .b(BOWL, [-12.0, 3.5, 0.4, 5.0])
+            .pair(0.5, FIRST, 0.0)
+            .mallet(0.2, 0.0, 0.1)
+            .at(0.2, 0.2)
+            .damp(9.95)
+            .room(0.18, 2.6)
+            .named(b, "Steel tongue drum", -2.3),
+        s().a(STRING, [0.0, 2.6, 0.18, 32.0])
+            .b(SKIN, [0.0, 0.25, 0.4, 16.0])
+            .pair(0.2, FIRST, -0.2)
+            .mallet(0.95, 0.2, 0.05)
+            .at(0.07, 0.15)
+            .damp(9.95)
+            .set(&[(TENSION, 0.7), (WOBBLE, 0.10), (WOBBLE_RATE, 6.0)])
+            .room(0.12, 1.8)
+            .named(b, "Silk strings, bent", 2.6),
+        s().a(STRING, [0.0, 0.9, 0.12, 32.0])
+            .b(STRING, [12.0, 0.6, 0.12, 28.0])
+            .pair(0.2, FIRST, -0.2)
+            .mallet(1.0, 0.0, 0.0)
+            .at(0.5, 0.06)
+            .damp(0.05)
+            .fx(&[(C::DRIVE, 1.0), (C::DRIVE_AMOUNT, 0.35)])
+            .named(b, "Wires with a pickup", 16.7),
+    ]);
+    let b = "Bells and bowls";
+    out.extend([
+        s().a(BELL, [12.0, 1.6, 0.25, 9.0])
+            .b(BOWL, [12.0, 1.2, 0.3, 6.0])
+            .pair(0.08, BOTH, -0.3)
+            .mallet(0.7, 0.0, 0.05)
+            .at(0.2, 0.2)
+            .damp(9.95)
+            .fx(&[(C::DELAY, 1.0), (C::DELAY_MIX, 0.18), (C::REVERB, 1.0), (C::REVERB_MIX, 0.14)])
+            .named(b, "Trap bell, short", 3.7),
+        s().a(BELL, [0.0, 5.0, 0.5, 12.0])
+            .b(BELL, [-12.0, 6.0, 0.5, 8.0])
+            .pair(0.1, BOTH, BOTH)
+            .set(&[(B_FINE, -11.0)])
+            .mallet(0.42, 0.0, 0.05)
+            .at(0.3, 0.3)
+            .damp(3.0)
+            .fx(&[(C::DRIVE, 1.0), (C::DRIVE_AMOUNT, 0.3), (C::REVERB, 1.0), (C::REVERB_MIX, 0.25), (C::REVERB_DECAY, 3.5)])
+            .named(b, "Trap bell, long and dark", -4.4),
+        s().a(GLASS, [12.0, 2.2, 0.1, 9.0])
+            .b(BELL, [24.0, 1.0, 0.1, 8.0])
+            .pair(0.05, BOTH, -0.4)
+            .mallet(0.9, 0.0, 0.0)
+            .at(0.1, 0.1)
+            .damp(9.95)
+            .set(&[(SPREAD, 0.8)])
+            .fx(&[(C::CHORUS, 1.0), (C::CHORUS_MIX, 0.3), (C::REVERB, 1.0), (C::REVERB_MIX, 0.2)])
+            .named(b, "Crystal for a chorus", 2.8),
+        s().a(BELL, [-24.0, 18.0, 0.3, 28.0])
+            .b(BOWL, [-24.0, 14.0, 0.3, 10.0])
+            .pair(0.15, FIRST, -0.1)
+            .mallet(0.3, 0.0, 0.15)
+            .at(0.3, 0.4)
+            .damp(9.95)
+            .room(0.25, 5.0)
+            .named(b, "Log against the great bell", -4.6),
+        s().a(GLASS, [0.0, 0.5, 0.35, 6.0])
+            .b(CLOSED, [0.0, 0.35, 0.3, 6.0])
+            .pair(0.7, FIRST, 0.2)
+            .mallet(0.55, 0.0, 0.3)
+            .at(0.2, 0.2)
+            .named(b, "Bottles on a shelf", 6.4),
+        s().a(BAR, [24.0, 3.0, 0.1, 8.0])
+            .b(BAR, [31.0, 2.6, 0.1, 6.0])
+            .pair(0.05, BOTH, BOTH)
+            .mallet(0.8, 0.0, 0.0)
+            .set(&[(BOUNCE, 0.7), (SPREAD, 1.0)])
+            .damp(9.95)
+            .room(0.25, 3.5)
+            .named(b, "Chimes by the door", 3.9),
+        s().a(PLATE, [7.0, 0.45, 0.22, 20.0])
+            .b(OPEN, [7.0, 0.3, 0.3, 8.0])
+            .pair(0.6, FIRST, 0.0)
+            .mallet(0.85, 0.1, 0.4)
+            .at(0.2, 0.5)
+            .fx(&[(C::DRIVE, 1.0), (C::DRIVE_AMOUNT, 0.25)])
+            .named(b, "Cow on the night road", 14.2),
+    ]);
+    let b = "Pluck basses";
+    out.extend([
+        s().a(TONGUE, [-24.0, 1.6, 0.25, 6.0])
+            .b(CLOSED, [-24.0, 0.8, 0.4, 5.0])
+            .pair(0.45, FIRST, 0.1)
+            .mallet(0.5, 0.0, 0.15)
+            .at(0.1, 0.1)
+            .damp(0.15)
+            .named(b, "Thumb on a bass tongue", -0.6),
+        s().a(STRING, [-24.0, 1.0, 0.5, 24.0])
+            .b(OPEN, [-24.0, 0.4, 0.4, 8.0])
+            .pair(0.4, FIRST, 0.1)
+            .mallet(0.45, 0.0, 0.1)
+            .at(0.3, 0.3)
+            .damp(0.08)
+            .set(&[(TENSION, 0.95)])
+            .named(b, "Rubber band over a box", 5.1),
+        s().a(STRING, [-24.0, 2.4, 0.15, 32.0])
+            .b(PLATE, [-12.0, 0.25, 0.3, 20.0])
+            .pair(0.25, FIRST, -0.1)
+            .mallet(1.0, 0.35, 0.4)
+            .at(0.08, 0.1)
+            .damp(0.07)
+            .fx(&[(C::DRIVE, 1.0), (C::DRIVE_AMOUNT, 0.3)])
+            .named(b, "Slap on steel", -4.0),
+        s().a(CLOSED, [-24.0, 0.7, 0.3, 14.0])
+            .b(SKIN, [-24.0, 0.3, 0.4, 16.0])
+            .pair(0.5, FIRST, 0.0)
+            .mallet(0.7, 0.0, 0.25)
+            .at(0.5, 0.5)
+            .damp(0.1)
+            .fx(&[(C::DRIVE, 1.0), (C::DRIVE_AMOUNT, 0.55)])
+            .named(b, "Drainpipe pluck", 16.0),
+        s().a(MARIMBA, [-24.0, 0.9, 0.55, 5.0])
+            .b(BOWL, [-24.0, 1.2, 0.5, 3.0])
+            .pair(0.2, BOTH, BOTH)
+            .mallet(0.35, 0.0, 0.3)
+            .at(0.8, 0.8)
+            .damp(0.12)
+            .named(b, "Round wood, very low", 1.5),
+        s().a(DRAWN, [-24.0, 1.3, 0.35, 16.0])
+            .b(DRAWN, [-24.0, 1.3, 0.35, 16.0])
+            .pair(0.1, BOTH, BOTH)
+            .set(&[(B_FINE, 17.0)])
+            .mallet(0.8, 0.0, 0.1)
+            .damp(0.12)
+            .drawn(&[
+                (1.0, 1.0),
+                (2.0, 0.5),
+                (3.0, 0.75),
+                (4.0, 0.2),
+                (5.0, 0.6),
+                (6.0, 0.15),
+                (7.0, 0.45),
+                (9.0, 0.35),
+                (11.0, 0.25),
+                (13.0, 0.2),
+            ])
+            .fx(&[(C::DRIVE, 1.0), (C::DRIVE_AMOUNT, 0.4), (C::CHORUS, 1.0), (C::CHORUS_MIX, 0.25)])
+            .named(b, "Two drawn strings, out of tune", -0.1),
+    ]);
+    let b = "Skins";
+    out.extend([
+        s().a(SKIN, [-24.0, 2.6, 0.7, 10.0])
+            .b(KETTLE, [-24.0, 2.0, 0.6, 8.0])
+            .pair(0.2, FIRST, 0.0)
+            .mallet(0.5, 0.0, 0.3)
+            .at(0.1, 0.1)
+            .damp(9.95)
+            .set(&[(TENSION, 1.0)])
+            .fx(&[(C::DRIVE, 1.0), (C::DRIVE_AMOUNT, 0.45)])
+            .named(b, "Low skin that booms", -0.1),
+        s().a(SKIN, [-17.0, 1.1, 0.35, 30.0])
+            .b(SKIN, [-10.0, 0.7, 0.4, 24.0])
+            .pair(0.6, FIRST, 0.1)
+            .mallet(0.8, 0.3, 0.6)
+            .at(0.4, 0.5)
+            .damp(9.95)
+            .set(&[(BOUNCE, 0.25), (SPREAD, 0.9)])
+            .room(0.3, 3.0)
+            .named(b, "War drums, three deep", 2.3),
+        s().a(SKIN, [-5.0, 0.9, 0.5, 12.0])
+            .b(OPEN, [-5.0, 0.6, 0.5, 4.0])
+            .pair(0.6, FIRST, 0.1)
+            .mallet(0.45, 0.0, 0.25)
+            .at(0.2, 0.2)
+            .damp(9.95)
+            .set(&[(TENSION, 1.0), (MODE, 1.0), (SLIDE, 0.09), (WOBBLE, 0.7), (WOBBLE_RATE, 2.4)])
+            .named(b, "Drum that talks", 5.3),
+    ]);
+    let b = "Bowed";
+    out.extend([
+        s().a(BOWL, [12.0, 9.0, 0.3, 8.0])
+            .b(BOWL, [0.0, 12.0, 0.3, 8.0])
+            .pair(0.06, BOTH, BOTH)
+            .damp(3.5)
+            .bow(0.35, 1.8, 0.05)
+            .set(&[(SPREAD, 1.0)])
+            .fx(&[(C::CHORUS, 1.0), (C::CHORUS_MIX, 0.4), (C::REVERB, 1.0), (C::REVERB_MIX, 0.35), (C::REVERB_DECAY, 7.0)])
+            .named(b, "Voices of eight bowls", -2.3),
+        s().a(STRING, [-24.0, 4.0, 0.4, 32.0])
+            .b(PLATE, [-24.0, 1.0, 0.3, 28.0])
+            .pair(0.6, FIRST, 0.2)
+            .at(0.12, 0.2)
+            .damp(0.6)
+            .bow(0.9, 0.5, 0.8)
+            .room(0.24, 3.5)
+            .named(b, "Something under the stage", -7.7),
+    ]);
+    let b = "Blown";
+    out.extend([
+        s().a(CLOSED, [-12.0, 1.4, 0.45, 5.0])
+            .b(BOWL, [-12.0, 1.0, 0.4, 3.0])
+            .pair(0.1, FIRST, -0.3)
+            .damp(0.2)
+            .air(0.0, 0.0, 700.0, 1.0, [0.04, 0.5, 0.8, 0.15])
+            .set(&[(MALLET, OFF)])
+            .room(0.1, 1.2)
+            .named(b, "Breath over a jug", 11.2),
+        s().a(OPEN, [12.0, 1.6, 0.6, 4.0])
+            .b(CLOSED, [12.0, 0.8, 0.5, 3.0])
+            .pair(0.1, FIRST, -0.4)
+            .damp(0.2)
+            .air(0.0, 0.0, 2200.0, 1.0, [0.05, 0.4, 0.9, 0.12])
+            .set(&[(MALLET, OFF), (WOBBLE, 0.12), (WOBBLE_RATE, 5.2), (SLIDE, 0.05)])
+            .fx(&[(C::DELAY, 1.0), (C::DELAY_MIX, 0.2), (C::REVERB, 1.0), (C::REVERB_MIX, 0.25)])
+            .named(b, "Clay whistle", 10.2),
+    ]);
+    let b = "Soft and wide";
+    out.extend([
+        s().a(STRING, [0.0, 4.5, 0.6, 18.0])
+            .b(PLATE, [-12.0, 0.4, 0.5, 14.0])
+            .pair(0.35, FIRST, 0.0)
+            .mallet(0.14, 0.1, 0.25)
+            .at(0.3, 0.25)
+            .damp(0.25)
+            .room(0.16, 1.8)
+            .named(b, "Hammers in thick felt", 6.9),
+        s().a(TONGUE, [12.0, 6.0, 0.3, 3.0])
+            .b(GLASS, [12.0, 6.0, 0.3, 4.0])
+            .pair(0.05, BOTH, BOTH)
+            .mallet(0.4, 0.0, 0.0)
+            .damp(3.0)
+            .set(&[(B_FINE, 7.0), (SPREAD, 1.0), (FAN, 0.4), (FAN_RATE, 3.1)])
+            .room(0.35, 6.0)
+            .named(b, "Lullaby from the next room", 0.6),
+        s().a(MARIMBA, [0.0, 3.0, 0.5, 6.0])
+            .b(OPEN, [0.0, 3.0, 0.4, 8.0])
+            .pair(0.2, FIRST, 0.2)
+            .mallet(0.2, 0.0, 0.0)
+            .damp(1.5)
+            .air(-6.0, BAND, 1200.0, 1.0, [0.8, 1.5, 0.7, 1.5])
+            .set(&[(ROLL, 9.0), (ROLL_SOFT, 0.2), (SPREAD, 1.0)])
+            .room(0.3, 4.5)
+            .named(b, "Forest that hums", 0.9),
+    ]);
+    let b = "Drawn and strange";
+    out.extend([
+        s().a(DRAWN, [0.0, 1.8, 0.08, 14.0])
+            .b(CLOSED, [0.0, 1.0, 0.3, 8.0])
+            .pair(0.3, FIRST, 0.0)
+            .mallet(0.65, 0.0, 0.0)
+            .damp(0.3)
+            .drawn(&[(1.0, 1.0), (3.0, 0.6), (5.0, 0.4), (7.0, 0.3), (9.0, 0.22), (11.0, 0.17), (13.0, 0.13), (15.0, 0.1)])
+            .fx(&[(C::CHORUS, 1.0), (C::CHORUS_MIX, 0.35), (C::DELAY, 1.0), (C::DELAY_MIX, 0.2)])
+            .named(b, "Only odd numbers", 3.8),
+        s().a(PLATE, [24.0, 0.18, 0.05, 32.0])
+            .b(PLATE, [19.0, 0.14, 0.05, 32.0])
+            .pair(0.6, FIRST, 0.0)
+            .mallet(1.0, 0.6, 0.5)
+            .set(&[(ROLL, 24.0), (ROLL_SOFT, 0.6)])
+            .named(b, "Alarm clock in a drawer", 3.6),
+        s().a(BELL, [0.0, 3.0, 0.1, 20.0])
+            .b(STRING, [-12.0, 5.0, 0.2, 32.0])
+            .pair(0.9, FIRST, 0.4)
+            .mallet(0.6, 0.2, 0.1)
+            .damp(2.0)
+            .set(&[(A_STRETCH, 0.8), (TENSION, 0.5)])
+            .fx(&[(C::DELAY, 1.0), (C::DELAY_MIX, 0.3), (C::DELAY_BACK, 0.55), (C::REVERB, 1.0), (C::REVERB_MIX, 0.3)])
+            .named(b, "Signal from an empty ship", -1.3),
+    ]);
+    out.extend(bronze());
+    out
+}
+
+/// Bronze, wires and water, and the large drums and small things at the back of an orchestra.
+fn bronze() -> Vec<Preset> {
+    let s = || Sound(vec![], vec![], vec![], None);
+    let mut out = Vec::new();
+    let b = "Bronze, wires and water";
+    out.extend([
+        s().a(BAR, [0.0, 5.0, 0.25, 8.0])
+            .b(BAR, [0.0, 5.0, 0.25, 8.0])
+            .pair(0.02, BOTH, BOTH)
+            .set(&[(A_FINE, -14.0), (B_FINE, 16.0)])
+            .mallet(0.7, 0.1, 0.35)
+            .at(0.5, 0.5)
+            .damp(0.5)
+            .named(b, "Bronze bars, pair that beats", -1.9),
+        s().a(BAR, [0.0, 3.5, 0.2, 9.0])
+            .b(BOWL, [12.0, 2.0, 0.2, 9.0])
+            .pair(0.06, BOTH, BOTH)
+            .mallet(0.62, 0.15, 0.4)
+            .at(0.4, 0.5)
+            .damp(9.95)
+            .set(&[(B_FINE, 31.0), (BOUNCE, 0.5), (SPREAD, 1.0)])
+            .fx(&[(C::DELAY, 1.0), (C::DELAY_MIX, 0.2), (C::REVERB, 1.0), (C::REVERB_MIX, 0.18), (C::REVERB_DECAY, 1.8)])
+            .named(b, "Bronze, eight players", -1.0),
+        s().a(BOWL, [-24.0, 22.0, 0.45, 9.0])
+            .b(BOWL, [-24.0, 22.0, 0.45, 5.0])
+            .pair(0.02, BOTH, BOTH)
+            .set(&[(B_FINE, 38.0), (TENSION, 0.1)])
+            .mallet(0.08, 0.0, 0.05)
+            .at(0.0, 0.1)
+            .damp(9.95)
+            .room(0.2, 3.5)
+            .named(b, "Great gong of the palace", -5.9),
+        s().a(BOWL, [0.0, 1.3, 0.35, 7.0])
+            .b(KETTLE, [0.0, 0.5, 0.35, 10.0])
+            .pair(0.4, FIRST, 0.1)
+            .mallet(0.5, 0.0, 0.35)
+            .at(0.0, 0.1)
+            .damp(9.95)
+            .set(&[(TENSION, 0.3)])
+            .named(b, "Row of small gongs", 2.8),
+        s().a(STRING, [0.0, 3.4, 0.14, 32.0])
+            .b(STRING, [12.0, 2.4, 0.14, 24.0])
+            .pair(0.25, FIRST, -0.1)
+            .mallet(0.92, 0.0, 0.25)
+            .at(0.12, 0.07)
+            .damp(9.95)
+            .set(&[(B_FINE, -7.0)])
+            .room(0.08, 1.0)
+            .named(b, "Santur", 1.3),
+        s().a(STRING, [0.0, 2.6, 0.2, 30.0])
+            .b(STRING, [0.0, 2.6, 0.2, 30.0])
+            .pair(0.05, BOTH, BOTH)
+            .mallet(0.7, 0.0, 0.1)
+            .at(0.18, 0.1)
+            .damp(9.95)
+            .set(&[(B_FINE, 9.0), (ROLL, 14.0), (ROLL_SOFT, 0.5)])
+            .room(0.14, 1.6)
+            .named(b, "Santur, trembling", -2.8),
+        s().a(STRING, [0.0, 9.0, 0.35, 22.0])
+            .b(BOWL, [0.0, 6.0, 0.4, 4.0])
+            .pair(0.2, FIRST, -0.1)
+            .mallet(0.45, 0.0, 0.15)
+            .at(0.2, 0.2)
+            .damp(9.95)
+            .set(&[(SPREAD, 0.9)])
+            .room(0.32, 4.5)
+            .named(b, "Santoor by the lake", -0.6),
+        s().a(STRING, [0.0, 1.1, 0.25, 30.0])
+            .b(PLATE, [-9.0, 0.45, 0.3, 26.0])
+            .pair(0.55, FIRST, 0.1)
+            .mallet(0.8, 0.1, 0.45)
+            .at(0.14, 0.15)
+            .set(&[(BOUNCE, 0.3)])
+            .damp(9.95)
+            .named(b, "Hammered dulcimer, dance", 5.5),
+        s().a(STRING, [12.0, 2.8, 0.1, 28.0])
+            .b(PLATE, [0.0, 0.7, 0.15, 30.0])
+            .pair(0.35, FIRST, 0.05)
+            .mallet(0.6, 0.35, 0.15)
+            .at(0.09, 0.3)
+            .damp(9.95)
+            .set(&[(TENSION, 0.6)])
+            .fx(&[(C::DELAY, 1.0), (C::DELAY_MIX, 0.16), (C::REVERB, 1.0), (C::REVERB_MIX, 0.16)])
+            .named(b, "Yangqin", 3.0),
+        s().a(DRAWN, [0.0, 1.8, 0.18, 12.0])
+            .b(KETTLE, [0.0, 0.6, 0.35, 16.0])
+            .pair(0.35, FIRST, -0.1)
+            .mallet(0.55, 0.05, 0.15)
+            .damp(9.95)
+            .set(&[(TENSION, 0.15)])
+            .drawn(&[(1.0, 1.0), (2.0, 0.85), (3.0, 0.45), (4.01, 0.4), (5.03, 0.2), (6.4, 0.18), (8.1, 0.1)])
+            .room(0.12, 1.6)
+            .named(b, "Steel pan, lead", 7.3),
+        s().a(DRAWN, [-12.0, 2.6, 0.35, 10.0])
+            .b(DRAWN, [-12.0, 2.6, 0.35, 10.0])
+            .pair(0.05, BOTH, BOTH)
+            .mallet(0.3, 0.0, 0.05)
+            .damp(0.8)
+            .set(&[(B_FINE, 11.0), (ROLL, 11.0), (ROLL_SOFT, 0.35), (SPREAD, 1.0)])
+            .drawn(&[(1.0, 1.0), (2.0, 0.7), (3.0, 0.3), (4.02, 0.25), (6.1, 0.1)])
+            .room(0.2, 2.4)
+            .named(b, "Steel pans, four", -1.9),
+        s().a(BELL, [0.0, 8.0, 0.15, 24.0])
+            .b(BOWL, [7.0, 8.0, 0.2, 10.0])
+            .pair(0.4, FIRST, 0.0)
+            .at(0.1, 0.4)
+            .damp(3.0)
+            .bow(0.75, 0.8, 0.5)
+            .set(&[(A_STRETCH, 0.45), (WOBBLE, 0.7), (WOBBLE_RATE, 0.6)])
+            .room(0.35, 6.0)
+            .named(b, "Water in a steel bowl, bowed", -6.4),
+        s().a(BAR, [0.0, 6.0, 0.1, 14.0])
+            .b(PLATE, [-5.0, 4.0, 0.1, 32.0])
+            .pair(0.5, FIRST, 0.1)
+            .mallet(0.85, 0.2, 0.2)
+            .at(0.1, 0.3)
+            .damp(9.95)
+            .set(&[(A_STRETCH, 0.5), (WOBBLE, 1.0), (WOBBLE_RATE, 0.9), (TENSION, 0.4)])
+            .room(0.3, 5.0)
+            .named(b, "Rods in water, struck", -1.3),
+        s().a(STRING, [-12.0, 1.6, 0.02, 32.0])
+            .b(CLOSED, [12.0, 0.2, 0.2, 8.0])
+            .pair(0.7, FIRST, 0.2)
+            .mallet(1.0, 0.0, 0.1)
+            .at(0.04, 0.3)
+            .damp(0.4)
+            .set(&[(MODE, 1.0)])
+            .fx(&[
+                (C::LFO1_RATE, 2.6),
+                (C::LFO1_SHAPE, 1.0),
+                (C::PHASER, 1.0),
+                (C::PHASER_RATE, 1.3),
+                (C::PHASER_DEPTH, 1.0),
+                (C::PHASER_BACK, 0.8),
+                (C::PHASER_MIX, 0.6),
+            ])
+            .moved(1, A_HEAR, 0.5)
+            .named(b, "Jaw harp", 3.0),
+        s().a(BAR, [12.0, 5.0, 0.6, 3.0])
+            .b(PLATE, [0.0, 0.5, 0.4, 10.0])
+            .pair(0.1, FIRST, -0.4)
+            .at(0.0, 0.1)
+            .damp(0.6)
+            .bow(0.45, 0.25, 0.12)
+            .set(&[(MODE, 1.0), (SLIDE, 0.16), (WOBBLE, 0.45), (WOBBLE_RATE, 5.6)])
+            .room(0.24, 3.0)
+            .named(b, "Singing saw", 5.9),
+        s().a(DRAWN, [24.0, 8.0, 0.05, 8.0])
+            .b(PLATE, [24.0, 1.0, 0.1, 12.0])
+            .pair(0.08, FIRST, -0.5)
+            .mallet(1.0, 0.0, 0.1)
+            .damp(9.95)
+            .drawn(&[(1.0, 1.0), (1.96, 0.5), (2.92, 0.35), (4.4, 0.2)])
+            .room(0.2, 3.0)
+            .named(b, "Crotales", 2.8),
+        s().a(MARIMBA, [0.0, 1.0, 0.35, 14.0])
+            .b(OPEN, [0.0, 0.6, 0.3, 12.0])
+            .pair(0.9, FIRST, 0.3)
+            .mallet(0.62, 0.55, 0.3)
+            .at(0.7, 0.6)
+            .fx(&[(C::DRIVE, 1.0), (C::DRIVE_AMOUNT, 0.2)])
+            .named(b, "Balafon with paper", 6.0),
+        s().a(CLOSED, [0.0, 0.16, 0.45, 4.0])
+            .b(BOWL, [7.0, 0.12, 0.5, 4.0])
+            .pair(0.6, FIRST, 0.0)
+            .mallet(0.55, 0.0, 0.6)
+            .at(0.6, 0.5)
+            .damp(9.95)
+            .room(0.1, 0.8)
+            .named(b, "Temple blocks", 14.4),
+        s().a(PLATE, [0.0, 2.4, 0.2, 26.0])
+            .b(BOWL, [0.0, 2.0, 0.3, 8.0])
+            .pair(0.35, FIRST, 0.1)
+            .mallet(0.6, 0.05, 0.25)
+            .at(0.4, 0.3)
+            .damp(9.95)
+            .moved(8, A_TUNE, -0.05)
+            .moved(8, B_TUNE, -0.05)
+            .named(b, "Gong that rises", 1.7),
+        s().a(PLATE, [-5.0, 3.5, 0.18, 32.0])
+            .b(BOWL, [-5.0, 3.0, 0.3, 8.0])
+            .pair(0.3, FIRST, 0.1)
+            .mallet(0.55, 0.05, 0.2)
+            .at(0.3, 0.3)
+            .damp(9.95)
+            .set(&[(TENSION, 1.0)])
+            .named(b, "Gong that falls", 0.3),
+    ]);
+    let b = "Back row of the orchestra";
+    out.extend([
+        s().a(KETTLE, [-12.0, 3.2, 0.5, 18.0])
+            .b(CLOSED, [-12.0, 1.0, 0.5, 4.0])
+            .pair(0.2, FIRST, -0.3)
+            .mallet(0.14, 0.0, 0.04)
+            .at(0.45, 0.4)
+            .damp(9.95)
+            .set(&[(TENSION, 0.1)])
+            .room(0.24, 2.8)
+            .named(b, "Timpani, felt", 2.7),
+        s().a(KETTLE, [-12.0, 2.4, 0.25, 32.0])
+            .b(CLOSED, [-12.0, 0.6, 0.4, 5.0])
+            .pair(0.2, FIRST, -0.4)
+            .mallet(0.75, 0.1, 0.4)
+            .at(0.6, 0.5)
+            .damp(9.95)
+            .set(&[(TENSION, 0.25)])
+            .room(0.18, 2.4)
+            .named(b, "Timpani, wood", -0.2),
+        s().a(KETTLE, [-12.0, 3.0, 0.42, 22.0])
+            .b(CLOSED, [-12.0, 1.0, 0.5, 4.0])
+            .pair(0.15, FIRST, -0.3)
+            .mallet(0.3, 0.0, 0.03)
+            .at(0.45, 0.4)
+            .damp(1.2)
+            .set(&[(ROLL, 13.0), (ROLL_SOFT, 0.7)])
+            .room(0.26, 3.0)
+            .named(b, "Timpani, long roll", -4.6),
+        s().a(KETTLE, [-12.0, 5.0, 0.42, 20.0])
+            .b(OPEN, [-12.0, 0.8, 0.5, 4.0])
+            .pair(0.12, FIRST, -0.4)
+            .mallet(0.32, 0.0, 0.06)
+            .at(0.4, 0.4)
+            .damp(3.0)
+            .set(&[(MODE, 1.0), (SLIDE, 0.45), (WOBBLE, 0.2), (WOBBLE_RATE, 3.4)])
+            .room(0.22, 2.8)
+            .named(b, "Timpani that glide", 1.3),
+        s().a(SKIN, [-24.0, 3.4, 0.6, 24.0])
+            .b(SKIN, [-22.0, 2.6, 0.6, 18.0])
+            .pair(0.5, FIRST, 0.0)
+            .mallet(0.1, 0.0, 0.1)
+            .at(0.6, 0.6)
+            .damp(9.95)
+            .set(&[(A_FIX, 0.0), (TENSION, 0.15)])
+            .room(0.3, 3.4)
+            .named(b, "Concert bass drum", 0.0),
+        s().a(PLATE, [-19.0, 14.0, 0.1, 32.0])
+            .b(PLATE, [-12.0, 12.0, 0.1, 32.0])
+            .pair(0.9, FIRST, 0.2)
+            .mallet(0.2, 0.0, 0.0)
+            .at(0.4, 0.6)
+            .damp(9.95)
+            .set(&[(B_STRETCH, 0.3), (TENSION, 0.2)])
+            .room(0.25, 4.0)
+            .named(b, "Tam-tam, soft", -3.1),
+        s().a(PLATE, [-12.0, 9.0, 0.05, 32.0])
+            .b(PLATE, [-5.0, 9.0, 0.05, 32.0])
+            .pair(0.8, FIRST, 0.2)
+            .at(0.1, 0.5)
+            .damp(3.0)
+            .bow(0.9, 0.05, 1.0)
+            .set(&[(B_STRETCH, 0.4)])
+            .room(0.28, 4.0)
+            .named(b, "Tam-tam, scraped", -0.1),
+        s().a(BAR, [31.0, 7.0, 0.0, 12.0])
+            .b(BAR, [28.0, 6.0, 0.0, 12.0])
+            .pair(0.5, FIRST, 0.1)
+            .mallet(1.0, 0.0, 0.0)
+            .at(0.1, 0.2)
+            .damp(9.95)
+            .set(&[(A_STRETCH, -0.35), (B_STRETCH, 0.2)])
+            .room(0.3, 3.6)
+            .named(b, "Triangle in the hall", 1.9),
+        s().a(XYLOPHONE, [12.0, 0.9, 0.22, 16.0])
+            .b(OPEN, [12.0, 0.4, 0.4, 6.0])
+            .pair(0.35, FIRST, -0.1)
+            .mallet(0.9, 0.0, 0.2)
+            .at(0.5, 0.7)
+            .damp(9.95)
+            .room(0.26, 2.6)
+            .named(b, "Xylophone, orchestra", 12.1),
+        s().a(MARIMBA, [-12.0, 3.0, 0.38, 10.0])
+            .b(CLOSED, [-12.0, 1.2, 0.4, 6.0])
+            .pair(0.55, FIRST, 0.15)
+            .mallet(0.42, 0.05, 0.18)
+            .at(0.75, 0.75)
+            .damp(9.95)
+            .set(&[(BOUNCE, 0.12), (SPREAD, 0.9)])
+            .room(0.24, 2.6)
+            .named(b, "Marimba, four mallets", 1.6),
+    ]);
+    out
+}
+
+/// Sounds of one bank stand together, the newer ones behind the older ones.
+fn together(mut all: Vec<Preset>) -> Vec<Preset> {
+    let mut banks: Vec<String> = Vec::new();
+    for p in &all {
+        if !banks.contains(&p.bank) {
+            banks.push(p.bank.clone());
+        }
+    }
+    all.sort_by_key(|p| banks.iter().position(|b| *b == p.bank));
+    all
 }

@@ -212,5 +212,122 @@ pub fn all() -> Vec<Preset> {
             (RELEASE, 0.3),
             (AHEAD, 0.006),
         ]),
+        // Clean up.
+        gate(
+            c,
+            "Two people in one room",
+            [-36.0, 8.0, 4.0, 26.0, 8.0, 0.004, 0.25, 0.5],
+            &[(AHEAD, 0.008), (KEY_LOW, 180.0), (KEY_HIGH, 5000.0)],
+        ),
+        gate(
+            c,
+            "Rap, dead quiet between the lines",
+            [-30.0, 6.0, 100.0, 70.0, 0.0, 0.0008, 0.1, 0.09],
+            &[(AHEAD, 0.006), (KEY_LOW, 150.0)],
+        ),
+        gate(c, "Bass without string noise", [-28.0, 7.0, 6.0, 34.0, 4.0, 0.003, 0.05, 0.1], &[(KEY_HIGH, 400.0), (AHEAD, 0.004)]),
+        gate(c, "Sample without its room", [-20.0, 4.0, 3.0, 28.0, 6.0, 0.0005, 0.03, 0.09], &[(PART, 2.0), (AHEAD, 0.003), (LEVEL, 1.0)]),
+        gate(c, "Piano pedal, let go", [-30.0, 3.0, 2.2, 24.0, 16.0, 0.001, 0.0, 0.05], &[(LEVEL, 1.5)]),
+        // Drums.
+        drum("Kick, cut short", [0.0, 0.35, 0.3, 1.0], [-30.0, 6.0, 100.0, 80.0, 0.0, 0.0002, 0.03, 0.02], &[(LEVEL, 2.0)]),
+        drum("Snare slams a door", [0.3, 0.75, 0.4, 1.0], [-36.0, 10.0, 100.0, 24.0, 0.0, 0.0002, 0.16, 0.012], &[(LEVEL, 1.0)]),
+        drum("Loud strokes further back", [0.0, 1.0, 0.0, 0.6], [-60.0, 10.0, 100.0, 12.0, 0.0, 0.001, 0.08, 0.15], &[(LEVEL, 5.0)]),
+        gate("Drums", "Break, tight as a machine", [-22.0, 3.0, 100.0, 34.0, 0.0, 0.0001, 0.045, 0.06], &[(AHEAD, 0.001), (LEVEL, 1.5)]),
+        gate("Drums", "Room swells after the stroke", [-22.0, 4.0, 100.0, 12.0, 6.0, 0.0005, 0.02, 0.25], &[(MODE, 1.0), (LEVEL, 5.0)]),
+        // Make room.
+        gate(
+            k,
+            "House bass, kick in the second input",
+            [-34.0, 4.0, 100.0, 18.0, 0.0, 0.0005, 0.06, 0.14],
+            &[(MODE, 1.0), side, (AHEAD, 0.005), (KEY_HIGH, 120.0)],
+        ),
+        gate(k, "Beat under the rap", [-38.0, 8.0, 3.0, 4.5, 14.0, 0.05, 0.4, 0.9], &[(MODE, 1.0), side, (KEY_LOW, 250.0)]),
+        gate(k, "Pad breathes out on loud chords", [-26.0, 4.0, 2.0, 14.0, 8.0, 0.09, 0.05, 0.6], &[(MODE, 1.0), (LEVEL, 4.0)]),
+        // Steps.
+        steps(s, "Three three two", "9--9--9-", 0.75, &[(S_SOFT, 0.003)]),
+        steps(s, "Shaker hand, soft", "9468946894689468", 0.85, &[(S_SOFT, 0.014), (S_SWING, 0.25)]),
+        steps(s, "Garage, second step late", "9.9..9.9.9..9.99", 0.55, &[(S_SWING, 0.65)]),
+        steps(s, "Drill roll in triplets", "9.....9.....9..9..959595", 0.6, &[(S_UNIT, l("1/16 T")), (S_SOFT, 0.002), (LEVEL, 2.0)]),
+        steps(s, "Stutter before the one", "9-----------9999", 0.5, &[(S_SOFT, 0.0015)]),
+        steps(s, "Tide in four bars", "3-------9-------5-------7-------", 1.0, &[(S_UNIT, l("1/8")), (S_SOFT, 0.06), (S_SIDES, 0.4)]),
+        steps(s, "Pad fades into every half", "1357999913579999", 1.0, &[(S_SOFT, 0.03)]),
+        steps(
+            s,
+            "Ears take turns in eighths",
+            "9999999999999999",
+            0.9,
+            &[(S_UNIT, l("1/8")), (S_SIDES, 1.0), (S_SOFT, 0.008), (LEVEL, 2.0)],
+        ),
+        steps(s, "Bass line full of holes", "9.9-..9..99-.9..", 0.7, &[(S_SOFT, 0.004)]),
+        // Chords.
+        moves(
+            steps(
+                h,
+                "Stabs on the offbeat",
+                "..9...9...9...9.",
+                0.7,
+                &[(C_ON, 1.0), (C_KIND, kind("Minor 7")), (C_ROOT, 52.0), (C_RING, 0.5), (C_TONE, 0.75), (C_MIX, 0.75), (LEVEL, 2.0)],
+            ),
+            16,
+            &[0.0, 0.0, -2.0, 3.0],
+        ),
+        moves(
+            steps(
+                h,
+                "Low octave on every stroke",
+                "9...9..9..9.9...",
+                0.6,
+                &[(C_ON, 1.0), (C_KIND, kind("Octaves")), (C_ROOT, 33.0), (C_RING, 0.25), (C_TONE, 0.15), (C_MIX, 0.6), (LEVEL, -6.0)],
+            ),
+            16,
+            &[0.0, -4.0],
+        ),
+        moves(
+            steps(
+                h,
+                "Hanging fourths over a break",
+                "9-----9-----9---",
+                0.9,
+                &[(C_ON, 1.0), (C_KIND, kind("Suspended")), (C_ROOT, 57.0), (C_RING, 4.0), (C_TONE, 0.4), (C_MIX, 0.6), (LEVEL, -2.0)],
+            ),
+            16,
+            &[0.0, 0.0, 5.0, -2.0],
+        ),
+        moves(
+            steps(
+                h,
+                "Glass bells in sixteenths",
+                "95.7.9.59.7.5.97",
+                0.3,
+                &[(C_ON, 1.0), (C_KIND, kind("Major 7")), (C_ROOT, 72.0), (C_RING, 0.7), (C_TONE, 1.0), (C_MIX, 0.7), (LEVEL, 5.0)],
+            ),
+            16,
+            &[0.0, -3.0],
+        ),
+        // Tremolo.
+        trem("Eighths, round", "Sine", &[(T_LEN, l("1/8")), (T_DEPTH, 0.75), (T_ROUND, 0.008)]),
+        trem("Side to side in quarters", "Triangle", &[(T_KIND, 1.0), (T_LEN, l("1/2")), (T_DEPTH, 0.95)]),
+        trem(
+            "Lows and highs change places",
+            "Half",
+            &[(T_KIND, 2.0), (T_LEN, l("1/4")), (T_DEPTH, 0.9), (T_SPLIT, 500.0), (T_ROUND, 0.006)],
+        ),
+        trem("Triplets, one ear behind", "Humps", &[(T_LEN, l("1/8 T")), (T_DEPTH, 0.9), (T_APART, 0.5)]),
+        trem("Louder means faster", "Sine", &[(T_HZ, 2.2), (T_DEPTH, 0.8), (T_SPEED, 0.9)]),
+        // Noise.
+        Preset::new(n, "Phone recording, cleaned").with(&[
+            (N_ON, 1.0),
+            (N_AMOUNT, 20.0),
+            (N_OVER, 4.0),
+            (N_SOFT, 0.35),
+            (HUM, 1.0),
+            (HUM_N, 12.0),
+            (THR, -50.0),
+            (RATIO, 2.0),
+            (RANGE, 20.0),
+            (HOLD, 0.2),
+            (RELEASE, 0.5),
+        ]),
+        Preset::new(n, "Hum out, the rest stays").with(&[(G_ON, 0.0), (N_ON, 0.0), (HUM, 1.0), (HUM_N, 16.0)]),
     ]
 }

@@ -6,7 +6,7 @@ use super::tank::{BANDS, CENTRES};
 use crate::long::Long;
 use std::f32::consts::TAU;
 use wright_core::Shared;
-use wright_dsp::realfft::RealFftPlanner;
+use wright_dsp::store::{back, forth};
 use wright_dsp::{Rng, db, mix};
 
 pub struct Place {
@@ -100,8 +100,7 @@ const HOP: usize = 256;
 
 /// Goes through a sound in short frames and multiplies its spectrum: `gain(seconds, band)`.
 fn paint(x: &mut Vec<f32>, rate: f32, gain: impl Fn(f32) -> [f32; BANDS]) {
-    let mut plan = RealFftPlanner::<f32>::new();
-    let (fft, ifft) = (plan.plan_fft_forward(FRAME), plan.plan_fft_inverse(FRAME));
+    let (fft, ifft) = (forth(FRAME), back(FRAME));
     let (mut time, mut freq) = (fft.make_input_vec(), fft.make_output_vec());
     let window: Vec<f32> = (0..FRAME).map(|i| (0.5 - 0.5 * (TAU * i as f32 / FRAME as f32).cos()).sqrt()).collect();
     // Between the bands the course is a straight line in the logarithm.

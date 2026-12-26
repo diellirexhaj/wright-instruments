@@ -26,6 +26,7 @@ use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Io, SLICE, Spec, Unit, Values, params};
 use wright_dsp::analyse::Analyser;
 use wright_dsp::osc::{pulse, saw, triangle};
+use wright_dsp::store::{Later, is_live};
 use wright_dsp::{Pole, Rng, corner, db, mix, pan};
 
 params! { P {
@@ -243,7 +244,7 @@ pub const SPEC: Spec = Spec {
     defs: ALL,
     presets: sounds::all,
     engine: |rate, _| Box::new(Wavewright::new(rate)),
-    heavy: Some(|order, shared, _| Box::new([0, 1, 2].map(|k| table::get(order[k] as usize, k, shared))) as Box<dyn Any + Send>),
+    heavy: Some(|order, shared, _| Box::new([0, 1, 2].map(|k| table::get(order[k], k, shared))) as Box<dyn Any + Send>),
     face: face::draw,
     ..Spec::BASE
 };
@@ -407,8 +408,10 @@ struct Wavewright {
     /// Values for what all voices share.
     x: Vec<f32>,
     rng: Rng,
-    analyser: Analyser,
+    analyser: Later<Analyser>,
     scope: ([f32; 320], usize, bool, f32),
+    /// The voice that gets ready next.
+    turn: usize,
 }
 
 /// Adds a stereo sound to one or both filters or to what goes past them, with gliding levels.
@@ -544,7 +547,8 @@ impl Voice {
         for k in [2, 1, 0] {
             let at = OSC + k * O::N;
             let g = |o: O| x[at + o as usize];
-            if g(O::ON) < 0.5 {
+            // The table of one that was just switched on comes in a moment.
+            if g(O::ON) < 0.5 || m.tables[k].frames == 0 {
                 self.levels[k] = [0.0; 2];
                 continue;
             }
@@ -647,7 +651,7 @@ fn run_filters(voices: &mut [Voice], k: usize, len: usize, fast: f32) {
 impl Wavewright {
     fn new(rate: f32) -> Self {
         let over = if rate < 64_000.0 { 2 } else { 1 };
-        let saw = Arc::new(Table::saw());
+        let saw = table::first();
         Self {
             rate,
             over,
@@ -672,8 +676,9 @@ impl Wavewright {
             count: 0,
             x: ALL[..MATRIX].iter().map(Def::default).collect(),
             rng: Rng::new(12),
-            analyser: Analyser::new(rate),
+            analyser: Later::new(move |_| Analyser::new(rate)),
             scope: ([0.0; 320], 0, false, 0.0),
+            turn: 0,
         }
     }
 
@@ -863,11 +868,14 @@ impl Wavewright {
             ctx.probe(show::CORNER + k, if any { g(F::HZ) * octaves.exp2() } else { 0.0 });
         }
         ctx.probe(show::STEP, if self.arp.is_busy() { self.arp.shown as f32 } else { -1.0 });
+        self.analyser.show(ctx.watched());
         let (ring, at, open, last) = &mut self.scope;
         for (a, b) in l.iter().zip(r) {
             let y = 0.5 * (a + b);
-            if self.analyser.push(y) {
-                for (k, z) in self.analyser.bands.iter().enumerate() {
+            if let Some(a) = self.analyser.get()
+                && a.push(y)
+            {
+                for (k, z) in a.bands.iter().enumerate() {
                     ctx.probe(show::SPECTRUM + k, *z);
                 }
             }
@@ -929,14 +937,29 @@ impl Engine for Wavewright {
     }
 
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
-        let t = |k: usize| v[OSC + k * O::N + O::TABLE as usize];
-        ctx.order([t(0), t(1), t(2), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         let changed = ctx.shared.changed.load(Relaxed);
         if changed != self.seen && self.waves.iter_mut().zip(WAVES).all(|(w, name)| w.load(&ctx.shared, name)) && self.arp.load(&ctx.shared)
         {
             self.seen = changed;
         }
         self.matrix.read(v, ALL, MATRIX, SLOTS);
+        // Only oscillators that are heard, or could be by a connection, need their table.
+        let t = |k: usize| {
+            let at = OSC + k * O::N;
+            if v[at + O::ON as usize] < 0.5 && !self.matrix.moves(at + O::ON as usize) { table::OFF } else { v[at + O::TABLE as usize] }
+        };
+        ctx.order([t(0), t(1), t(2), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        // One silent voice after the other, or all of them before the sound starts.
+        for _ in 0..if is_live() { 1 } else { self.voices.len() } {
+            self.turn = (self.turn + 1) % self.voices.len();
+            let voice = &mut self.voices[self.turn];
+            if !voice.on {
+                for (k, f) in voice.filter.iter_mut().enumerate() {
+                    let g = |f: F| v[FILTER + k * F::N + f as usize];
+                    f.ready(if g(F::ON) > 0.5 { g(F::KIND) as usize } else { 0 });
+                }
+            }
+        }
         let n = io.l.len().min(SLICE);
         let set = arp::Set::read(&self.x, ARP);
         let on = v.on(ARP + arp::A::ON as usize);

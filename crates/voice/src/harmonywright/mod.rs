@@ -13,6 +13,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Family, Io, NOTES, SLICE, Shared, Spec, Values, params};
 use wright_dsp::osc::sine;
+use wright_dsp::store::Later;
 use wright_dsp::{Pole, Rng, db, glide, hz, mix, pan, to_db};
 
 params! { P {
@@ -265,7 +266,7 @@ struct Choir {
     ear: Ear,
     /// Left, right, and the middle that everybody else sings from.
     tapes: [Tape; 3],
-    sinc: Sinc,
+    sinc: Arc<Sinc>,
     cycles: Cycles,
     tuner: Tuner,
     goals: Goals,
@@ -275,7 +276,9 @@ struct Choir {
     people: Vec<Person>,
     leads: Vec<Lead>,
     /// A moment that was kept, for freezing: the sound, its marks, and which stretch is usable.
-    still: Tape,
+    still: Later<Tape>,
+    /// The moment has not been kept yet, because there was no tape for it.
+    keep: bool,
     still_marks: Cycles,
     still_part: (f64, f64),
     still_lead: Lead,
@@ -315,7 +318,7 @@ impl Choir {
             live,
             ear: Ear::new(rate, 55.0, 1400.0),
             tapes: [Tape::new(long), Tape::new(long), Tape::new(long)],
-            sinc: Sinc::default(),
+            sinc: Sinc::shared(),
             cycles: Cycles::new(rate),
             tuner: Tuner::default(),
             goals: Goals::default(),
@@ -323,7 +326,8 @@ impl Choir {
             tuned: 0.0,
             people: (0..VOICES * CREW + 2).map(|k| Person::new(rate, 100 + 37 * k as u32)).collect(),
             leads: vec![Lead::default(); LEADS],
-            still: Tape::new(long),
+            still: Later::new(move |_| Tape::new(long)),
+            keep: false,
             still_marks: Cycles::new(rate),
             still_part: (0.0, 0.0),
             still_lead: Lead::default(),
@@ -352,7 +356,9 @@ impl Choir {
     }
 
     fn keep_still(&mut self, now: i64) {
-        self.still.take(&self.tapes[2]);
+        let Some(still) = self.still.need(1) else { return };
+        self.keep = false;
+        still.take(&self.tapes[2]);
         self.still_marks = self.cycles.clone();
         // The stretch of singing around the last moment that had a pitch.
         let to = (self.last_voiced.min(now - (self.rate * 0.02) as i64)) as f64;
@@ -469,9 +475,12 @@ impl Engine for Choir {
         let scene = self.scene.unwrap_or(picked).min(5);
         if v.on(P::FREEZE) != self.frozen {
             self.frozen = !self.frozen;
-            if self.frozen {
-                self.keep_still(now);
-            }
+            self.keep = self.frozen;
+        }
+        if self.keep {
+            self.keep_still(now);
+        } else if !self.frozen {
+            self.still.rest();
         }
         if self.frozen {
             self.walk += seconds as f64 * 0.31;
@@ -547,8 +556,11 @@ impl Engine for Choir {
             }
             let (loose, timing) = (v[P::LOOSE], v[P::TIMING]);
             let back = (late + timing * (0.012 * (1.0 + person.habit[1]) + 0.006 * person.wander[1])).clamp(0.0, 0.33) * self.rate;
-            let then =
-                if self.frozen { self.still_lead } else { self.leads[((ahead - back as i64).div_euclid(FINE) as usize) & (LEADS - 1)] };
+            let then = if self.frozen && !self.keep {
+                self.still_lead
+            } else {
+                self.leads[((ahead - back as i64).div_euclid(FINE) as usize) & (LEADS - 1)]
+            };
             let target = if double {
                 (then.key > 0).then(|| mix(then.middle, then.key as f32, tune))
             } else {
@@ -616,7 +628,7 @@ impl Engine for Choir {
                 throat: ratio(throat + v[P::SIZES] * if crew > 1 || double { person.habit[2] * 1.1 } else { person.habit[2] * 0.5 }),
                 loose: 0.0,
                 back: back as f64,
-                place: if self.frozen {
+                place: if self.frozen && !self.keep {
                     self.still_part.0
                         + (self.still_part.1 - self.still_part.0)
                             * (1.0
@@ -627,7 +639,10 @@ impl Engine for Choir {
                 },
             };
             let mut one = [0f32; SLICE];
-            let (tape, marks) = if self.frozen { (&self.still, &self.still_marks) } else { (&self.tapes[2], &self.cycles) };
+            let (tape, marks) = match self.still.peek() {
+                Some(still) if self.frozen && !self.keep => (still, &self.still_marks),
+                _ => (&self.tapes[2], &self.cycles),
+            };
             person.singer.run([tape], &self.sinc, marks, first, &how, (before, person.gain), [&mut one[..n]]);
             let (a, b) = pan(side);
             for i in 0..n {

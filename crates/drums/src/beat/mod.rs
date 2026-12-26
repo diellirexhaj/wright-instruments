@@ -18,6 +18,7 @@ use wright_dsp::clip::{KneeClip, SoftClip};
 use wright_dsp::delay::Line;
 use wright_dsp::osc::sine;
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::Reach;
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{Pole, Rng, corner, db, glide, mix, pan};
 
@@ -225,11 +226,15 @@ struct Machine {
     clock: Clock,
     sent: Sent,
     rng: Rng,
-    echo: [Line; 2],
+    echo: Reach<[Line; 2]>,
+    /// The longest echo, in samples.
+    echo_most: f32,
     echo_time: f32,
     echo_tone: [Pole; 2],
     echo_low: [Pole; 2],
     space: Space,
+    /// Samples that echo and room may still sound after the last pad has been taken off them.
+    left: [f32; 2],
     /// Samples since anything was sent to the echo and to the room.
     quiet: u32,
     duck: f32,
@@ -263,6 +268,7 @@ impl Machine {
                 gain: 1.0,
             })
             .collect();
+        let longest = ((rate * 2.6) as usize + 8).next_power_of_two() - 8;
         Self {
             rate,
             pads,
@@ -270,11 +276,13 @@ impl Machine {
             clock: Clock::default(),
             sent: Sent::default(),
             rng: Rng::new(4711),
-            echo: [Line::new((rate * 2.6) as usize), Line::new((rate * 2.6) as usize)],
+            echo: Reach::new(longest),
+            echo_most: longest as f32 - 1.0,
             echo_time: 0.0,
             echo_tone: Default::default(),
             echo_low: Default::default(),
             space: Space::new(rate),
+            left: [0.0; 2],
             quiet: u32::MAX / 2,
             duck: 0.0,
             duck_smooth: 0.0,
@@ -438,7 +446,7 @@ impl Engine for Machine {
             Event::Off { key: 32, .. } => self.fill_held = false,
             Event::Panic => {
                 self.pads.iter_mut().for_each(|p| p.voices.iter_mut().for_each(|o| o.stop(0.004)));
-                self.echo.iter_mut().for_each(Line::clear);
+                self.echo.clear();
                 self.space.clear();
                 self.sent.all_off(ctx);
                 self.fill_held = false;
@@ -557,10 +565,22 @@ impl Engine for Machine {
         }
         self.quiet = if sent { 0 } else { self.quiet.saturating_add(n as u32) };
         let back = v[P::ECHO_BACK] * 0.95;
-        let time = (ECHO[v.pick(P::ECHO_TIME).min(7)] * 60.0 / ctx.tempo.max(20.0) * rate).min(self.echo[0].longest() - 4.0);
+        let time = (ECHO[v.pick(P::ECHO_TIME).min(7)] * 60.0 / ctx.tempo.max(20.0) * rate).min(self.echo_most);
         // How long the echoes and the room can still be heard.
         let tail = (v[P::ROOM_DECAY] * 1.2 + 0.5).max(time / rate * (1.0 + 7.0 / (1.0 - back).max(0.05))) * rate;
-        if (self.quiet as f32) < tail {
+        // They hold memory only while a pad is on them, and until they have died away.
+        let on = [K::ECHO, K::ROOM].map(|k| (0..PADS).any(|p| self.val(v, p, k) > 0.0));
+        for (left, on) in self.left.iter_mut().zip(on) {
+            *left = if on { tail } else { *left - n as f32 };
+        }
+        let rings = (self.quiet as f32) < tail;
+        let [echoes, rooms] = self.left.map(|x| x > 0.0);
+        if !echoes {
+            self.echo.rest();
+            self.echo_time = time;
+        } else if let Some([left, right]) = self.echo.need(time.max(self.echo_time) as usize + 2)
+            && rings
+        {
             if (self.echo_time - time).abs() > rate * 0.5 || self.echo_time < 1.0 {
                 self.echo_time = time;
             }
@@ -569,28 +589,34 @@ impl Engine for Machine {
             let follow = glide(0.15, rate);
             for t in 0..n {
                 self.echo_time += (time - self.echo_time) * follow;
-                let (a, b) = (self.echo[0].read(self.echo_time), self.echo[1].read(self.echo_time));
+                let (a, b) = (left.read(self.echo_time), right.read(self.echo_time));
                 let a = self.echo_low[0].high(self.echo_tone[0].low(a, tone), low);
                 let b = self.echo_low[1].high(self.echo_tone[1].low(b, tone), low);
                 // Wide: everything enters on the left and jumps from side to side.
                 let mid = 0.7 * (el[t] + er[t]);
-                self.echo[0].push(mix(el[t], mid, wide) + wright_dsp::soft(mix(a, b, wide) * back));
-                self.echo[1].push(er[t] * (1.0 - wide) + wright_dsp::soft(mix(b, a, wide) * back));
+                left.push(mix(el[t], mid, wide) + wright_dsp::soft(mix(a, b, wide) * back));
+                right.push(er[t] * (1.0 - wide) + wright_dsp::soft(mix(b, a, wide) * back));
                 l[t] += a * level * down[t];
                 r[t] += b * level * down[t];
             }
-            let room = Room {
-                size: 0.12 + 1.3 * v[P::ROOM_SIZE],
-                decay: v[P::ROOM_DECAY],
-                predelay: 0.004 + 0.02 * v[P::ROOM_SIZE],
-                damp: v[P::ROOM_TONE],
-                low: 160.0,
-                diffusion: 0.9,
-                motion: 0.15,
-                early: 0.5,
-                width: 1.1,
-                freeze: false,
-            };
+        }
+        let room = Room {
+            size: 0.12 + 1.3 * v[P::ROOM_SIZE],
+            decay: v[P::ROOM_DECAY],
+            predelay: 0.004 + 0.02 * v[P::ROOM_SIZE],
+            damp: v[P::ROOM_TONE],
+            low: 160.0,
+            diffusion: 0.9,
+            motion: 0.15,
+            early: 0.5,
+            width: 1.1,
+            freeze: false,
+        };
+        if !rooms {
+            self.space.rest();
+        } else if !rings {
+            self.space.keep(&room);
+        } else {
             self.space.process(&mut rl[..n], &mut rr[..n], &room);
             let level = db(v[P::ROOM_LEVEL]) * 1.6;
             for t in 0..n {

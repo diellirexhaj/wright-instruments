@@ -12,7 +12,7 @@ Compared with FM8 (Native Instruments) and the free and paid copies of the old s
 | Morphing | square between four sounds | no square; macros and the matrix instead |
 | Effects | 12 | 4 places with 21 kinds, then the rack of the suite |
 | Arpeggiator | 32 steps, 48 patterns | 9 orders, 32 steps with loudness, pitch, length and movement. No list of ready patterns |
-| Sounds | 960 to over 1200 | 64 |
+| Sounds | 960 to over 1200 | 155 |
 
 Processor load of the slowest sound (Forty violins): 4.4 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 10.2 %.
 

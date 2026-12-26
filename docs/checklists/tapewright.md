@@ -19,7 +19,7 @@ What the paid ones do was read on the pages below, not tried by hand. "Measured"
 | Tape stop | – | key with time down, time up and bend | more |
 | Limits for wet and output | RC-20: low and high cut, width, magnitude slider | low and high cut, width, mix, and Wear for everything | matched |
 | Window | RC-20: knobs on a grey box | labels on a worn box; each part draws what it does | own |
-| Presets | RC-20: a large library and expansions; no number on the pages read | 64 in 9 banks | probably **far fewer** |
+| Presets | RC-20: a large library and expansions; no number on the pages read | 100 in 11 banks | probably **far fewer** |
 | Latency | RC-20: none known | the oversampling, always the same; Loss adds 11 ms while it is on and does not report it | **Loss comes late** |
 
 Not compared by ear against the paid plugins: they are not on this PC.

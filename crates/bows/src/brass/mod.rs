@@ -490,6 +490,23 @@ impl Brass {
     }
 }
 
+/// The room everybody plays in.
+fn hall(v: &Values) -> Room {
+    let size = v[P::ROOM_SIZE];
+    Room {
+        size: 0.25 + 1.0 * size,
+        decay: 0.45 + 2.4 * size * size,
+        predelay: 0.005 + 0.022 * size,
+        damp: 6200.0,
+        low: 120.0,
+        diffusion: 0.85,
+        motion: 0.12,
+        early: 0.5,
+        width: 1.0,
+        freeze: false,
+    }
+}
+
 impl Engine for Brass {
     fn event(&mut self, e: Event, v: &Values, ctx: &mut Ctx) {
         let sustained = self.hands.sustain;
@@ -555,6 +572,12 @@ impl Engine for Brass {
             self.riff(beats, v, ctx);
         }
         if self.silence > 3.0 {
+            // The next note finds its room ready.
+            if v[P::ROOM] > 0.0 {
+                self.space.keep(&hall(v))
+            } else {
+                self.space.rest()
+            }
             ctx.probe(2, 0.0);
             return;
         }
@@ -637,26 +660,15 @@ impl Engine for Brass {
         let dry = 1.1 / (1.0 + 0.9 * far) * out;
         let (room, size) = (v[P::ROOM], v[P::ROOM_SIZE]);
         if room > 0.0 {
-            let set = Room {
-                size: 0.25 + 1.0 * size,
-                decay: 0.45 + 2.4 * size * size,
-                predelay: 0.005 + 0.022 * size,
-                damp: 6200.0,
-                low: 120.0,
-                diffusion: 0.85,
-                motion: 0.12,
-                early: 0.5,
-                width: 1.0,
-                freeze: false,
-            };
             let (mut a, mut b) = (l, r);
-            self.space.process(&mut a[..n], &mut b[..n], &set);
+            self.space.process(&mut a[..n], &mut b[..n], &hall(v));
             let wet = room * (0.45 + 0.9 * far) * out;
             for i in 0..n {
                 l[i] = l[i] * dry + a[i] * wet;
                 r[i] = r[i] * dry + b[i] * wet;
             }
         } else {
+            self.space.rest();
             for i in 0..n {
                 l[i] *= dry;
                 r[i] *= dry;

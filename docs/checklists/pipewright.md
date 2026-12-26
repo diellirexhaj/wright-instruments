@@ -19,7 +19,7 @@ Organteq 2 by Modartt is the modelled church organ to beat ([features](https://w
 | Places of the pipes | Boxes, width, C and C sharp sides | Five cases, width, side of each stop |
 | Room | Reverb with loaded impulses | Eight churches with decay, tone and seat, and the common rack |
 | Temperaments, Scala, undo, MIDI learn | Yes | Yes |
-| Sounds | 56 and 24 historical organs | 60 |
+| Sounds | 56 and 24 historical organs | 96 |
 | Formats | VST, AU, AAX, app | VST3, CLAP, app |
 
 ## Where it falls short

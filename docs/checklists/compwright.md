@@ -20,7 +20,7 @@ hardware kinds that others model one by one: field effect, optical, bus with vol
 | Mix | 0 to 200 % | the same |
 | Display | running level, reduction, knee, loudness meters | running paper, needle for reduction, in and out, curve that can be dragged |
 | Surround, Atmos | yes | no, stereo |
-| Presets | many | 41 |
+| Presets | many | 113 |
 | Modulation, MIDI learn | MIDI learn | both, from the common part |
 
 ## Where it falls short

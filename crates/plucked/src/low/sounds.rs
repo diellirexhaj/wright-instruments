@@ -73,10 +73,58 @@ const LEVELS: &[(&str, f32)] = &[
     ("Fretless ballad", 7.0),
     ("Organ in the house", -2.0),
     ("Under the breakbeat", 6.5),
+    ("Resonant pluck", 8.5),
+    ("Rubber band, short", 19.0),
+    ("Squelch from a small box", 24.0),
+    ("Two octaves of synthesizer", 13.0),
+    ("Resonance turned over", 6.0),
+    ("Pluck with a hole in it", 13.5),
+    ("Reso bass, four to the bar", 6.5),
+    ("Steps in the filter", 6.5),
+    ("Soft pluck, round corner", 11.0),
+    ("Glass pluck, high strings", 11.0),
+    ("Pluck through a crusher", 12.0),
+    ("Metal pluck, folded", 8.5),
+    ("Wide pluck for the drop", 9.5),
+    ("Acid line", 8.5),
+    ("Drill slides, two octaves", 8.5),
+    ("Low and distorted", -0.5),
+    ("Short thump, no tail", 21.0),
+    ("Plugg bass, soft and round", 4.0),
+    ("Garage bass, off the beat", 8.5),
+    ("Organ bass on strings", 11.0),
+    ("Deep house, fingers", 8.0),
+    ("Reese from two basses", 0.5),
+    ("Rolling breaks", 8.5),
+    ("Wobble in triplets", 8.0),
+    ("Donk", 18.5),
+    ("Disco octaves, polished", 9.0),
+    ("Neo soul, behind the beat", 8.5),
+    ("Bright fingers at the bridge", 6.5),
+    ("Fingers through a turning filter", 5.5),
+    ("Muted pick, spaghetti western", 9.0),
+    ("Grit for a chorus", -2.5),
+    ("Chorus pick, cold wave", 2.5),
+    ("Slap into the filter", 8.5),
+    ("Slap line, machine tight", 6.5),
+    ("Fretless, long slides and chorus", 17.5),
+    ("Fretless and dry thumb", 14.5),
+    ("Upright, sampled for hip hop", 19.0),
+    ("Upright walks alone", 12.0),
+    ("Slapped by the bluegrass band", 8.5),
+    ("Acoustic bass, campfire", 11.5),
+    ("Dub siren weather", 6.5),
+    ("Tape that stopped twice", 16.0),
+    ("Afro groove, two against three", 8.0),
+    ("Dusty loop, two bars", 1.0),
+    ("One note, all night", 9.5),
+    ("Bass that thinks it is a cello", 24.0),
+    ("Engine room", 3.0),
 ];
 
 pub fn all() -> Vec<Preset> {
     let mut all = list();
+    all.extend(more());
     for p in &mut all {
         if let Some((_, level)) = LEVELS.iter().find(|l| l.0 == p.name) {
             p.values.push((LEVEL as usize, *level));
@@ -461,5 +509,455 @@ fn list() -> Vec<Preset> {
             &[(C::DRIVE, 1.0), (C::DRIVE_KIND, 3.0), (C::DRIVE_AMOUNT, 0.45), (C::LFO1_SYNC, 9.0)],
         )
         .moved(own, 0, 1, TONE, 0.45),
+    ]
+}
+
+/// Pieces of the effect rack, written short.
+type Fx = Vec<(C, f32)>;
+
+fn drive(kind: f32, amount: f32, tone: f32) -> Fx {
+    vec![(C::DRIVE, 1.0), (C::DRIVE_KIND, kind), (C::DRIVE_AMOUNT, amount), (C::DRIVE_TONE, tone)]
+}
+
+fn tape(amount: f32, tone: f32) -> Fx {
+    drive(1.0, amount, tone)
+}
+
+fn crush(amount: f32, tone: f32) -> Fx {
+    drive(4.0, amount, tone)
+}
+
+/// Low, middle and high in dB, where the middle is and where everything below ends.
+fn eq(low: f32, mid: f32, at: f32, high: f32, cut: f32) -> Fx {
+    vec![(C::EQ, 1.0), (C::EQ_LOW, low), (C::EQ_MID, mid), (C::EQ_FREQ, at), (C::EQ_HIGH, high), (C::EQ_CUT, cut)]
+}
+
+fn comp(amount: f32, speed: f32) -> Fx {
+    vec![(C::COMP, 1.0), (C::COMP_AMOUNT, amount), (C::COMP_SPEED, speed)]
+}
+
+/// 0 room, 1 chamber, 2 hall, 3 plate, 4 church, 5 cave.
+fn space(kind: f32, mix: f32, decay: f32, tone: f32) -> Fx {
+    vec![(C::REVERB, 1.0), (C::REVERB_KIND, kind), (C::REVERB_MIX, mix), (C::REVERB_DECAY, decay), (C::REVERB_TONE, tone)]
+}
+
+/// Kind 0 clean, 1 tape, 2 ping-pong, 3 dub. Time 5 quarter, 7 eighth, 8 dotted eighth, 9 eighth triplet, 10 sixteenth.
+fn echo(kind: f32, time: f32, back: f32, mix: f32, tone: f32) -> Fx {
+    vec![(C::DELAY, 1.0), (C::DELAY_KIND, kind), (C::DELAY_SYNC, time), (C::DELAY_BACK, back), (C::DELAY_MIX, mix), (C::DELAY_TONE, tone)]
+}
+
+/// 0 chorus, 1 ensemble, 2 flanger, 3 detune.
+fn chorus(kind: f32, rate: f32, depth: f32, mix: f32) -> Fx {
+    vec![(C::CHORUS, 1.0), (C::CHORUS_KIND, kind), (C::CHORUS_RATE, rate), (C::CHORUS_DEPTH, depth), (C::CHORUS_MIX, mix)]
+}
+
+fn phaser(rate: f32, depth: f32, back: f32, mix: f32) -> Fx {
+    vec![(C::PHASER, 1.0), (C::PHASER_RATE, rate), (C::PHASER_DEPTH, depth), (C::PHASER_BACK, back), (C::PHASER_MIX, mix)]
+}
+
+/// In time with the song. 0 left and right, 1 loudness, 2 filter.
+fn pulse(kind: f32, time: f32, depth: f32) -> Fx {
+    vec![(C::TREM, 1.0), (C::TREM_KIND, kind), (C::TREM_SYNC, time), (C::TREM_DEPTH, depth)]
+}
+
+/// The same at a speed of its own.
+fn sway(kind: f32, rate: f32, depth: f32) -> Fx {
+    vec![(C::TREM, 1.0), (C::TREM_KIND, kind), (C::TREM_RATE, rate), (C::TREM_DEPTH, depth)]
+}
+
+/// A slow oscillator that follows the song. Shape 0 sine, 1 triangle, 2 rise, 3 fall, 4 square, 5 random, 6 drift.
+fn lfo(time: f32, shape: f32) -> Fx {
+    vec![(C::LFO1_SYNC, time), (C::LFO1_SHAPE, shape)]
+}
+
+/// Sounds for beats, songs and films of today.
+fn more() -> Vec<Preset> {
+    let own = super::DEFS.len();
+    let s = |bank: &str, name: &str, set: &[(P, f32)], rack: &[Fx]| {
+        // On all of these macro 1 opens the touch filter, macro 2 adds the octave below and macro 3 drives the amp.
+        Preset::new(bank, name)
+            .with(set)
+            .fx(own, &rack.concat())
+            .moved(own, 3, 10, FOLLOW, 0.8)
+            .moved(own, 4, 11, OCT_ONE, 0.7)
+            .moved(own, 5, 12, GAIN, 0.5)
+    };
+    let (res, trap, club) = ("Resonant plucks", "Trap and drill", "House, garage and breaks");
+    let (fingers, pick, slap, free) = ("Fingers", "Pick", "Slap and pop", "Without frets");
+    let (wood, old, play, deep) = ("Upright and acoustic", "Old records", "Plays lines", "Pedals and synthesis");
+    // The filter that opens with the touch: how far, how sharp, how much of it.
+    let touch = |much: f32, range: f32, sharp: f32| [(FOLLOW, much), (FOLLOW_RANGE, range), (FOLLOW_SHARP, sharp), (DI, 1.0)];
+    let with = |a: &[(P, f32)], b: &[(P, f32)]| -> Vec<(P, f32)> { a.iter().chain(b).copied().collect() };
+    vec![
+        // ---- resonant plucks ----
+        s(
+            res,
+            "Resonant pluck",
+            &with(&touch(1.0, 4.5, 0.85), &[(BASS, 4.0), PICK, (PALM, 0.3), (FOLLOW_TOUCH, 0.7), (OCT_ONE, 0.3)]),
+            &[comp(0.6, 0.8), drive(0.0, 0.3, 0.7)],
+        ),
+        s(
+            res,
+            "Rubber band, short",
+            &with(&touch(1.0, 3.6, 0.9), &[(BASS, 0.0), FLATS, (PALM, 0.75), (FOLLOW_TOUCH, 0.6), (RELEASE, 0.03), (TONE, 0.6)]),
+            &[comp(0.8, 0.9)],
+        ),
+        s(
+            res,
+            "Squelch from a small box",
+            &with(
+                &touch(1.0, 5.0, 1.0),
+                &[(BASS, 11.0), PICK, STEEL, (PALM, 0.4), (FOLLOW_TOUCH, 0.85), (LEGATO, 2.0), (REACH, 12.0), (GLIDE, 0.06)],
+            ),
+            &[drive(0.0, 0.55, 0.65), comp(0.6, 0.8)],
+        ),
+        s(
+            res,
+            "Two octaves of synthesizer",
+            &with(&touch(0.9, 4.0, 0.7), &[(BASS, 4.0), PICK, (PALM, 0.5), (OCT_ONE, 0.8), (OCT_TWO, 0.4), (FOLLOW_TOUCH, 0.6)]),
+            &[comp(0.7, 0.8), chorus(3.0, 0.5, 0.3, 0.4)],
+        ),
+        s(
+            res,
+            "Resonance turned over",
+            &with(&touch(1.0, -4.0, 0.95), &[(BASS, 5.0), PICK, (PALM, 0.2), (FOLLOW_TOUCH, 0.7), (BRIGHT, 0.3)]),
+            &[drive(0.0, 0.4, 0.75), comp(0.5, 0.7)],
+        ),
+        s(
+            res,
+            "Pluck with a hole in it",
+            &with(&touch(1.0, 4.4, 0.8), &[(BASS, 2.0), PICK, (COIL1, 13.0), (PALM, 0.35), (OCT_UP, 0.5)]),
+            &[phaser(0.3, 0.6, 0.6, 0.5), comp(0.6, 0.8)],
+        ),
+        s(
+            res,
+            "Reso bass, four to the bar",
+            &with(&touch(1.0, 3.0, 0.9), &[(BASS, 4.0), PICK, (PALM, 0.15), (OCT_ONE, 0.5), (RELEASE, 0.2)]),
+            &[lfo(5.0, 3.0), drive(0.0, 0.45, 0.6), comp(0.6, 0.6)],
+        )
+        .moved(own, 0, 1, FOLLOW_RANGE, 0.25),
+        s(
+            res,
+            "Steps in the filter",
+            &with(&touch(1.0, 1.0, 0.95), &[(BASS, 11.0), PICK, STEEL, (PALM, 0.1), (OCT_ONE, 0.4), (RELEASE, 0.2)]),
+            &[lfo(10.0, 5.0), drive(0.0, 0.4, 0.7), comp(0.7, 0.8)],
+        )
+        .moved(own, 0, 1, FOLLOW_RANGE, 0.45),
+        s(
+            res,
+            "Soft pluck, round corner",
+            &with(&touch(0.8, 2.4, 0.35), &[(BASS, 0.0), FLATS, THUMB, (PALM, 0.45), (OCT_ONE, 0.4), (TONE, 0.5)]),
+            &[comp(0.6, 0.6)],
+        ),
+        s(
+            res,
+            "Glass pluck, high strings",
+            &with(&touch(1.0, 4.0, 0.7), &[(BASS, 11.0), (TUNING, 10.0), PICK, STEEL, (PALM, 0.3), (EDGE, 0.5), (RELEASE, 0.04)]),
+            &[comp(0.7, 0.9), echo(2.0, 8.0, 0.35, 0.2, 0.5)],
+        ),
+        s(
+            res,
+            "Pluck through a crusher",
+            &with(&touch(1.0, 3.8, 0.75), &[(BASS, 4.0), PICK, (PALM, 0.5), (OCT_ONE, 0.5)]),
+            &[crush(0.5, 0.7), comp(0.6, 0.8)],
+        ),
+        s(
+            res,
+            "Metal pluck, folded",
+            &with(&touch(0.6, 4.2, 0.6), &[(BASS, 11.0), PICK, STEEL, (PALM, 0.4), (PLACE, 0.8)]),
+            &[drive(3.0, 0.6, 0.65), comp(0.7, 0.9)],
+        ),
+        s(
+            res,
+            "Wide pluck for the drop",
+            &with(&touch(1.0, 4.2, 0.65), &[(BASS, 5.0), PICK, (PALM, 0.4), (OCT_ONE, 0.6), (OCT_UP, 0.5)]),
+            &[drive(0.0, 0.4, 0.75), chorus(1.0, 0.5, 0.7, 0.6), space(3.0, 0.14, 1.0, 0.6), comp(0.7, 0.8)],
+        ),
+        s(
+            res,
+            "Acid line",
+            &with(
+                &touch(1.0, 3.4, 1.0),
+                &[(BASS, 11.0), PICK, STEEL, LINES, line("Electro: acid"), (LEGATO, 2.0), (REACH, 12.0), (GLIDE, 0.05), (ACCENT, 0.9)],
+            ),
+            &[lfo(1.0, 0.0), drive(0.0, 0.6, 0.7), comp(0.6, 0.8)],
+        )
+        .moved(own, 0, 1, FOLLOW_RANGE, 0.2),
+        // ---- trap and drill ----
+        s(
+            trap,
+            "Sub with a finger on it",
+            &[
+                (BASS, 14.0),
+                (EDGE, -1.0),
+                (OCT_ONE, 1.0),
+                (OCT_TWO, 0.3),
+                (TONE, 0.1),
+                (DI, 1.0),
+                (RELEASE, 0.5),
+                (SCRATCH, 0.0),
+                (CLANK, 0.0),
+            ],
+            &[comp(0.5, 0.4), drive(0.0, 0.3, 0.25)],
+        ),
+        s(
+            trap,
+            "Drill slides, two octaves",
+            &[
+                (BASS, 14.0),
+                (LEGATO, 2.0),
+                (REACH, 12.0),
+                (GLIDE, 0.14),
+                (OCT_ONE, 1.0),
+                (TONE, 0.25),
+                (DI, 1.0),
+                (RELEASE, 0.35),
+                (CLANK, 0.0),
+            ],
+            &[drive(0.0, 0.6, 0.35), comp(0.7, 0.6), eq(3.0, 0.0, 900.0, -6.0, 24.0)],
+        ),
+        s(
+            trap,
+            "Low and distorted",
+            &[(BASS, 3.0), (OCT_ONE, 0.9), (TONE, 0.5), (DI, 0.7), (AMP, 4.0), (GAIN, 0.8), (CAB, 6.0), (PALM, 0.1)],
+            &[drive(2.0, 0.4, 0.4), comp(0.6, 0.6)],
+        ),
+        s(
+            trap,
+            "Short thump, no tail",
+            &[(BASS, 7.0), FLATS, THUMB, (PALM, 1.0), (OCT_ONE, 0.8), (DI, 1.0), (TONE, 0.3), (RELEASE, 0.02)],
+            &[comp(0.9, 0.95), drive(0.0, 0.5, 0.4)],
+        ),
+        s(
+            trap,
+            "Plugg bass, soft and round",
+            &[(BASS, 16.0), THUMB, (EDGE, -0.6), (OCT_ONE, 0.7), (OCT_UP, 0.2), (TONE, 0.35), (DI, 1.0), (RELEASE, 0.25)],
+            &[chorus(0.0, 0.6, 0.4, 0.35), space(1.0, 0.1, 0.8, 0.4), comp(0.5, 0.5)],
+        ),
+        // ---- club ----
+        s(
+            club,
+            "Garage bass, off the beat",
+            &with(&touch(0.6, 2.6, 0.5), &[(BASS, 0.0), LINES, line("Electro: off the beat"), (PALM, 0.4), (OCT_ONE, 0.7), (LENGTH, 0.5)]),
+            &[comp(0.7, 0.8)],
+        ),
+        s(
+            club,
+            "Organ bass on strings",
+            &[
+                (BASS, 15.0),
+                (PALM, 0.3),
+                (OCT_ONE, 0.6),
+                (OCT_UP, 0.8),
+                (EDGE, -1.0),
+                (DI, 1.0),
+                (TONE, 0.4),
+                (CLANK, 0.0),
+                (RELEASE, 0.03),
+            ],
+            &[comp(0.9, 0.9), drive(0.0, 0.35, 0.5)],
+        ),
+        s(
+            club,
+            "Deep house, fingers",
+            &[(BASS, 1.0), FLATS, LINES, line("House: deep"), (OCT_ONE, 0.4), (TONE, 0.4), (DI, 0.9), (PALM, 0.3)],
+            &[comp(0.7, 0.6), chorus(3.0, 0.5, 0.2, 0.3)],
+        ),
+        s(
+            club,
+            "Reese from two basses",
+            &[(BASS, 4.0), (OCT_ONE, 0.7), (OCT_UP, 0.3), (DI, 1.0), (TONE, 0.55), (RELEASE, 0.4)],
+            &[chorus(3.0, 0.5, 1.0, 1.0), phaser(0.35, 0.8, 0.7, 0.8), drive(0.0, 0.55, 0.45), comp(0.7, 0.6)],
+        ),
+        s(
+            club,
+            "Rolling breaks",
+            &[(BASS, 0.0), LINES, line("Drum and bass: rolling"), (OCT_ONE, 0.8), (TONE, 0.4), (DI, 0.8), (GAIN, 0.6), (LENGTH, 0.8)],
+            &[drive(0.0, 0.5, 0.4), comp(0.8, 0.8)],
+        ),
+        s(
+            club,
+            "Wobble in triplets",
+            &with(&touch(1.0, 0.5, 0.8), &[(BASS, 4.0), (OCT_ONE, 0.8), (RELEASE, 0.4)]),
+            &[lfo(9.0, 0.0), drive(0.0, 0.65, 0.6), comp(0.8, 0.5)],
+        )
+        .moved(own, 0, 1, FOLLOW_RANGE, 0.4),
+        s(
+            club,
+            "Donk",
+            &[(BASS, 11.0), PICK, STEEL, (PALM, 0.85), (PLACE, 1.0), (OCT_UP, 0.7), (DI, 1.0), (RELEASE, 0.02), (BRIGHT, 0.4)],
+            &[eq(-2.0, 10.0, 750.0, -4.0, 60.0), comp(0.9, 0.95), drive(0.0, 0.4, 0.6)],
+        ),
+        s(
+            club,
+            "Disco octaves, polished",
+            &[(BASS, 5.0), LINES, line("Disco: octaves"), PICK, (PALM, 0.15), (DI, 0.9), (PRE_BASS, 4.0), (PRE_TREBLE, 4.0)],
+            &[comp(0.8, 0.8), eq(2.0, -3.0, 400.0, 4.0, 40.0)],
+        ),
+        // ---- fingers ----
+        s(
+            fingers,
+            "Neo soul, behind the beat",
+            &[(BASS, 1.0), FLATS, (PLACE, -0.6), (PALM, 0.2), (TONE, 0.45), (DI, 0.6), (AMP, 1.0), (LEGATO, 1.0), (REACH, 5.0)],
+            &[comp(0.5, 0.5)],
+        ),
+        s(
+            fingers,
+            "Bright fingers at the bridge",
+            &[(BASS, 1.0), STEEL, (PLACE, 1.0), (EDGE, 0.4), (LEVEL1, 0.1), (PRE_MID, 4.0), (PRE_AT, 900.0), (DI, 0.7), (AMP, 3.0)],
+            &[],
+        ),
+        s(
+            fingers,
+            "Fingers through a turning filter",
+            &[(BASS, 0.0), (DI, 0.7), (TONE, 0.8)],
+            &[phaser(0.5, 0.8, 0.5, 0.8), comp(0.5, 0.6)],
+        ),
+        // ---- pick ----
+        s(
+            pick,
+            "Muted pick, spaghetti western",
+            &[(BASS, 9.0), PICK, FLATS, (PALM, 0.8), (AMP, 1.0), (GAIN, 0.5), (DI, 0.2)],
+            &[space(3.0, 0.24, 1.8, 0.5), sway(1.0, 6.0, 0.3)],
+        ),
+        s(
+            pick,
+            "Grit for a chorus",
+            &[(BASS, 0.0), PICK, STEEL, (AMP, 4.0), (GAIN, 0.85), (DI, 0.35), (TREBLE, 0.7), (CAB, 0.0), (PLACE, 0.4)],
+            &[comp(0.5, 0.6)],
+        ),
+        s(
+            pick,
+            "Chorus pick, cold wave",
+            &[(BASS, 0.0), PICK, STEEL, (PLACE, 0.6), (DI, 0.9), (PRE_TREBLE, 5.0), (PRE_BASS, -3.0)],
+            &[chorus(0.0, 0.7, 0.9, 0.9), echo(1.0, 7.0, 0.3, 0.16, 0.5), space(3.0, 0.18, 1.8, 0.6)],
+        ),
+        // ---- slap ----
+        s(
+            slap,
+            "Slap into the filter",
+            &with(&touch(0.9, 4.0, 0.7), &[(BASS, 5.0), SLAP, STEEL, (POP, 2.0), (FOLLOW_TOUCH, 0.7)]),
+            &[comp(0.8, 0.9)],
+        ),
+        s(
+            slap,
+            "Slap line, machine tight",
+            &[
+                (BASS, 4.0),
+                SLAP,
+                STEEL,
+                LINES,
+                line("Slap: machine"),
+                (HUMAN, 0.0),
+                (DI, 0.9),
+                (PRE_BASS, 5.0),
+                (PRE_MID, -6.0),
+                (PRE_TREBLE, 5.0),
+            ],
+            &[comp(0.9, 0.9)],
+        ),
+        // ---- without frets ----
+        s(
+            free,
+            "Fretless, long slides and chorus",
+            &[(BASS, 16.0), (LEGATO, 2.0), (REACH, 12.0), (GLIDE, 0.22), (MWAH, 0.9), (VIB_SELF, 0.5), (DI, 0.9), (PLACE, 0.4)],
+            &[comp(0.8, 0.5), chorus(1.0, 0.4, 0.7, 0.6), echo(1.0, 5.0, 0.3, 0.16, 0.4), space(2.0, 0.24, 2.6, 0.5)],
+        ),
+        s(
+            free,
+            "Fretless and dry thumb",
+            &[(BASS, 15.0), THUMB, (PALM, 0.5), (MWAH, 0.6), (TONE, 0.3), (AMP, 1.0), (DI, 0.2), (VIB_SELF, 0.2)],
+            &[drive(0.0, 0.3, 0.5)],
+        ),
+        // ---- upright ----
+        s(
+            wood,
+            "Upright, sampled for hip hop",
+            &[(BASS, 20.0), (PLACE, -0.4), (PALM, 0.2), (MIC, 0.0)],
+            &[eq(4.0, 2.0, 700.0, -14.0, 45.0), crush(0.38, 0.4), comp(0.8, 0.7)],
+        ),
+        s(
+            wood,
+            "Upright walks alone",
+            &[(BASS, 19.0), LINES, line("Jazz: walking with skips"), (ROOM, 0.4), (ROOM_SIZE, 0.4), (HUMAN, 0.6), (VIB_SELF, 0.2)],
+            &[],
+        ),
+        s(
+            wood,
+            "Slapped by the bluegrass band",
+            &[(BASS, 20.0), SLAP, LINES, line("Bluegrass"), (CLANK, 1.0), (ACTION, 0.0), (ROOM, 0.25)],
+            &[comp(0.6, 0.8)],
+        ),
+        s(
+            wood,
+            "Acoustic bass, campfire",
+            &[(BASS, 17.0), PICK, (PLACE, -0.3), (ROOM, 0.35), (ROOM_SIZE, 0.2), (RELEASE, 0.2)],
+            &[drive(1.0, 0.3, 0.6)],
+        ),
+        // ---- old records ----
+        s(
+            old,
+            "Dub siren weather",
+            &[(BASS, 0.0), FLATS, LINES, line("Reggae: stepper"), (TONE, 0.1), (PALM, 0.4), (PRE_BASS, 8.0), (CAB, 6.0), (DI, 0.2)],
+            &[echo(3.0, 8.0, 0.6, 0.3, 0.2), comp(0.7, 0.5)],
+        ),
+        s(
+            old,
+            "Tape that stopped twice",
+            &[(BASS, 8.0), FLATS, (PALM, 0.5), (AGE, 0.9), (AMP, 1.0), (GAIN, 0.45)],
+            &[tape(0.6, 0.35), chorus(0.0, 0.45, 0.8, 0.8), eq(3.0, 0.0, 900.0, -12.0, 50.0)],
+        ),
+        // ---- lines ----
+        s(
+            play,
+            "Afro groove, two against three",
+            &[(BASS, 1.0), LINES, line("Afro: two against three"), (PALM, 0.35), (DI, 0.8), (OCT_ONE, 0.2), (TONE, 0.6)],
+            &[comp(0.7, 0.8), eq(3.0, 0.0, 900.0, 1.0, 35.0)],
+        ),
+        s(
+            play,
+            "Dusty loop, two bars",
+            &[(BASS, 0.0), FLATS, LINES, line("Hip hop: dusty"), (PALM, 0.3), (SWING, 0.3), (AMP, 1.0)],
+            &[crush(0.42, 0.42), eq(4.0, 0.0, 900.0, -10.0, 40.0), comp(0.7, 0.5)],
+        ),
+        s(
+            play,
+            "One note, all night",
+            &with(&touch(0.8, 1.6, 0.6), &[(BASS, 4.0), PICK, LINES, line("Techno: one note"), (PALM, 0.5), (HUMAN, 0.0)]),
+            &[lfo(1.0, 1.0), drive(0.0, 0.5, 0.6), comp(0.7, 0.8)],
+        )
+        .moved(own, 0, 1, FOLLOW_RANGE, 0.25),
+        s(
+            play,
+            "Nine beats from the Balkans",
+            &[(BASS, 9.0), PICK, LINES, line("Balkan: nine"), (PALM, 0.2), (AMP, 0.0), (DI, 0.5), (TREBLE, 0.6)],
+            &[],
+        ),
+        // ---- pedals ----
+        s(
+            deep,
+            "Bass that thinks it is a cello",
+            &[
+                (BASS, 14.0),
+                (EDGE, -0.5),
+                (VIB_SELF, 0.8),
+                (LEGATO, 2.0),
+                (REACH, 7.0),
+                (GLIDE, 0.12),
+                (SCRATCH, 0.0),
+                (RELEASE, 0.6),
+                (DI, 1.0),
+                (TONE, 0.45),
+                (OCT_UP, 0.25),
+            ],
+            &[lfo(4.0, 2.0), tape(0.5, 0.45), comp(0.9, 0.3), space(2.0, 0.35, 3.6, 0.4)],
+        )
+        .moved(own, 0, 1, LEVEL, 0.2),
+        s(
+            deep,
+            "Engine room",
+            &[(BASS, 21.0), (TUNING, 7.0), (OCT_ONE, 1.0), (OCT_TWO, 0.8), (AMP, 4.0), (GAIN, 1.0), (DI, 0.3), (RELEASE, 1.0)],
+            &[pulse(2.0, 7.0, 0.8), drive(2.0, 0.5, 0.35), space(5.0, 0.2, 4.0, 0.2)],
+        ),
     ]
 }

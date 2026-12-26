@@ -1,7 +1,8 @@
 //! Work on the spectrum of a running signal: cut into overlapping windows, change, put together.
 
+use crate::store::{back, forth};
 use realfft::num_complex::Complex32;
-use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
+use realfft::{ComplexToReal, RealToComplex};
 use std::sync::Arc;
 
 pub type Bins = Vec<Complex32>;
@@ -25,8 +26,7 @@ impl Stft {
     /// `inputs` signals are analysed, the first `outputs` of them come back. `size` is a power of
     /// two, a new window starts every `size / overlap` samples.
     pub fn new(size: usize, overlap: usize, inputs: usize, outputs: usize) -> Self {
-        let mut plan = RealFftPlanner::new();
-        let (fft, ifft) = (plan.plan_fft_forward(size), plan.plan_fft_inverse(size));
+        let (fft, ifft) = (forth(size), back(size));
         let window: Vec<f32> = (0..size).map(|i| (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / size as f32).cos()).sqrt()).collect();
         Self {
             size,

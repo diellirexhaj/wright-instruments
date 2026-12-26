@@ -5,6 +5,7 @@ use super::circuit::alike;
 use super::{Last, frac, sine};
 use std::f32::consts::{PI, TAU};
 use wright_dsp::delay::Line;
+use wright_dsp::store::Reach;
 use wright_dsp::{Pole, corner, db, soft};
 
 pub const KINDS: &[&str] = &[
@@ -130,7 +131,8 @@ pub struct Filter {
     drive: f32,
     more: f32,
     kind: usize,
-    lines: [Line; 2],
+    /// For the combs, else not there.
+    lines: Reach<[Line; 2]>,
     turn: f32,
     dc: [Pole; 2],
     pushed: Last<1, 2>,
@@ -346,9 +348,13 @@ fn side_by_side(kind: usize, mut jobs: [Option<Job>; 4], rate: f32) {
     }
 }
 
+/// Whether this kind sends its sound through a delay line.
+fn has_lines(kind: usize) -> bool {
+    matches!(kind, 24..=27 | 35..)
+}
+
 impl Filter {
     pub fn new(rate: f32) -> Self {
-        let line = || Line::new((rate / 19.0) as usize);
         Self {
             s: [[0.0; 26]; 2],
             g: 0.0,
@@ -356,7 +362,7 @@ impl Filter {
             drive: 0.0,
             more: 0.0,
             kind: usize::MAX,
-            lines: [line(), line()],
+            lines: Reach::new((rate / 19.0) as usize),
             turn: 0.0,
             dc: Default::default(),
             pushed: Last::default(),
@@ -365,11 +371,19 @@ impl Filter {
 
     pub fn clear(&mut self) {
         self.s = [[0.0; 26]; 2];
-        for l in &mut self.lines {
-            l.clear();
-        }
+        self.lines.clear();
         self.kind = usize::MAX;
         self.dc = Default::default();
+    }
+
+    /// For a voice that is silent: gets what this kind needs, so that it is there with the first
+    /// note, and gives back what it does not need.
+    pub fn ready(&mut self, kind: usize) {
+        if has_lines(kind) {
+            self.lines.need(usize::MAX);
+        } else {
+            self.lines.leave();
+        }
     }
 
     /// Where the controls come from and go to in this slice.
@@ -487,9 +501,11 @@ impl Filter {
             }
             return;
         }
+        let mut lines = if has_lines(set.kind) { self.lines.need(usize::MAX) } else { None };
         for (c, buf) in [l, r].into_iter().enumerate() {
             let s = &mut self.s[c];
-            let line = &mut self.lines[c];
+            // Without it, which can only be for a moment, one hears what goes in.
+            let mut line = lines.as_mut().map(|l| &mut l[c]);
             let mut now = from;
             macro_rules! each {
                 (|$x:ident, $g:ident, $q:ident, $m:ident| $body:expr) => {
@@ -577,11 +593,14 @@ impl Filter {
                     let low = &mut self.dc[c];
                     let size = if set.kind == 27 { 0.5 } else { 1.0 };
                     each!(|x, g, q, _m| {
-                        let y = line.curve((g * size - delay).max(1.0));
+                        let y = line.as_ref().map_or(0.0, |l| l.curve((g * size - delay).max(1.0)));
                         s[0] += (y - s[0]) * dark;
                         let back = 0.4 + 0.59 * q;
                         let y = x * (1.0 - 0.55 * q) + 1.5 * soft(sign * s[0] * back / 1.5);
-                        line.push(y - low.low(y, 0.0008));
+                        let z = y - low.low(y, 0.0008);
+                        if let Some(l) = &mut line {
+                            l.push(z);
+                        }
                         y
                     });
                 }
@@ -614,10 +633,12 @@ impl Filter {
                     each!(|x, g, q, m| {
                         length += by;
                         let o = svf(&mut s[..2], x, g, 1.6 - 1.2 * q);
-                        let y = line.curve(length);
+                        let y = line.as_ref().map_or(0.0, |l| l.curve(length));
                         s[3] += (y - s[3]) * (0.7 - 0.5 * m);
                         let y = o[0] + soft(s[3] * (0.3 + 0.65 * q));
-                        line.push(y);
+                        if let Some(l) = &mut line {
+                            l.push(y);
+                        }
                         0.8 * y
                     });
                 }

@@ -26,6 +26,7 @@ use wright_core::{Ctx, Curve, Def, Engine, Event, Family, Io, SLICE, Spec, Unit,
 use wright_dsp::analyse::{Analyser, BANDS as SHOWN};
 use wright_dsp::clip::SoftClip;
 use wright_dsp::grain::Shift;
+use wright_dsp::store::{Bin, Later, Reach};
 use wright_dsp::{Pole, corner, db, glide, mix, span};
 
 pub const PLACE_OF_BAND: &[&str] = &["Both", "Middle", "Sides"];
@@ -203,8 +204,8 @@ struct Hall {
     old: Old,
     clean: [Band; 2],
     /// What comes in, for the pre-delay and the first reflections, and the same smeared.
-    pre: [Ring; 2],
-    soft: [Ring; 2],
+    pre: Reach<[Ring; 2]>,
+    soft: Reach<[Ring; 2]>,
     pre_len: f32,
     smear: [Vec<Blur>; 2],
     spread: Vec<[[f32; 2]; 2]>,
@@ -214,11 +215,13 @@ struct Hall {
     lens_for: (usize, f32),
     early: Early,
     burst: Burst,
-    springs: Springs,
+    springs: Later<Springs>,
+    /// The response that is heard, and the one before as long as it fades out.
     places: [Option<Box<[Long; 2]>>; 2],
+    old_places: Bin<[Long; 2]>,
     place_fade: f32,
     picture: Option<[f32; 96]>,
-    voices: [[Shift; 2]; 2],
+    voices: Later<[[Shift; 2]; 2]>,
     shim: [Pole; 2],
     shim_low: [Pole; 2],
     again: [[f32; SLICE]; 2],
@@ -234,7 +237,7 @@ struct Hall {
     flow: f32,
     push: f32,
     quiet: usize,
-    seen: Analyser,
+    seen: Later<Analyser>,
     history: usize,
     history_at: f32,
     history_top: f32,
@@ -252,8 +255,8 @@ impl Hall {
             after: Default::default(),
             old: Old::default(),
             clean: Default::default(),
-            pre: [0; 2].map(|_| Ring::new((PRE * rate) as usize)),
-            soft: [0; 2].map(|_| Ring::new((3.2 * rate) as usize)),
+            pre: Reach::new(((PRE * rate) as usize + 128).next_power_of_two() - 128),
+            soft: Reach::new((3.2 * rate) as usize),
             pre_len: 0.0,
             smear: [blur(), blur()],
             spread: vec![[[0.0; 2]; 2]; 32],
@@ -263,11 +266,12 @@ impl Hall {
             lens_for: (usize::MAX, 0.0),
             early: Early::new(rate),
             burst: Burst::new(rate),
-            springs: Springs::new(rate),
+            springs: Later::new(move |_| Springs::new(rate)),
             places: [None, None],
+            old_places: Bin::new(),
             place_fade: 1.0,
             picture: None,
-            voices: [0; 2].map(|_| [Shift::new(rate, 92.0), Shift::new(rate, 71.0)]),
+            voices: Later::new(move |_| [0; 2].map(|_| [Shift::new(rate, 92.0), Shift::new(rate, 71.0)])),
             shim: Default::default(),
             shim_low: Default::default(),
             again: [[0.0; SLICE]; 2],
@@ -282,7 +286,7 @@ impl Hall {
             flow: 0.0,
             push: 0.0,
             quiet: usize::MAX / 2,
-            seen: Analyser::new(rate),
+            seen: Later::new(move |_| Analyser::new(rate)),
             history: 0,
             history_at: 0.0,
             history_top: 0.0,
@@ -290,14 +294,17 @@ impl Hall {
     }
 
     fn clear(&mut self) {
-        self.pre.iter_mut().chain(&mut self.soft).for_each(Ring::clear);
+        self.pre.clear();
+        self.soft.clear();
         self.smear.iter_mut().flatten().for_each(Blur::clear);
         self.spread.fill([[0.0; 2]; 2]);
         self.tank.clear();
         self.early.clear();
         self.burst.clear();
-        self.springs.clear();
-        self.voices.iter_mut().flatten().for_each(Shift::clear);
+        if let Some(s) = self.springs.get() {
+            s.clear();
+        }
+        self.voices.get().into_iter().flatten().flatten().for_each(Shift::clear);
         self.again = [[0.0; SLICE]; 2];
     }
 
@@ -318,23 +325,79 @@ impl Hall {
         self.blurs = tank::lengths((k.blurs.0 * s).max(1.0), (k.blurs.1 * s).min(58.0), self.rate, 23);
     }
 
-    fn smear(&mut self, a: &mut [f32], b: &mut [f32], k: &Kind, size: f32, density: f32) {
+    /// Length of a smear in samples. Each one is shorter than the last, a little different on both
+    /// sides.
+    fn smear_len(&self, k: &Kind, size: f32, ear: usize, j: usize) -> f32 {
         let s = size.clamp(0.25, 2.0).powf(0.5);
+        let ms = k.smear.1 * s * 0.71f32.powi(j as i32) * if ear == 0 { 1.0 } else { 1.0 + 0.063 * if j % 2 == 0 { 1.0 } else { -1.0 } };
+        (ms.max(0.95) * self.rate / 1000.0).round().max(SLICE as f32 + 8.0).min(0.19 * self.rate)
+    }
+
+    fn smear(&mut self, a: &mut [f32], b: &mut [f32], k: &Kind, size: f32, density: f32) {
         let g = k.smear.2 * density;
         if g < 0.02 {
             return;
         }
         for (ear, x) in [a, b].into_iter().enumerate() {
-            for (j, blur) in self.smear[ear].iter_mut().take(k.smear.0).enumerate() {
-                // Each one shorter than the last, a little different on both sides.
-                let ms =
-                    k.smear.1 * s * 0.71f32.powi(j as i32) * if ear == 0 { 1.0 } else { 1.0 + 0.063 * if j % 2 == 0 { 1.0 } else { -1.0 } };
-                let len = (ms.max(0.95) * self.rate / 1000.0).round().max(SLICE as f32 + 8.0);
-                blur.len.goal = len.min(0.19 * self.rate);
+            for j in 0..k.smear.0.min(self.smear[ear].len()) {
+                let len = self.smear_len(k, size, ear, j);
+                let blur = &mut self.smear[ear][j];
+                blur.len.goal = len;
                 if self.fresh {
                     blur.len.now = blur.len.goal;
                 }
                 blur.run(x, g, (0.0, 0.0));
+            }
+        }
+    }
+
+    /// Gives every part the memory that this setting needs, also while nothing comes in, so that it
+    /// is there when the music begins. `next` is the algorithm that is about to come.
+    fn fit(&mut self, v: &Values, next: usize, tempo: f32) {
+        let (rate, size) = (self.rate, v[P::SIZE]);
+        let k = &KINDS[self.kind];
+        let mut far = (seconds(v[P::PRE], v.pick(P::PRE_SYNC), tempo).min(8.0) * rate).max(self.pre_len);
+        if k.early > 0.0 && v[P::EARLY] > 0.0 {
+            // No image is further away than four and a quarter times the longest side.
+            let s = shape_of(k, coarse(size, 24.0), 0.0);
+            far += (4.3 * s.wide.max(s.high).max(s.deep) / first::SOUND + 0.003) * rate;
+        }
+        self.pre.need(far as usize + 600);
+        let soft = match k.how {
+            How::Tank => k.build * v[P::BUILD] * size.clamp(0.4, 2.0) * 0.001,
+            How::Burst(_) => burst_of(v[P::DECAY], size),
+            _ => -1.0,
+        };
+        if soft < 0.0 {
+            self.soft.rest();
+        } else {
+            self.soft.need((soft.min(3.0) * rate) as usize + 4 * SLICE);
+        }
+        if [k, &KINDS[next]].iter().any(|k| k.how == How::Springs) {
+            self.springs.need(1);
+        } else {
+            self.springs.rest();
+        }
+        if v[P::SHIMMER] > 0.001 {
+            self.voices.need(1);
+        } else {
+            self.voices.rest();
+        }
+        if !matches!(k.how, How::Place | How::Own) {
+            self.place_fade = 1.0;
+        }
+        if self.place_fade >= 1.0 {
+            self.old_places.throw(&mut self.places[1]);
+        }
+        let used = if k.smear.2 * v[P::DENSITY] * 1.12 < 0.02 { 0 } else { k.smear.0 };
+        for ear in 0..2 {
+            for j in 0..self.smear[ear].len() {
+                if j < used {
+                    let len = self.smear_len(k, size, ear, j);
+                    self.smear[ear][j].keep(len);
+                } else {
+                    self.smear[ear][j].rest();
+                }
             }
         }
     }
@@ -362,6 +425,11 @@ pub fn shape_of(kind: &Kind, size: f32, distance: f32) -> Shape {
     Shape { wide: kind.room[0] * size, high: kind.room[1] * size.powf(0.8), deep: kind.room[2] * size, walls: kind.walls, distance }
 }
 
+/// Seconds of a burst.
+fn burst_of(decay: f32, size: f32) -> f32 {
+    (decay * size.powf(0.3)).clamp(0.04, 3.0)
+}
+
 /// Rounds in the logarithm, so that slow work is not asked for again with every little move.
 fn coarse(x: f32, per_octave: f32) -> f32 {
     ((x.max(1e-3).log2() * per_octave).round() / per_octave).exp2()
@@ -375,6 +443,7 @@ impl Engine for Hall {
     }
 
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
+        self.seen.show(ctx.watched());
         let n = io.l.len();
         let rate = self.rate;
         let now = n as f32 / rate;
@@ -427,7 +496,13 @@ impl Engine for Hall {
         let holds = freeze || KINDS[self.kind].sight == kinds::Sight::Endless;
         let asleep = !holds && self.quiet as f32 > rest * rate && self.wet.0 < 1e-6;
         let (dry, wet) = balance(v[P::MIX]);
+        self.fit(v, wanted, ctx.tempo);
+        self.measure(self.kind, size);
+        let motion = v[P::MOTION];
+        let sway = motion * motion * 2.4 * k.depth * era.motion * rate / 1000.0 * size.clamp(0.2, 1.0);
+        let blur_gain = k.blurs.2 * v[P::DENSITY].min(0.95) * 1.1;
         if asleep {
+            self.tank.keep(&self.lens, (blur_gain > 0.0).then_some(&self.blurs), sway);
             // A response that arrives in silence is heard whole from the first moment.
             self.place_fade = 1.0;
             for x in io.l.iter_mut().chain(io.r.iter_mut()) {
@@ -476,7 +551,7 @@ impl Engine for Hall {
         let whole = pre.round() as usize;
         let back = v[P::PRE_BACK];
         if back > 0.0 && whole > SLICE {
-            for (x, ring) in [&mut *a, &mut *b].into_iter().zip(&self.pre) {
+            for (x, ring) in [&mut *a, &mut *b].into_iter().zip(self.pre.peek().into_iter().flatten()) {
                 let mut e = [0f32; SLICE];
                 ring.read(whole, &mut e[..n]);
                 for (x, e) in x.iter_mut().zip(e) {
@@ -484,10 +559,18 @@ impl Engine for Hall {
                 }
             }
         }
-        self.pre[0].push(a);
-        self.pre[1].push(b);
-        self.pre[0].read_after(whole, a);
-        self.pre[1].read_after(whole, b);
+        match self.pre.get() {
+            Some(pre) => {
+                for (ring, x) in pre.iter_mut().zip([&mut *a, &mut *b]) {
+                    ring.push(x);
+                    ring.read_after(whole, x);
+                }
+            }
+            None => {
+                a.fill(0.0);
+                b.fill(0.0);
+            }
+        }
 
         // Decay in every band.
         let endless = k.sight == kinds::Sight::Endless;
@@ -507,7 +590,9 @@ impl Engine for Hall {
 
         // Pitched voices, from what comes in and from what is already there.
         let shimmer = v[P::SHIMMER];
-        if shimmer > 0.001 {
+        if shimmer > 0.001
+            && let Some(voices) = self.voices.get()
+        {
             let climb = v[P::CLIMB];
             let ratio = [(v[P::VOICE1] / 12.0).exp2(), (v[P::VOICE2] / 12.0).exp2()];
             let second = v[P::BLEND];
@@ -517,10 +602,10 @@ impl Engine for Hall {
                 let x: &mut [f32] = if ear == 0 { &mut *a } else { &mut *b };
                 for i in 0..n {
                     let source = x[i] * (1.0 - climb) + self.again[ear][i] * climb;
-                    let mut y = self.voices[ear][0].tick(source, ratio[0] * if ear == 0 { 1.0012 } else { 0.9988 });
+                    let mut y = voices[ear][0].tick(source, ratio[0] * if ear == 0 { 1.0012 } else { 0.9988 });
                     if second > 0.001 {
                         y = y * (1.0 - 0.5 * second)
-                            + second * self.voices[ear][1].tick(source, ratio[1] * if ear == 0 { 0.9991 } else { 1.0009 });
+                            + second * voices[ear][1].tick(source, ratio[1] * if ear == 0 { 0.9991 } else { 1.0009 });
                     }
                     let y = self.shim_low[ear].high(self.shim[ear].low(y, top), low);
                     x[i] = x[i] * (1.0 - 0.55 * shimmer) + wright_dsp::soft(y * shimmer * 1.1);
@@ -544,28 +629,30 @@ impl Engine for Hall {
         if k.early > 0.0 && v[P::EARLY] > 0.0 {
             let shape = shape_of(k, coarse(size, 24.0), (far * 40.0).round() / 40.0);
             let [p, q] = &mut early;
-            self.early.run(&self.pre, whole, shape, mix(1.1, 0.6, far), &mut p[..n], &mut q[..n]);
+            if let Some(pre) = self.pre.peek() {
+                self.early.run(pre, whole, shape, mix(1.1, 0.6, far), &mut p[..n], &mut q[..n]);
+            }
         }
         let into = v[P::SEND] * k.early.min(1.0) * 0.6;
         for ear in 0..2 {
             for i in 0..n {
                 smeared[ear][i] += into * early[ear][i];
             }
-            self.soft[ear].push(&smeared[ear][..n]);
+            if let Some(soft) = self.soft.get() {
+                soft[ear].push(&smeared[ear][..n]);
+            }
         }
 
         // The tank. The other kinds use it only to hold a frozen sound.
-        self.measure(self.kind, size);
         let main = k.how == How::Tank;
-        let motion = v[P::MOTION];
         let set = Setting {
             lens: self.lens,
             blurs: self.blurs,
-            blur_gain: k.blurs.2 * v[P::DENSITY].min(0.95) * 1.1,
+            blur_gain,
             mixing: k.mixing,
             cross: v[P::CROSS],
             loss: if main { loss } else { [60.0 / 0.7; BANDS] },
-            depth: motion * motion * 2.4 * k.depth * era.motion * rate / 1000.0 * size.clamp(0.2, 1.0),
+            depth: sway,
             speed: v[P::SPEED] * k.speed,
             motion: if main { k.motion } else { Motion::Drift },
             freeze,
@@ -587,7 +674,9 @@ impl Engine for Hall {
                     let t = (j % 8) as f32 / 7.0;
                     let sign = if j.count_ones() % 2 == 0 { 1.0 } else { -1.0 };
                     let mut part = [0f32; SLICE];
-                    self.soft[j / 8].read_after(((build * t) as usize).min((3.0 * rate) as usize), &mut part[..n]);
+                    if let Some(soft) = self.soft.peek() {
+                        soft[j / 8].read_after(((build * t) as usize).min((3.0 * rate) as usize), &mut part[..n]);
+                    }
                     for i in 0..n {
                         lane[i] = part[i] * feed * sign;
                     }
@@ -598,7 +687,9 @@ impl Engine for Hall {
                     60.0 / decay.min(3.0) * (1.0 / drawn[j] - 1.0) + 9.0 * (CENTRES[j] / 9000.0).min(1.0) / decay.min(3.0)
                 });
                 let [p, q] = &mut late;
-                self.burst.run(&self.soft, 0, (decay * size.powf(0.3)).clamp(0.04, 3.0), course, &extra, &mut p[..n], &mut q[..n]);
+                if let Some(soft) = self.soft.peek() {
+                    self.burst.run(soft, 0, burst_of(decay, size), course, &extra, &mut p[..n], &mut q[..n]);
+                }
                 late.iter_mut().flatten().for_each(|x| *x *= 0.72);
             }
             How::Springs => {
@@ -610,7 +701,10 @@ impl Engine for Hall {
                     }
                 }
                 let [p, q] = &mut late;
-                self.springs.run(&mut p[..n], &mut q[..n], size, v[P::DENSITY], &loss, motion);
+                match self.springs.get() {
+                    Some(springs) => springs.run(&mut p[..n], &mut q[..n], size, v[P::DENSITY], &loss, motion),
+                    None => late = [[0.0; SLICE]; 2],
+                }
             }
             How::Place | How::Own => {
                 let c = 0.5 * v[P::CROSS];
@@ -769,8 +863,10 @@ impl Engine for Hall {
             let (m, s) = (0.5 * (a[i] + b[i]), 0.5 * (a[i] - b[i]) * wide);
             let (x, y) = ((m + s) * g, (m - s) * g);
             top = top.max(x.abs()).max(y.abs());
-            if self.seen.push(m) {
-                for (j, band) in self.seen.bands.iter().enumerate() {
+            if let Some(a) = self.seen.get()
+                && a.push(m)
+            {
+                for (j, band) in a.bands.iter().enumerate() {
                     ctx.probe(SHOWN + j, *band);
                 }
             }

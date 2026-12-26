@@ -19,7 +19,7 @@ Compared with Serum 2 (Xfer Records) and Pigments (Arturia). What the paid ones 
 | Arpeggiator and sequencer | Serum 2: arpeggiator and clips; Pigments: polymetric sequencer | arpeggiator with 9 orders and 32 steps for loudness, pitch, length and movement. No clips, all rows have the same length |
 | Touch | MPE | MPE, with pressure and slide for each voice |
 | Tuning | Serum 2: tuning files | temperaments and Scala files of the suite |
-| Sounds | Serum 2: over 600; Pigments: over 1700 | 85 |
+| Sounds | Serum 2: over 600; Pigments: over 1700 | 235 |
 
 Processor load of the slowest sound (Paradise birds): 7.4 % of one core of a Ryzen 5 5500. Version 0.1.0 needed 10 %.
 

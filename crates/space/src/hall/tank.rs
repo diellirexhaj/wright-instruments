@@ -4,6 +4,7 @@
 use crate::kit::{Blur, Drift, Ring, Slide};
 use wright_core::SLICE;
 use wright_dsp::osc::sine;
+use wright_dsp::store::Reach;
 
 pub const N: usize = 16;
 pub const BANDS: usize = 9;
@@ -192,7 +193,8 @@ pub struct Setting {
 
 pub struct Tank {
     rate: f32,
-    lines: Vec<Ring>,
+    /// Two lines of nearly the same length together, one of each side.
+    lines: [Reach<[Ring; 2]>; N / 2],
     len: [Slide; N],
     blurs: Vec<Blur>,
     fade: Fade,
@@ -212,7 +214,7 @@ impl Tank {
     pub fn new(rate: f32) -> Self {
         Self {
             rate,
-            lines: (0..N).map(|_| Ring::new((LONGEST * rate) as usize + 2048)).collect(),
+            lines: std::array::from_fn(|_| Reach::new((LONGEST * rate) as usize + 2048)),
             len: [Slide::new(1000.0); N],
             blurs: (0..N).map(|_| Blur::new((0.06 * rate) as usize)).collect(),
             fade: Fade::new(rate),
@@ -226,7 +228,7 @@ impl Tank {
     }
 
     pub fn clear(&mut self) {
-        self.lines.iter_mut().for_each(Ring::clear);
+        self.lines.iter_mut().for_each(Reach::clear);
         self.blurs.iter_mut().for_each(Blur::clear);
         self.fade.clear();
         self.energy = 0.0;
@@ -243,6 +245,25 @@ impl Tank {
 
     pub fn energy(&self) -> f32 {
         self.energy
+    }
+
+    /// Nothing comes in now, but it may at any moment.
+    pub fn keep(&mut self, lens: &Row, blurs: Option<&Row>, depth: f32) {
+        self.fit(lens, depth);
+        for (j, blur) in self.blurs.iter_mut().enumerate() {
+            match blurs {
+                Some(b) => blur.keep(b[j]),
+                None => blur.rest(),
+            }
+        }
+    }
+
+    /// Gives the lines the length that they need.
+    fn fit(&mut self, lens: &Row, depth: f32) {
+        for (j, pair) in self.lines.iter_mut().enumerate() {
+            let far = [j, j + N / 2].map(|j| self.len[j].now.max(lens[j]));
+            pair.need((far[0].max(far[1]) + depth) as usize + 4 * SLICE);
+        }
     }
 
     /// `inject` goes into the lines, `out` gets what comes out of them, left in the first eight.
@@ -263,6 +284,7 @@ impl Tank {
             self.sway = self.sway.map(f32::round);
             before = self.sway;
         }
+        self.fit(&s.lens, s.depth);
         let mut lens = [0f32; N];
         for j in 0..N {
             self.len[j].goal = s.lens[j];
@@ -272,9 +294,14 @@ impl Tank {
             let low = n as f32 + 8.0;
             let shift = s.depth.min(s.lens[j] * 0.3);
             let (p, q) = (before[j].clamp(-shift, shift), self.sway[j].clamp(-shift, shift));
-            self.lines[j].bend((a + p).max(low), (b + q).max(low), &mut out[j][..n]);
+            match self.lines[j % (N / 2)].peek() {
+                Some(pair) => pair[j / (N / 2)].bend((a + p).max(low), (b + q).max(low), &mut out[j][..n]),
+                None => out[j][..n].fill(0.0),
+            }
             if s.blur_gain > 0.0 {
                 self.blurs[j].run(&mut out[j][..n], s.blur_gain, (0.0, 0.0));
+            } else {
+                self.blurs[j].rest();
             }
             lens[j] = (s.lens[j] + if s.blur_gain > 0.0 { s.blurs[j] } else { 0.0 }) / self.rate;
         }
@@ -316,7 +343,9 @@ impl Tank {
                     *x = ((*x * up + BIG) - BIG) * s.grain;
                 }
             }
-            self.lines[j].push(&lane[..n]);
+            if let Some(pair) = self.lines[j % (N / 2)].get() {
+                pair[j / (N / 2)].push(&lane[..n]);
+            }
         }
     }
 }

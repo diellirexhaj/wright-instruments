@@ -12,7 +12,7 @@ What the paid ones do was read on the pages below, not tried by hand. "Measured"
 | Drawn curve | Trash 2: drawn waveshaper per band | drawn per band; any of the other curves can be taken over by drawing on it (measured) | matched |
 | Clean sound | Saturn 2: up to 32x | 1x to 16x and the mean over each step of the curve, the same delay at every setting (measured) | half of the highest setting |
 | Load | – | 7.3 % of one core at most with six bands at 4x (measured) | |
-| Presets | Saturn 2: a library with all sounds of the first version; no number on the pages read | 66 in 10 banks | probably **fewer** |
+| Presets | Saturn 2: a library with all sounds of the first version; no number on the pages read | 105 in 11 banks | probably **fewer** |
 | Keeps the loudness | Decapitator: auto gain | within 2 dB for all styles from 0 to 24 dB of drive (measured) | matched |
 | Bodies | Trash 2: convolution with over 100 recorded responses | 26 calculated ones with size and mix | **fewer, not recorded** |
 | Filters | Trash 2: two filters with many shapes and movement; Decapitator: low cut with thump, high cut, tone | two with six shapes, before or after | **fewer shapes** |

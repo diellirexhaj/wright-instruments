@@ -13,6 +13,7 @@ use wright_core::{Ctx, Curve as Taper, Def, Engine, Event, Family, Io, Shared, S
 use wright_dsp::analyse::Analyser;
 use wright_dsp::dynamics::{Bands, Comp};
 use wright_dsp::env::Follower;
+use wright_dsp::store::Later;
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{Pole, corner, db, glide, mix, pan, span, to_db};
 
@@ -227,7 +228,7 @@ struct Pump {
     column: usize,
     peaks: [f32; 3],
     shown: usize,
-    analyser: Analyser,
+    analyser: Later<Analyser>,
     hit: f32,
     fresh: bool,
 }
@@ -262,7 +263,7 @@ impl Pump {
             column: 0,
             peaks: [0.0; 3],
             shown: 0,
-            analyser: Analyser::new(rate),
+            analyser: Later::new(move |_| Analyser::new(rate)),
             hit: 0.0,
             fresh: true,
         }
@@ -345,6 +346,7 @@ impl Engine for Pump {
     }
 
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
+        self.analyser.show(ctx.watched());
         self.learn(ctx);
         let (n, rate) = (io.l.len(), self.rate);
         self.soft.set(((v[P::SMOOTH] * 0.5 * rate) as usize).max(4));
@@ -492,8 +494,10 @@ impl Engine for Pump {
             peaks[0] = peaks[0].max(x[0].abs()).max(x[1].abs());
             peaks[1] = peaks[1].max(y[0].abs()).max(y[1].abs());
             peaks[2] = peaks[2].max(side[0].abs()).max(side[1].abs());
-            if self.analyser.push(0.5 * (x[0] + x[1])) {
-                for (k, b) in self.analyser.bands.iter().enumerate() {
+            if let Some(a) = self.analyser.get()
+                && a.push(0.5 * (x[0] + x[1]))
+            {
+                for (k, b) in a.bands.iter().enumerate() {
                     ctx.probe(SHOW_SPECTRUM + k, *b);
                 }
             }

@@ -12,16 +12,17 @@ mod tests;
 use crate::eq::{Band, HIGH_CUT, LOW_CUT};
 use crate::fast::{Fast, Lanes};
 use crate::kit::{Match, Pad, Ring, balance, fuse};
-use crate::sat::styles::{SHAPES, STYLES};
-use crate::shape::Bender;
+use crate::sat::styles::{self, STYLES};
+use crate::shape::{Bender, Shape};
 use before::{Glow, SCANS, Scanner, Shake, TREMS, Tremolo, Vibe};
 use cabinets::{CABS, Cab};
-use std::sync::LazyLock;
+use std::sync::Arc;
 use wright_core::common::{BEATS, SYNC};
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Family, Io, SLICE, Spec, Unit, Values, params};
 use wright_dsp::dynamics::Split;
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::Later;
 use wright_dsp::{Pole, Rng, corner, db, glide, mix};
 
 pub const SPEEDS: &[&str] = &["Slow", "Stop", "Fast"];
@@ -272,6 +273,7 @@ struct Rotor {
     tremolo: Tremolo,
     fast: Fast,
     bend: [Bender; 2],
+    shape: Later<Arc<Shape>>,
     /// The shape that `bend` was settled for.
     bent: usize,
     amp: usize,
@@ -307,7 +309,6 @@ struct Rotor {
 
 impl Rotor {
     fn new(rate: f32) -> Self {
-        LazyLock::force(&SHAPES);
         let fast = Fast::new();
         let late = fast.late();
         Self {
@@ -317,6 +318,7 @@ impl Rotor {
             tremolo: Tremolo::default(),
             fast,
             bend: Default::default(),
+            shape: styles::shape(),
             bent: usize::MAX,
             amp: usize::MAX,
             amp_swap: 1.0,
@@ -369,16 +371,26 @@ impl Rotor {
             self.amp = wanted;
         }
         let was = self.amp_swap;
-        if self.amp != wanted {
+        let new = self.amp != wanted;
+        if new {
             self.amp_swap = (was - now / 0.006).max(0.0);
             if self.amp_swap == 0.0 {
                 self.amp = wanted;
             }
-        } else {
-            self.amp_swap = (was + now / 0.006).min(1.0);
         }
         let which = STYLES.iter().position(|s| s.name == AMP_STYLES[self.amp]).unwrap_or(0);
-        let (s, shape) = (&STYLES[which], &SHAPES[which]);
+        self.shape.need(which + 1);
+        let Some(shape) = self.shape.peek().filter(|_| self.shape.size() == which + 1) else {
+            // The curve of a new amplifier needs a moment.
+            self.amp_swap = 0.0;
+            l.fill(0.0);
+            r.fill(0.0);
+            return;
+        };
+        if !new {
+            self.amp_swap = (was + now / 0.006).min(1.0);
+        }
+        let s = &STYLES[which];
         if self.bent != which {
             // Otherwise the first step is measured from the area of another curve, or of none.
             self.bent = which;
@@ -581,6 +593,8 @@ impl Rotor {
                 a[i] += p[i] * g;
                 b[i] += q[i] * g;
             }
+        } else {
+            self.space.rest();
         }
         let wide = v[P::SPREAD];
         for i in 0..n {

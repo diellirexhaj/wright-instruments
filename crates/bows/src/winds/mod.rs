@@ -10,6 +10,7 @@ mod sounds;
 #[cfg(test)]
 mod tests;
 
+use crate::line::Length;
 use crate::notes::{Manner, NOTES, Notes, Order, Orders, PEDALS, VOICES};
 use crate::player::{FROM, Hands, Mood, SWITCHES, Swell, TRILLS, intensity, place, slide_time, switch_base};
 use bank::Queue;
@@ -17,6 +18,7 @@ use kinds::{BAGPIPE, KINDS, NAMES};
 use play::{Act, ENDINGS, Player, Style, TONGUES, Tongue};
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Io, SLICE, Spec, Unit, Values, params};
+use wright_dsp::crew::Crew;
 use wright_dsp::space::{Room, Space};
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{Rng, db, glide, mix};
@@ -113,9 +115,19 @@ pub const LIGHTS: usize = 32;
 pub const WAVE: usize = 128;
 pub const WAVE_POINTS: usize = 128;
 
+/// The wave of a key in the tube in samples, with some room for a pitch that slides or shakes.
+fn wave(rate: f32, key: f32) -> f32 {
+    let fast = if rate < 60_000.0 { 2.0 } else { 1.0 };
+    // The lowest pitch there is has 12 Hz.
+    1.12 * rate * fast / wright_dsp::hz(key - 3.0).max(12.0) + 8.0
+}
+
 struct Winds {
     rate: f32,
-    players: Vec<Player>,
+    players: Crew<Player>,
+    length: Length,
+    /// How far the wheel bends everything down, in semitones.
+    bent: f32,
     drones: Vec<Player>,
     droning: f32,
     notes: Notes,
@@ -138,12 +150,13 @@ struct Winds {
 
 impl Winds {
     fn new(rate: f32) -> Self {
-        let fast = if rate < 60_000.0 { 2.0 } else { 1.0 };
-        let longest = (rate * fast / 8.0) as usize;
+        let lowest = Length::default().at_least(wave(rate, 45.0 - 12.0));
         Self {
             rate,
-            players: (0..POOL).map(|k| Player::new(k as u32 + 1, longest)).collect(),
-            drones: (0..3).map(|k| Player::new(k as u32 + 90, longest)).collect(),
+            players: Crew::new(POOL, 8, |k, longest| Player::new(k as u32 + 1, longest)),
+            length: Length::default(),
+            bent: 0.0,
+            drones: (0..3).map(|k| Player::new(k as u32 + 90, lowest)).collect(),
             droning: 0.0,
             notes: Notes::default(),
             hands: Hands::default(),
@@ -246,14 +259,25 @@ impl Winds {
         }
     }
 
-    fn free_player(&self) -> usize {
+    /// Calls for players: those who play now and `more`, with tubes long enough for a wave of
+    /// `round` samples. Says whether they are there.
+    fn gather(&mut self, more: usize, round: f32) -> bool {
+        let (mut busy, mut last, mut longest) = (0, 0, round);
+        for (k, p) in self.players.iter().enumerate().filter(|(_, p)| p.busy) {
+            (busy, last, longest) = (busy + 1, k + 1, longest.max(p.round));
+        }
+        self.players.need(last.max(busy + more), self.length.at_least(longest))
+    }
+
+    fn free_player(&self) -> Option<usize> {
         let quiet = self.players.iter().position(|p| !p.busy);
         quiet
             .or_else(|| {
-                (0..POOL).filter(|k| self.players[*k].is_free()).min_by(|a, b| self.players[*a].level.total_cmp(&self.players[*b].level))
+                (0..self.players.len())
+                    .filter(|k| self.players[*k].is_free())
+                    .min_by(|a, b| self.players[*a].level.total_cmp(&self.players[*b].level))
             })
-            .or_else(|| (0..POOL).min_by_key(|k| self.notes.all.get(self.players[*k].note).map_or(0, |n| n.age)))
-            .unwrap_or(0)
+            .or_else(|| (0..self.players.len()).min_by_key(|k| self.notes.all.get(self.players[*k].note).map_or(0, |n| n.age)))
     }
 
     fn begin(&mut self, i: usize, v: &Values, ctx: &Ctx) {
@@ -263,7 +287,7 @@ impl Winds {
         let key = self.notes.all[i].key as f32;
         let tongue = self.tongue(v, vel);
         self.mood.note(key, vel);
-        for p in &mut self.players {
+        for p in self.players.iter_mut() {
             if p.busy && p.note == i {
                 p.note = NOTES;
             }
@@ -272,7 +296,7 @@ impl Winds {
         let many = (v[P::PLAYERS] as usize).clamp(1, 6);
         let wide = v[P::WIDE];
         for m in 0..many {
-            let q = self.free_player();
+            let Some(q) = self.free_player() else { break };
             let p = &mut self.players[q];
             p.note = i;
             let spread = if many > 1 { (m as f32 + 0.5) / many as f32 * 2.0 - 1.0 } else { 0.0 };
@@ -303,7 +327,7 @@ impl Winds {
         note.t = note.t.min(0.35);
         let time = slide_time(v[P::GLIDE], v.on(P::GLIDE_TOUCH), n.vel, interval).max(0.008);
         let time = if v[P::GLIDE] < 0.02 { 0.007 } else { time };
-        for p in &mut self.players {
+        for p in self.players.iter_mut() {
             if p.busy && p.note == i {
                 let late =
                     if n.players > 1 { (0.5 + 0.5 * p.rng.bell()).clamp(0.0, 1.0) * v[P::TIMING] * v[P::TIMING] * 0.09 } else { 0.0 };
@@ -316,7 +340,7 @@ impl Winds {
     fn finish(&mut self, i: usize, v: &Values, ctx: &Ctx) {
         let st = self.style(v, ctx);
         let kind = v.pick(P::KIND).min(KINDS.len() - 1);
-        for p in &mut self.players {
+        for p in self.players.iter_mut() {
             if p.busy && p.note == i {
                 let late = if self.notes.all[i].players > 1 { p.rng.unit() * v[P::TIMING] * 0.05 } else { 0.0 };
                 p.plan(Act::Stop, late, &st, &mut self.learned[kind]);
@@ -345,7 +369,40 @@ impl Winds {
     }
 }
 
+/// The room everybody plays in.
+fn hall(v: &Values) -> Room {
+    let size = v[P::ROOM_SIZE];
+    Room {
+        size: 0.25 + 1.0 * size,
+        decay: 0.45 + 2.4 * size * size,
+        predelay: 0.005 + 0.022 * size,
+        damp: 5800.0,
+        low: 120.0,
+        diffusion: 0.85,
+        motion: 0.12,
+        early: 0.45,
+        width: 1.0,
+        freeze: false,
+    }
+}
+
 impl Engine for Winds {
+    fn ready(&mut self, e: &Event, v: &Values, _: &Ctx) -> bool {
+        match *e {
+            Event::On { key, .. } => {
+                let round = wave(self.rate, key as f32 + self.bent.min(0.0));
+                self.gather((v[P::PLAYERS] as usize).clamp(1, 6), round)
+            }
+            Event::Bend { semis, .. } if semis < self.bent => {
+                let deeper = ((self.bent - semis) / 12.0).exp2();
+                self.bent = semis;
+                let longest = self.players.iter().filter(|p| p.busy).fold(0f32, |a, p| a.max(p.round));
+                self.gather(0, longest * deeper)
+            }
+            _ => true,
+        }
+    }
+
     fn event(&mut self, e: Event, v: &Values, ctx: &mut Ctx) {
         let sustained = self.hands.sustain;
         self.hands.event(&e);
@@ -369,7 +426,7 @@ impl Engine for Winds {
                 self.obey(&orders, v, ctx);
             }
             Event::Panic => {
-                self.players.iter_mut().chain(&mut self.drones).for_each(Player::silence);
+                self.players.iter_mut().chain(self.drones.iter_mut()).for_each(Player::silence);
                 self.notes.clear();
                 self.space.clear();
                 self.droning = 0.0;
@@ -394,9 +451,13 @@ impl Engine for Winds {
                 self.seen[k] = knobs[k];
             }
         }
+        self.bent = self.hands.lowest_bend();
+        // Enough for the next notes, so that they do not have to wait.
+        let lowest = KINDS[v.pick(P::KIND).min(KINDS.len() - 1)].low as f32 + self.bent.min(0.0);
+        self.gather((v[P::PLAYERS] as usize).clamp(1, 6) + 4, wave(self.rate, lowest));
         if v[P::KIND] != self.kind {
             if !self.kind.is_nan() {
-                self.players.iter_mut().chain(&mut self.drones).for_each(Player::silence);
+                self.players.iter_mut().chain(self.drones.iter_mut()).for_each(Player::silence);
                 self.notes.clear();
             }
             self.kind = v[P::KIND];
@@ -404,6 +465,12 @@ impl Engine for Winds {
         self.mood.pass(dt);
         ctx.probe(4, self.switched[0].unwrap_or(v[P::TONGUE]));
         if self.silence > 3.0 {
+            // The next note finds its room ready.
+            if v[P::ROOM] > 0.0 {
+                self.space.keep(&hall(v))
+            } else {
+                self.space.rest()
+            }
             ctx.probe(2, 0.0);
             return;
         }
@@ -565,26 +632,15 @@ impl Engine for Winds {
         let dry = 1.1 / (1.0 + 0.9 * far) * out;
         let (room, size) = (v[P::ROOM], v[P::ROOM_SIZE]);
         if room > 0.0 {
-            let set = Room {
-                size: 0.25 + 1.0 * size,
-                decay: 0.45 + 2.4 * size * size,
-                predelay: 0.005 + 0.022 * size,
-                damp: 5800.0,
-                low: 120.0,
-                diffusion: 0.85,
-                motion: 0.12,
-                early: 0.45,
-                width: 1.0,
-                freeze: false,
-            };
             let (mut a, mut b) = (l, r);
-            self.space.process(&mut a[..n], &mut b[..n], &set);
+            self.space.process(&mut a[..n], &mut b[..n], &hall(v));
             let wet = room * (0.45 + 0.9 * far) * out;
             for i in 0..n {
                 l[i] = l[i] * dry + a[i] * wet;
                 r[i] = r[i] * dry + b[i] * wet;
             }
         } else {
+            self.space.rest();
             for i in 0..n {
                 l[i] *= dry;
                 r[i] *= dry;

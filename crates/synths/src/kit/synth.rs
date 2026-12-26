@@ -13,6 +13,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use wright_core::common::C;
 use wright_core::{Ctx, Def, Engine, Event, Io, SLICE, Shared, Values};
 use wright_dsp::analyse::Analyser;
+use wright_dsp::store::{Later, is_live};
 use wright_dsp::{Rng, db, mix};
 
 /// Names of the sources that every plugin has, with its own behind them.
@@ -171,6 +172,8 @@ pub trait Voice: Send + 'static {
         Self: Sized,
     {
     }
+    /// While the voice is silent: gets the memory that this setting needs, before the first note.
+    fn ready(&mut self, _x: &[f32]) {}
     /// The key was let go. For voices with envelopes of their own.
     fn end(&mut self) {}
     /// Whether the voice still sounds, for voices with envelopes of their own. Without an answer
@@ -186,6 +189,8 @@ pub trait Voice: Send + 'static {
     fn read(_d: &mut Self::Data, _shared: &Shared) -> bool {
         true
     }
+    /// Adds to the order for the slow work what has turned out while playing.
+    fn order(_d: &Self::Data, _order: &mut [f32; 12]) {}
     /// Takes the result of slow work and gives back the same box with the old one in it: swap, do
     /// not make a new box, because this is the sound thread. What is not wanted goes back too.
     fn take(_d: &mut Self::Data, new: Box<dyn Any + Send>) -> Option<Box<dyn Any + Send>> {
@@ -234,6 +239,8 @@ pub struct Synth<V: Voice> {
     rng: Rng,
     pub data: V::Data,
     scope: Scope,
+    /// The voice that gets ready next.
+    turn: usize,
 }
 
 impl<V: Voice> Synth<V> {
@@ -281,6 +288,7 @@ impl<V: Voice> Synth<V> {
             rng: Rng::new(12),
             data: V::data(rate),
             scope: Scope::new(rate),
+            turn: 0,
         }
     }
 
@@ -517,7 +525,9 @@ impl<V: Voice> Engine for Synth<V> {
     }
 
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx) {
-        ctx.order((self.at.order)(&v.0));
+        let mut order = (self.at.order)(&v.0);
+        V::order(&self.data, &mut order);
+        ctx.order(order);
         let changed = ctx.shared.changed.load(Relaxed);
         if changed != self.seen
             && self.waves.iter_mut().zip(self.at.waves).all(|(w, name)| w.load(&ctx.shared, name))
@@ -527,6 +537,14 @@ impl<V: Voice> Engine for Synth<V> {
             self.seen = changed;
         }
         self.matrix.read(v, self.at.defs, self.at.links, self.at.slots);
+        // One silent voice after the other, or all of them before the sound starts.
+        for _ in 0..if is_live() { 1 } else { self.voices.len() } {
+            self.turn = (self.turn + 1) % self.voices.len();
+            let (b, voice) = &mut self.voices[self.turn];
+            if !b.note.on {
+                voice.ready(&v.0);
+            }
+        }
         let n = io.l.len().min(SLICE);
         let set = arp::Set::read(&self.x, self.at.arp);
         let on = v.0[self.at.arp + A::ON as usize] > 0.5;
@@ -562,7 +580,7 @@ impl<V: Voice> Engine for Synth<V> {
 
 /// Copies the newest turns of the sound and its spectrum for the window.
 pub struct Scope {
-    analyser: Analyser,
+    analyser: Later<Analyser>,
     ring: [f32; 320],
     at: usize,
     open: bool,
@@ -571,14 +589,17 @@ pub struct Scope {
 
 impl Scope {
     pub fn new(rate: f32) -> Self {
-        Self { analyser: Analyser::new(rate), ring: [0.0; 320], at: 0, open: false, last: 0.0 }
+        Self { analyser: Later::new(move |_| Analyser::new(rate)), ring: [0.0; 320], at: 0, open: false, last: 0.0 }
     }
 
     pub fn run(&mut self, l: &[f32], r: &[f32], ctx: &Ctx) {
+        self.analyser.show(ctx.watched());
         for (a, b) in l.iter().zip(r) {
             let y = 0.5 * (a + b);
-            if self.analyser.push(y) {
-                for (k, z) in self.analyser.bands.iter().enumerate() {
+            if let Some(a) = self.analyser.get()
+                && a.push(y)
+            {
+                for (k, z) in a.bands.iter().enumerate() {
                     ctx.probe(show::SPECTRUM + k, *z);
                 }
             }

@@ -138,7 +138,7 @@ pub struct Shell<U: Unit> {
 
 impl<U: Unit> Default for Shell<U> {
     fn default() -> Self {
-        let defs = Arc::new(U::SPEC.all_defs());
+        let defs = U::SPEC.shared_defs();
         let shared = Arc::new(Shared::new(defs.len()));
         Self {
             params: Arc::new(ShellParams::new(defs, shared, (U::SPEC.presets)().into_iter().next())),

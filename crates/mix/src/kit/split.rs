@@ -7,6 +7,7 @@ use std::sync::Arc;
 use wright_core::SLICE;
 use wright_dsp::realfft::num_complex::Complex32;
 use wright_dsp::realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
+use wright_dsp::store::{back, forth};
 
 /// Most bands.
 pub const MOST: usize = 6;
@@ -147,7 +148,7 @@ pub struct Teeth {
 impl Teeth {
     pub fn new(rate: f32, len: usize, block: usize, at: &[f32], slope: usize) -> Self {
         let size = 2 * len;
-        let (back, forth) = (RealFftPlanner::<f64>::new().plan_fft_inverse(size), RealFftPlanner::<f32>::new().plan_fft_forward(2 * block));
+        let (back, forth) = (RealFftPlanner::<f64>::new().plan_fft_inverse(size), forth(2 * block));
         let order = [2, 4, 8][slope.min(2)];
         let parts = len.div_ceil(block);
         let lows = at
@@ -212,8 +213,7 @@ pub struct Comb {
 
 impl Comb {
     pub fn new(block: usize, longest: usize) -> Self {
-        let mut plan = RealFftPlanner::<f32>::new();
-        let (fft, ifft) = (plan.plan_fft_forward(2 * block), plan.plan_fft_inverse(2 * block));
+        let (fft, ifft) = (forth(2 * block), back(2 * block));
         let parts = longest.div_ceil(block);
         let empty = Spectra { re: vec![0.0; parts * (block + 1)], im: vec![0.0; parts * (block + 1)] };
         Self {

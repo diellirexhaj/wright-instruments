@@ -21,6 +21,7 @@ use wright_core::{Ctx, Curve, Def, Engine, Event, Io, SLICE, Spec, Unit, Values,
 use wright_dsp::convolver::Convolver;
 use wright_dsp::filters::{Biquad, Coeffs};
 use wright_dsp::space::{Room, Space};
+use wright_dsp::store::is_live;
 use wright_dsp::svf::{Svf, Tune};
 use wright_dsp::{Rng, db, mix, span};
 
@@ -161,15 +162,21 @@ pub const SPEC: Spec = Spec {
 struct Boxes {
     wood: Wood,
     cab: Convolver,
+    /// What it was made for. The last number says whether the wood is there.
+    order: [f32; 12],
 }
+
+/// No boxes have been built yet.
+const NOTHING: [f32; 12] = [f32::NAN; 12];
 
 fn build(o: &[f32; 12], rate: f32) -> Boxes {
     let g = &GUITARS[(o[0] as usize).min(GUITARS.len() - 1)];
     let place = Place { size: o[1], bright: o[2], ring: o[3], mic: o[4] as usize, distance: o[5], width: o[6], seed: o[0] as u32 + 1 };
     let spot = Spot { mic: o[8] as usize, off: o[9] as f64, far: o[10] as f64, horn: 0.0 };
     Boxes {
-        wood: Wood::new(&g.body, &place, rate),
+        wood: if o[11] > 0.0 { Wood::new(&g.body, &place, rate) } else { Wood::none() },
         cab: Convolver::new(&cab::response(&cab::GUITAR[(o[7] as usize).min(CABS.len() - 1)], &spot, rate)),
+        order: *o,
     }
 }
 
@@ -212,6 +219,8 @@ struct Course {
     strands: [Strand; 2],
     /// Frequency of the open string with the capo.
     open: f32,
+    /// The lowest one it has room for.
+    lowest: f32,
     /// The note without bends.
     base: f32,
     fret: i32,
@@ -291,6 +300,8 @@ struct Guitarist {
     seen: u32,
     // Sound
     boxes: Boxes,
+    /// Whether anybody listens to the wood, or did since it was silent.
+    air: bool,
     noises: [Noise; 4],
     next_noise: usize,
     rng: Rng,
@@ -312,8 +323,9 @@ struct Guitarist {
 impl Guitarist {
     fn new(rate: f32) -> Self {
         let course = |s: u32| Course {
-            strands: [Strand::new(rate, 28.0, s * 2 + 1), Strand::new(rate, 28.0, s * 2 + 2)],
+            strands: [Strand::new(rate, 200.0, s * 2 + 1), Strand::new(rate, 200.0, s * 2 + 2)],
             open: 110.0,
+            lowest: 110.0,
             base: 110.0,
             fret: 0,
             key: NO_KEY,
@@ -359,7 +371,8 @@ impl Guitarist {
             strokes: default_strokes(),
             each: [[0.0; 6]; 4],
             seen: 0,
-            boxes: Boxes { wood: Wood::none(), cab: Convolver::new(&[1.0]) },
+            boxes: Boxes { wood: Wood::none(), cab: Convolver::new(&[1.0]), order: NOTHING },
+            air: true,
             noises: Default::default(),
             next_noise: 0,
             rng: Rng::new(11),
@@ -389,8 +402,13 @@ impl Guitarist {
         let st = v.pick(P::STRINGS_);
         self.st = STRINGS[if st == 0 { self.g.strings } else { st - 1 }.min(STRINGS.len() - 1)];
         let open = self.open_notes(v);
+        // A tied note stays on its string and may be a whole reach below the one that sounds, also
+        // below the open string. What the string did before has to be there by then.
+        let down = if v[P::LEGATO] > 0.0 { (-v[P::REACH].max(0.0) / 12.0).exp2() } else { 1.0 };
         for (s, c) in self.courses.iter_mut().enumerate() {
             c.open = ctx.tuning.at(open[s] as f32);
+            c.lowest = c.open.min(c.base) * down;
+            c.strands.iter_mut().for_each(|x| _ = x.room(c.lowest));
         }
         let changed = ctx.shared.changed.load(Relaxed);
         if changed != self.seen {
@@ -1036,7 +1054,31 @@ fn is_chord_key(k: u8) -> bool {
     (37..STRUM_KEYS).contains(&k)
 }
 
+/// The room it stands in.
+fn hall(v: &Values) -> Room {
+    let size = v[P::ROOM_SIZE];
+    Room {
+        size: 0.12 + 0.9 * size,
+        decay: 0.25 * 9f32.powf(size),
+        predelay: 0.004 + 0.02 * size,
+        damp: 5200.0,
+        low: 140.0,
+        early: 0.6,
+        ..Room::default()
+    }
+}
+
 impl Engine for Guitarist {
+    fn ready(&mut self, e: &Event, v: &Values, ctx: &Ctx) -> bool {
+        if !matches!(e, Event::On { .. }) {
+            return true;
+        }
+        self.prepare(v, ctx);
+        let wood = !self.air || self.boxes.order[11] > 0.0 || !is_live();
+        // Every string asks, also when one before it has to wait.
+        self.courses.iter_mut().flat_map(|c| c.strands.iter_mut().map(|x| x.room(c.lowest))).fold(wood, |all, x| all & x)
+    }
+
     fn event(&mut self, e: Event, v: &Values, ctx: &mut Ctx) {
         self.prepare(v, ctx);
         let solo = v.pick(P::MODE) == 0;
@@ -1149,6 +1191,19 @@ impl Engine for Guitarist {
         let n = io.l.len();
         let rate = self.rate;
         self.prepare(v, ctx);
+        let electric = self.g.electric;
+        let route = match v.pick(P::ROUTE) {
+            0 if electric => 3,
+            0 => 1,
+            r => r,
+        };
+        let blend = v[P::BLEND];
+        let (mics, wire) = match route {
+            1 => (1.0, 0.0),
+            2 | 3 => (0.0, 1.0),
+            _ => ((2.0 - 2.0 * blend).min(1.0), (2.0 * blend).min(1.0)),
+        };
+        self.air = mics > 0.0 || (self.air && self.rest < rate as u32);
         ctx.order([
             v[P::GUITAR],
             v[P::SIZE],
@@ -1161,7 +1216,7 @@ impl Engine for Guitarist {
             v[P::CAB_MIC],
             v[P::CAB_OFF],
             v[P::CAB_FAR],
-            0.0,
+            self.air as u8 as f32,
         ]);
         let mode = v.pick(P::MODE);
         if mode == 0 && self.chord.is_some() {
@@ -1190,12 +1245,6 @@ impl Engine for Guitarist {
         }
 
         // The strings.
-        let electric = self.g.electric;
-        let route = match v.pick(P::ROUTE) {
-            0 if electric => 3,
-            0 => 1,
-            r => r,
-        };
         let kind = match v.pick(P::COIL) {
             0 => self.g.coil,
             c => c - 1,
@@ -1356,25 +1405,24 @@ impl Engine for Guitarist {
             self.stroke_seen = 0.0;
         }
         if self.rest > (rate * 2.5) as u32 {
+            // The next note finds its room ready.
+            if v[P::ROOM] > 0.0 {
+                self.space.keep(&hall(v))
+            } else {
+                self.space.rest()
+            }
             return;
         }
 
         // Wood and microphones.
-        let blend = v[P::BLEND];
-        let (mics, wire) = match route {
-            1 => (1.0, 0.0),
-            2 | 3 => (0.0, 1.0),
-            _ => ((2.0 - 2.0 * blend).min(1.0), (2.0 * blend).min(1.0)),
-        };
         let level = db(v[P::LEVEL]);
         let (mut l, mut r) = ([0f64; SLICE], [0f64; SLICE]);
-        if mics > 0.0 {
+        // Before the first boxes come, the strings are heard as they are.
+        if mics > 0.0 && self.boxes.order[11] != 0.0 {
             for i in 0..n {
                 l[i] = (wood[i] * mics) as f64;
-                r[i] = l[i];
             }
-            self.boxes.wood.0[0].process(&mut l[..n]);
-            self.boxes.wood.0[1].process(&mut r[..n]);
+            self.boxes.wood.process(&mut l[..n], &mut r[..n]);
         }
         // The wire from the pickup.
         if wire > 0.0 {
@@ -1443,28 +1491,26 @@ impl Engine for Guitarist {
             io.r[i] += b[i];
         }
         if room > 0.0 {
-            let size = v[P::ROOM_SIZE];
-            let what = Room {
-                size: 0.12 + 0.9 * size,
-                decay: 0.25 * 9f32.powf(size),
-                predelay: 0.004 + 0.02 * size,
-                damp: 5200.0,
-                low: 140.0,
-                early: 0.6,
-                ..Room::default()
-            };
-            self.space.process(&mut a[..n], &mut b[..n], &what);
+            self.space.process(&mut a[..n], &mut b[..n], &hall(v));
             for i in 0..n {
                 io.l[i] += a[i] * room;
                 io.r[i] += b[i] * room;
             }
+        } else {
+            self.space.rest();
         }
     }
 
     fn receive(&mut self, new: Box<dyn Any + Send>) -> Option<Box<dyn Any + Send>> {
         // Swapped inside its box: the sound must neither ask for memory nor give it back.
         let mut new = new.downcast::<Boxes>().ok()?;
-        std::mem::swap(&mut self.boxes, &mut *new);
+        if new.order[..11] == self.boxes.order[..11] {
+            // Only the wood came or went; the cabinet goes on sounding.
+            std::mem::swap(&mut self.boxes.wood, &mut new.wood);
+            std::mem::swap(&mut self.boxes.order, &mut new.order);
+        } else {
+            std::mem::swap(&mut self.boxes, &mut *new);
+        }
         Some(new)
     }
 }

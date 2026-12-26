@@ -7,6 +7,7 @@ use crate::tuning::Tuning;
 use crate::ui::{Panel, Theme};
 use std::any::Any;
 use std::sync::Arc;
+use wright_dsp::store::Pool;
 
 /// The sound is made in slices of at most this many samples; controls change in between.
 pub const SLICE: usize = 32;
@@ -68,7 +69,8 @@ pub struct Ctx {
     /// Notes that the plugin sends out, with their place in the block.
     pub out: Vec<(u32, Event)>,
     pub now: u32,
-    order: [f32; ORDER],
+    pub(crate) order: [f32; ORDER],
+    pub(crate) watched: bool,
 }
 
 /// Numbers that describe work for the helper thread.
@@ -86,7 +88,15 @@ impl Ctx {
             out: Vec::with_capacity(256),
             now: 0,
             order: [f32::NAN; ORDER],
+            watched: true,
         }
+    }
+
+    /// Whether anybody can see what goes into the probes. Pictures that take work or memory, such
+    /// as a spectrum, are only made if so. Always true where nobody waits for the sound.
+    #[inline]
+    pub fn watched(&self) -> bool {
+        self.watched
     }
 
     /// Asks for heavy work that must not hold up the sound, see [`Spec::heavy`]. Asking for the
@@ -118,6 +128,11 @@ pub struct Io<'a> {
 }
 
 pub trait Engine: Send {
+    /// Whether it has the memory for what is about to come. If not, it asks for that; this and all
+    /// later events then wait for a few milliseconds. See [`wright_dsp::store`].
+    fn ready(&mut self, _event: &Event, _v: &Values, _ctx: &Ctx) -> bool {
+        true
+    }
     fn event(&mut self, _event: Event, _v: &Values, _ctx: &mut Ctx) {}
     /// Instruments add to silence, effects change what is there.
     fn render(&mut self, io: &mut Io, v: &Values, ctx: &mut Ctx);
@@ -131,6 +146,11 @@ pub trait Engine: Send {
     /// Takes the result of [`Spec::heavy`] and gives back what it replaces. This runs on the sound
     /// thread, so swap the contents and return the same box.
     fn receive(&mut self, _new: Box<dyn Any + Send>) -> Option<Box<dyn Any + Send>> {
+        None
+    }
+    /// Gives away what is not needed any more, for instance what has faded out after
+    /// [`Self::receive`]. Asked once for every slice if there is a [`Spec::heavy`].
+    fn waste(&mut self) -> Option<Box<dyn Any + Send>> {
         None
     }
 }
@@ -202,6 +222,12 @@ impl Spec {
             Family::Effect => &crate::common::ALL[..crate::common::FOR_EFFECTS],
         };
         self.defs.iter().chain(common).copied().collect()
+    }
+
+    /// The same list, one for all instances that are open. Not for the sound thread.
+    pub fn shared_defs(&self) -> Arc<Vec<Def>> {
+        static ALL: Pool<(&str, usize), Vec<Def>> = Pool::new();
+        ALL.get((self.id, self.defs.as_ptr() as usize), || self.all_defs())
     }
 
     pub const fn class(&self) -> [u8; 16] {

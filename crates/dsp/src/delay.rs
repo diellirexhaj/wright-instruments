@@ -169,7 +169,7 @@ impl Line {
 /// An all-pass that smears a sound without colouring it.
 #[derive(Clone, Debug)]
 pub struct Smear {
-    line: Line,
+    pub(crate) line: Line,
     pub len: f32,
 }
 

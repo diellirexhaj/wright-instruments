@@ -14,6 +14,7 @@ use crate::player::{FROM, Hands, Mood, SWITCHES, Swell, intensity, place, slide_
 use kinds::{GROUPS, KINDS, MOST_PARTS, NAMES, Part, parts};
 use sing::{Act, MANNERS, SOURCES, Singer, Style, breathe, lane_of};
 use speech::{Syllable, TABLE, take};
+use std::sync::Arc;
 use tract::{Lane, WIDE, Work};
 use wright_core::face::*;
 use wright_core::{Ctx, Def, Engine, Event, Io, SLICE, Spec, Unit, Values, params};
@@ -123,6 +124,7 @@ struct Choir {
     rate: f32,
     singers: Vec<Singer>,
     lanes: Vec<Lane>,
+    waves: Arc<Vec<f32>>,
     work: Box<Work>,
     notes: Notes,
     hands: Hands,
@@ -149,13 +151,13 @@ struct Choir {
 
 impl Choir {
     fn new(rate: f32) -> Self {
-        tract::waves();
         let mut words = [0.0; TABLE];
         words.copy_from_slice(&speech::read(sounds::TEXT));
         Self {
             rate,
             singers: (0..POOL).map(|k| Singer::new(k as u32 + 1)).collect(),
             lanes: vec![Lane::default(); POOL / WIDE],
+            waves: tract::waves(),
             work: Box::default(),
             notes: Notes::default(),
             hands: Hands::default(),
@@ -464,6 +466,23 @@ impl Choir {
     }
 }
 
+/// The room everybody plays in.
+fn hall(v: &Values) -> Room {
+    let size = v[P::ROOM_SIZE];
+    Room {
+        size: 0.3 + 1.1 * size,
+        decay: 0.6 + 4.2 * size * size,
+        predelay: 0.006 + 0.026 * size,
+        damp: 5200.0,
+        low: 130.0,
+        diffusion: 0.9,
+        motion: 0.15,
+        early: 0.4,
+        width: 1.0,
+        freeze: false,
+    }
+}
+
 impl Engine for Choir {
     fn event(&mut self, e: Event, v: &Values, ctx: &mut Ctx) {
         let sustained = self.hands.sustain;
@@ -531,6 +550,12 @@ impl Engine for Choir {
         ctx.probe(4, self.now as f32);
         ctx.probe(9, self.manner.unwrap_or(v.pick(P::MANNER)) as f32);
         if self.silence > 3.5 {
+            // The next note finds its room ready.
+            if v[P::ROOM] > 0.0 {
+                self.space.keep(&hall(v))
+            } else {
+                self.space.rest()
+            }
             ctx.probe(2, 0.0);
             return;
         }
@@ -582,7 +607,7 @@ impl Engine for Choir {
                 let kind = &KINDS[all[p.part.min(MOST_PARTS - 1)].kind];
                 over[s] = !p.sing(w, s, n, e, gain * p.share, bend, kind, &st, |note| tuning.at(note), self.rate);
             }
-            breathe(eight, w, n, &st);
+            breathe(eight, w, n, &st, &self.waves);
             w.tune(self.rate);
             let top = lane.run(w, &mut l[..n], &mut r[..n]);
             for (s, p) in eight.iter_mut().enumerate() {
@@ -643,26 +668,15 @@ impl Engine for Choir {
         let dry = 1.1 / (1.0 + 0.9 * far) * out;
         let (room, size) = (v[P::ROOM], v[P::ROOM_SIZE]);
         if room > 0.0 {
-            let set = Room {
-                size: 0.3 + 1.1 * size,
-                decay: 0.6 + 4.2 * size * size,
-                predelay: 0.006 + 0.026 * size,
-                damp: 5200.0,
-                low: 130.0,
-                diffusion: 0.9,
-                motion: 0.15,
-                early: 0.4,
-                width: 1.0,
-                freeze: false,
-            };
             let (mut a, mut b) = (l, r);
-            self.space.process(&mut a[..n], &mut b[..n], &set);
+            self.space.process(&mut a[..n], &mut b[..n], &hall(v));
             let wet = room * (0.5 + 0.9 * far) * out;
             for i in 0..n {
                 l[i] = l[i] * dry + a[i] * wet;
                 r[i] = r[i] * dry + b[i] * wet;
             }
         } else {
+            self.space.rest();
             for i in 0..n {
                 l[i] *= dry;
                 r[i] *= dry;

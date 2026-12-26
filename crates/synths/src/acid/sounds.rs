@@ -52,6 +52,15 @@ pub const PHRASES: &[(&str, &str)] = &[
     ("Teeth", "0a 0a 0 0a 12a 0 0a 0 0a 0a 0 0a 13as 12 1a 0"),
     ("Thirty two", "0a . 0 12s 0 . 3a . 0 . 5 3s 0a . -2 . 0a . 0 12s 0 . 7a . 5 . 3 5s 7a 10s 12 0"),
     ("Coming home", "0a . 7 5s 3 . 0a . -2 . 0 3s 5a . 7 . 8a . 7 5s 3 . 0a . -2s 0 . -5a . -2 0s 0"),
+    ("Half-time crawl", "0a - . . . . 0 . 0a . -2s 0 . . 3a -"),
+    ("Garage skip", "0a . . 12 . 0 . 3s 5a . . 0 . 10 . 12s"),
+    ("Deep roller", "0a 0 . 0 0a . 0 1s 0a 0 . 0 -2a . -5s 0"),
+    ("Afro pulse", "0a . . 0 . . 7a . 0 . 5a . . 3 . ."),
+    ("Phonk run", "0a 0 3 0 5a 0 3 0 0a 0 7 5 3a 0 -2 0"),
+    ("Long tension", "0as - - - - - - - 1as - - - - - 3s -"),
+    ("Trance roll", ". 0 0 0a . 0 0 0a . 0 0 0a . 3 3 3a"),
+    ("Chicken scratch", "0ax3 . . 0 . 12ax2 . . 0a . 10x3 . 7 . 5x2 ."),
+    ("Two bar answer", "0a . 7 . 10 12s 10a . 7 . 5 . 3a . . . 0a . 7 . 10 12s 14a . 15 . 14 12s 10a . 7 ."),
 ];
 
 fn phrase(name: &str) -> Vec<f32> {
@@ -108,7 +117,7 @@ const BITS: usize = 17;
 const STACK: usize = 19;
 
 pub fn all() -> Vec<Preset> {
-    [classics(), dirty(), two(), deep(), melodic(), moving(), keys()].concat()
+    together([classics(), dirty(), two(), deep(), melodic(), moving(), keys(), more()].concat())
 }
 
 fn classics() -> Vec<Preset> {
@@ -438,4 +447,335 @@ fn keys() -> Vec<Preset> {
                 .level(-16.5)
         }),
     ]
+}
+
+/// A sound of the second round for playing by hand: the pattern stays silent.
+fn hand(bank: &str, name: &str) -> Sound {
+    Sound::new(&LAYOUT, bank, name).p(&[(P::RUN, 0.0)])
+}
+
+const EDGE: usize = 8;
+const ZIGZAG: usize = 9;
+const WRAPPED: usize = 10;
+const GAP: usize = 13;
+const HALF: usize = 14;
+const SQUARE: usize = 18;
+
+/// The sounds of the second round.
+fn more() -> Vec<Preset> {
+    let mut out = more_patterns();
+    out.extend(plucks());
+    out.extend(reeses());
+    out
+}
+
+fn more_patterns() -> Vec<Preset> {
+    let b = "Silver classics";
+    let mut out = vec![
+        one(|| box_(s(b, "Deep diodes", "Deep roller"), 0.0, 360.0, 0.72, 0.5, 0.3, 0.8).p(&[(P::KIND, 1.0)]).level(3.9)),
+        one(|| box_(s(b, "Transistor box", "Phonk run"), 0.0, 620.0, 0.6, 0.55, 0.2, 0.7).p(&[(P::KIND, 2.0)]).level(-10.1)),
+        one(|| {
+            box_(s(b, "Two poles, wide open", "Garage skip"), 1.0, 1500.0, 0.5, 0.35, 0.15, 0.6)
+                .p(&[(P::KIND, 3.0), (P::WIDTH, 0.3)])
+                .level(-11.5)
+        }),
+        one(|| box_(s(b, "Scream box", "Long tension"), 0.0, 300.0, 0.9, 0.8, 1.6, 1.0).p(&[(P::KIND, 4.0), (P::FADE, 8.0)]).level(-17.3)),
+        one(|| {
+            box_(s(b, "Narrow square", "Trance roll"), 1.0, 700.0, 0.66, 0.4, 0.14, 0.5).p(&[(P::WIDTH, 0.12), (P::GATE, 0.35)]).level(8.9)
+        }),
+    ];
+    let b = "Dirty floor";
+    out.extend([
+        one(|| dirt(box_(s(b, "Half of every wave", "Afro pulse"), 0.0, 500.0, 0.7, 0.55, 0.3, 0.8), HALF, 0.8, 0.7, 0.3).level(-4.3)),
+        one(|| {
+            dirt(box_(s(b, "Zigzag", "Chicken scratch"), 0.0, 460.0, 0.84, 0.5, 0.22, 0.8), ZIGZAG, 0.7, 0.8, 0.35)
+                .echo("1/16", 0.35, 0.15)
+                .level(-5.0)
+        }),
+        one(|| {
+            dirt(box_(s(b, "Wrapped around", "Phonk run"), 0.5, 380.0, 0.8, 0.6, 0.4, 0.9), WRAPPED, 0.85, 0.55, 0.45)
+                .fx(1, fx::BANDS, 0.6, 0.4, 0.6, 0.7)
+                .level(-2.6)
+        }),
+        one(|| dirt(box_(s(b, "Cold solder", "Half-time crawl"), 1.0, 640.0, 0.55, 0.45, 0.5, 0.7), GAP, 0.8, 0.75, 0.0).level(2.4)),
+        one(|| {
+            dirt(box_(s(b, "Edge of the table", "Deep roller"), 0.0, 260.0, 0.9, 0.65, 0.18, 1.0), EDGE, 0.75, 0.5, 0.3)
+                .fx(1, fx::ROOM, 0.7, 0.7, 0.3, 0.3)
+                .level(-6.7)
+        }),
+        one(|| {
+            dirt(box_(s(b, "Nothing but corners", "Trance roll"), 0.0, 900.0, 0.4, 0.3, 0.3, 0.5), SQUARE, 0.9, 0.6, 0.0)
+                .fx(1, fx::LOW, 0.45, 0.6, 0.4, 1.0)
+                .lfo(1, "Sine", Speed::Beat("2 bars"), &[])
+                .link(LFO1, P::TONE, 0.35)
+                .level(-11.6)
+        }),
+    ]);
+    let b = "Two boxes";
+    out.extend([
+        one(|| {
+            second(box_(s(b, "Octaves, one step late", "Afro pulse"), 0.0, 380.0, 0.7, 0.5, 0.3, 0.7), 1.0, 12.0, 0.4, 1.0, 0.7, 1.0)
+                .hall(1.4, 0.12)
+                .level(4.5)
+        }),
+        one(|| {
+            dirt(
+                second(
+                    box_(s(b, "Saw above, square below", "Half-time crawl"), 0.0, 800.0, 0.6, 0.5, 0.5, 0.7),
+                    1.0,
+                    -12.0,
+                    -0.5,
+                    0.0,
+                    1.0,
+                    0.0,
+                ),
+                WARM,
+                0.6,
+                0.6,
+                0.0,
+            )
+            .level(-11.6)
+        }),
+        one(|| {
+            second(box_(s(b, "Sevenths in the dark", "Two bar answer"), 1.0, 340.0, 0.62, 0.45, 0.35, 0.5), 1.0, 10.0, 0.1, 0.0, 0.55, 0.9)
+                .echo("1/8 dot", 0.45, 0.28)
+                .hall(2.6, 0.2)
+                .level(5.3)
+        }),
+    ]);
+    let b = "Deep and round";
+    out.extend([
+        one(|| {
+            box_(s(b, "Half-time crawl", "Half-time crawl"), 0.0, 120.0, 0.35, 0.45, 0.6, 0.6)
+                .p(&[(P::SUB, 1.0), (P::KIND, 3.0), (P::SLIDE, 0.18)])
+                .level(-16.3)
+        }),
+        one(|| {
+            dirt(box_(s(b, "Garage skip", "Garage skip"), 1.0, 200.0, 0.4, 0.5, 0.16, 0.6), WARM, 0.35, 0.5, 0.0)
+                .p(&[(P::SUB, 0.8), (P::SWING, 0.45), (P::GATE, 0.4)])
+                .level(-4.6)
+        }),
+        one(|| {
+            box_(s(b, "Warm log", "Afro pulse"), 0.6, 170.0, 0.6, 0.7, 0.1, 0.5)
+                .p(&[(P::KIND, 2.0), (P::SUB, 0.6), (P::FADE, 0.4)])
+                .env(1, 0.0, 0.07, 0.0, 0.05)
+                .link(ENV1, P::TUNE, 0.16)
+                .level(-10.0)
+        }),
+    ]);
+    let b = "Melodic";
+    out.extend([
+        one(|| {
+            box_(s(b, "Two bar answer", "Two bar answer"), 0.0, 1100.0, 0.45, 0.35, 0.7, 0.5)
+                .p(&[(P::ROOT, 48.0), (P::FADE, 4.0)])
+                .chorus(0.4)
+                .echo("1/4", 0.35, 0.25)
+                .level(3.9)
+        }),
+        one(|| {
+            box_(s(b, "Rolling to the coast", "Trance roll"), 0.0, 760.0, 0.5, 0.5, 0.16, 0.4)
+                .p(&[(P::ROOT, 48.0)])
+                .lfo(1, "Triangle", Speed::Beat("4 bars"), &[])
+                .link(LFO1, P::HZ, 0.35)
+                .echo("1/8 dot", 0.45, 0.3)
+                .hall(3.0, 0.22)
+                .level(4.7)
+        }),
+        one(|| {
+            box_(s(b, "Music box with a motor", "Hidden waltz"), 1.0, 2400.0, 0.3, 0.25, 0.1, 0.4)
+                .p(&[(P::ROOT, 60.0), (P::GATE, 0.2), (P::FADE, 0.4), (P::RELEASE, 0.4)])
+                .echo("1/8 T", 0.5, 0.35)
+                .hall(3.4, 0.3)
+                .level(0.0)
+        }),
+    ]);
+    let b = "On the move";
+    out.extend([
+        one(|| {
+            box_(s(b, "Filter in steps", "Trance roll"), 0.0, 420.0, 0.8, 0.3, 0.3, 0.6)
+                .lfo_steps(1, &[0.2, 0.9, 0.4, 0.7, 0.1, 1.0, 0.5, 0.3], "2 bars")
+                .link(LFO1, P::HZ, 0.45)
+                .level(7.3)
+        }),
+        one(|| {
+            box_(s(b, "Saw turns to square", "Deep roller"), 0.5, 560.0, 0.65, 0.45, 0.3, 0.7)
+                .lfo(1, "Sine", Speed::Beat("1 bar"), &[])
+                .lfo(2, "Triangle", Speed::Beat("4 bars"), &[])
+                .link(LFO1, P::WAVE, 0.5)
+                .link(LFO1 + 1, P::WIDTH, 0.4)
+                .chorus(0.2)
+                .level(4.3)
+        }),
+        one(|| {
+            box_(s(b, "Vowels on a belt", "Phonk run"), 0.0, 1600.0, 0.3, 0.3, 0.3, 0.7)
+                .fx(1, fx::BAND, 0.4, 0.75, 0.4, 0.9)
+                .lfo(1, "Bounce", Speed::Beat("1/2"), &[])
+                .link(LFO1, P::HZ, 0.3)
+                .link(LFO1, P::RES, 0.4)
+                .level(-0.3)
+        }),
+        one(|| {
+            dirt(box_(s(b, "Slowly falling apart", "Machine shop"), 0.0, 700.0, 0.78, 0.45, 0.3, 0.8), CONVERTER, 0.3, 0.8, 0.0)
+                .p(&[(P::CHANGE, 0.3), (P::LATE, 0.35)])
+                .lfo(1, "Rise", Speed::Beat("4 bars"), &[])
+                .link(LFO1, P::GAIN, 0.4)
+                .level(4.7)
+        }),
+    ]);
+    let b = "For the keys";
+    out.extend([
+        one(|| {
+            box_(hand(b, "Sliding low end"), 0.0, 260.0, 0.3, 0.3, 0.8, 0.4)
+                .p(&[(P::GLIDE_ALL, 1.0), (P::SLIDE, 0.14), (P::SUB, 0.9), (P::FADE, 5.0)])
+                .level(-1.1)
+        }),
+        one(|| {
+            second(box_(hand(b, "Slow choir of boxes"), 0.2, 600.0, 0.3, 0.2, 2.0, 0.2), 0.3, 0.0, 0.2, 0.0, 0.9, 0.9)
+                .p(&[(P::MODE, 0.0), (P::COUNT, 5.0), (P::ATTACK, 0.18), (P::FADE, 9.0), (P::RELEASE, 0.9), (P::T_FINE, 11.0)])
+                .chorus(0.5)
+                .hall(3.6, 0.35)
+                .level(-6.0)
+        }),
+    ]);
+    out
+}
+
+fn plucks() -> Vec<Preset> {
+    let b = "Pluck basses";
+    vec![
+        one(|| box_(hand(b, "Silver pluck"), 0.0, 260.0, 0.25, 0.75, 0.16, 0.5).p(&[(P::FADE, 0.45), (P::RELEASE, 0.05)]).level(8.4)),
+        one(|| {
+            box_(hand(b, "Hollow pluck"), 1.0, 340.0, 0.3, 0.6, 0.2, 0.5)
+                .p(&[(P::FADE, 0.55), (P::SUB, 0.5), (P::RELEASE, 0.06)])
+                .level(4.2)
+        }),
+        one(|| {
+            box_(hand(b, "Wet squelch pluck"), 0.0, 300.0, 0.95, 0.75, 0.24, 0.8)
+                .p(&[(P::FADE, 0.7), (P::BY_KEY, 0.5)])
+                .link(src::VEL, P::DEPTH, 0.3)
+                .level(10.0)
+        }),
+        one(|| {
+            box_(hand(b, "Soft thumb pluck"), 0.8, 210.0, 0.1, 0.4, 0.3, 0.3)
+                .p(&[(P::KIND, 3.0), (P::ATTACK, 0.008), (P::FADE, 0.8), (P::RELEASE, 0.12), (P::SUB, 0.7)])
+                .level(-10.0)
+        }),
+        one(|| dirt(box_(hand(b, "Fuzzy pluck"), 0.0, 420.0, 0.5, 0.65, 0.14, 0.6), FUZZ, 0.6, 0.6, 0.4).p(&[(P::FADE, 0.4)]).level(-5.3)),
+        one(|| {
+            second(box_(hand(b, "Octave pluck"), 0.0, 460.0, 0.4, 0.6, 0.18, 0.5), 1.0, 12.0, 0.3, 0.0, 0.8, 0.5)
+                .p(&[(P::FADE, 0.4), (P::RELEASE, 0.06)])
+                .level(7.3)
+        }),
+        one(|| {
+            second(box_(hand(b, "Fifths on a string"), 0.0, 700.0, 0.35, 0.55, 0.26, 0.5), 0.0, 7.0, 0.15, 0.0, 0.8, 1.0)
+                .p(&[(P::MODE, 0.0), (P::COUNT, 4.0), (P::FADE, 0.6), (P::RELEASE, 0.3)])
+                .echo("1/8 dot", 0.45, 0.3)
+                .hall(1.6, 0.15)
+                .level(-3.1)
+        }),
+        one(|| {
+            box_(hand(b, "Knock pluck"), 0.3, 160.0, 0.55, 0.9, 0.05, 0.7)
+                .p(&[(P::SUB, 1.0), (P::NOISE, 0.35), (P::FADE, 0.22)])
+                .env(1, 0.0, 0.03, 0.0, 0.03)
+                .link(ENV1, P::TUNE, 0.25)
+                .level(9.4)
+        }),
+        one(|| {
+            box_(hand(b, "Slow closing pluck"), 0.0, 500.0, 0.45, 0.6, 1.3, 0.4)
+                .p(&[(P::KIND, 2.0), (P::FADE, 2.4), (P::RELEASE, 0.35)])
+                .chorus(0.2)
+                .level(-8.4)
+        }),
+        one(|| {
+            dirt(box_(hand(b, "Struck metal pluck"), 1.0, 900.0, 0.7, 0.5, 0.1, 0.6), OVERTONES, 0.9, 0.85, 0.2)
+                .p(&[(P::BITE, 0.8), (P::FADE, 0.6), (P::RELEASE, 0.2)])
+                .level(11.8)
+        }),
+        one(|| {
+            box_(hand(b, "Pluck under glass"), 1.0, 1800.0, 0.2, 0.35, 0.09, 0.4)
+                .p(&[(P::WIDTH, 0.22), (P::MODE, 0.0), (P::COUNT, 6.0), (P::FADE, 0.35), (P::RELEASE, 0.5)])
+                .fx(1, fx::SHIMMER, 0.5, 0.4, 0.5, 0.25)
+                .echo("1/8", 0.3, 0.2)
+                .level(-2.6)
+        }),
+        one(|| {
+            dirt(box_(hand(b, "Rubber band pluck"), 0.0, 380.0, 0.8, 0.4, 0.12, 0.7), UNDER, 0.6, 0.6, 0.2)
+                .p(&[(P::KIND, 1.0), (P::FADE, 0.5)])
+                .env(1, 0.0, 0.18, 0.0, 0.05)
+                .link(ENV1, P::HZ, -0.3)
+                .level(5.0)
+        }),
+    ]
+}
+
+fn reeses() -> Vec<Preset> {
+    let b = "Reese basses";
+    // Two saws a little apart, held, with the filter almost still.
+    let r = |name: &str, hz: f32, res: f32, fine: f32, apart: f32| {
+        second(box_(hand(b, name), 0.0, hz, res, 0.0, 2.0, 0.2), 0.0, 0.0, 0.0, 0.0, 1.0, apart).p(&[
+            (P::T_FINE, fine),
+            (P::FADE, 10.0),
+            (P::RELEASE, 0.08),
+            (P::SLIDE, 0.07),
+        ])
+    };
+    vec![
+        one(|| r("Two saws, close", 1100.0, 0.1, 12.0, 0.3).level(-5.8)),
+        one(|| r("Black water", 240.0, 0.2, 22.0, 0.4).p(&[(P::SUB, 0.7), (P::KIND, 2.0)]).level(-12.4)),
+        one(|| {
+            dirt(r("Teeth of the saw", 900.0, 0.25, 28.0, 0.6), PEDAL, 0.65, 0.65, 0.35)
+                .lfo(1, "Sine", Speed::Hz(0.23), &[])
+                .link(LFO1, P::TONE, 0.25)
+                .level(-17.6)
+        }),
+        one(|| r("Slow sweep", 420.0, 0.45, 18.0, 0.8).lfo(1, "Triangle", Speed::Beat("2 bars"), &[]).link(LFO1, P::HZ, 0.4).level(-0.2)),
+        one(|| r("Octave below, detuned", 700.0, 0.15, 16.0, 0.5).p(&[(P::T_SEMI, -12.0), (P::T_WAVE, 0.8), (P::KIND, 3.0)]).level(-16.0)),
+        one(|| r("Phaser on two saws", 2200.0, 0.1, 9.0, 0.7).fx(1, fx::PHASER, 0.2, 0.85, 0.7, 0.8).level(-6.1)),
+        one(|| {
+            r("Hollow comb", 1600.0, 0.1, 20.0, 0.6)
+                .fx(1, fx::COMB, 0.35, 0.7, 0.4, 0.6)
+                .lfo(1, "Sine", Speed::Hz(0.31), &[])
+                .link(LFO1, P::HZ, 0.2)
+                .level(-5.4)
+        }),
+        one(|| {
+            dirt(r("Neuro stack", 1300.0, 0.5, 34.0, 0.7), STACK, 0.6, 0.7, 0.4)
+                .fx(1, fx::BANDS, 0.7, 0.5, 0.6, 0.8)
+                .lfo(1, "Bounce", Speed::Beat("1/2"), &[])
+                .link(LFO1, P::HZ, 0.45)
+                .level(-8.5)
+        }),
+        one(|| r("Aeroplane overhead", 1500.0, 0.2, 14.0, 1.0).fx(1, fx::FLANGER, 0.12, 0.9, 0.8, 0.7).hall(2.0, 0.12).level(-2.8)),
+        one(|| {
+            r("Breathing with the kick", 800.0, 0.2, 24.0, 0.8)
+                .lfo(1, "Pump", Speed::Beat("1/4"), &[])
+                .link(LFO1, P::HZ, 0.35)
+                .link(LFO1, P::LEVEL, 0.12)
+                .level(-6.9)
+        }),
+        one(|| {
+            dirt(r("Folded in half", 520.0, 0.3, 30.0, 0.5), FOLD, 0.6, 0.6, 0.3)
+                .p(&[(P::ATTACK, 0.05), (P::GLIDE_ALL, 1.0), (P::SLIDE, 0.2)])
+                .level(-18.6)
+        }),
+        one(|| {
+            r("Wide as a motorway", 1900.0, 0.1, 40.0, 1.0)
+                .p(&[(P::MODE, 0.0), (P::COUNT, 3.0), (P::RELEASE, 0.4)])
+                .fx(1, fx::COPIES, 0.4, 0.6, 0.5, 0.6)
+                .hall(2.4, 0.18)
+                .level(-10.4)
+        }),
+    ]
+}
+
+/// Sounds of one bank stand together, the newer ones behind the older ones.
+fn together(mut all: Vec<Preset>) -> Vec<Preset> {
+    let mut banks: Vec<String> = Vec::new();
+    for p in &all {
+        if !banks.contains(&p.bank) {
+            banks.push(p.bank.clone());
+        }
+    }
+    all.sort_by_key(|p| banks.iter().position(|b| *b == p.bank));
+    all
 }
