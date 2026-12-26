@@ -1,28 +1,29 @@
-//! The face of Widewright: deep space. The radar shows where the sound is, the beams on the left
-//! how wide every part of it is.
+//! The face of Widewright: deep space. The sound rises like a nebula over the horizon of a planet
+//! and shows where it is: blue in the middle, violet towards the sides, red where it is out of
+//! phase. The beams on the left show how wide every part of it is.
 
 use super::P::*;
 use super::*;
 use crate::parts;
+use wright_core::face::light;
 
 const ICE: Color32 = rgb(0x5fe0ff);
 const VIOLET: Color32 = rgb(0xb48cff);
-const DEEP: Color32 = rgb(0x070b1d);
 const PALE: Color32 = rgb(0xdfe8ff);
 const ALARM: Color32 = rgb(0xff7a90);
 
 pub fn draw(pn: &mut Panel) {
-    stage(pn, 16.0, 14.0, 314.0, 246.0);
-    pane(pn, 16.0, 270.0, 314.0, 94.0);
-    planet(pn, 74.0, 315.0, 25.0);
-    pn.knob(MONO, 176.0, 306.0, 22.0);
-    pn.knob(GUARD, 262.0, 306.0, 22.0);
+    stage(pn, 16.0, 14.0, 314.0, 226.0);
+    pane(pn, 16.0, 250.0, 314.0, 114.0);
+    planet(pn, 100.0, 300.0, 38.0);
+    pn.knob(MONO, 216.0, 296.0, 22.0);
+    pn.knob(GUARD, 288.0, 296.0, 22.0);
 
     radar(pn, 342.0, 14.0, 376.0, 350.0);
 
     pane(pn, 730.0, 14.0, 314.0, 350.0);
     head(pn, 887.0, 150.0, 92.0);
-    pn.choice(PAN_KIND, 744.0, 188.0, 286.0, 23.0);
+    pn.choice(PAN_KIND, 744.0, 187.0, 286.0, 24.0);
     pn.knob(TURN, 782.0, 246.0, 21.0);
     parts::short(pn, OFFSET, "Apart", 852.0, 246.0, 21.0);
     pn.knob(ROOM, 922.0, 246.0, 21.0);
@@ -34,9 +35,9 @@ pub fn draw(pn: &mut Panel) {
 
     pane(pn, 16.0, 374.0, 314.0, 236.0);
     name(pn, 30.0, 391.0, "Stereo maker");
-    pn.text(316.0, 391.0, 10.5, Al::Right, pn.th.dim, "gone in mono, nothing is lost");
+    pn.text(316.0, 391.0, 11.0, Al::Right, pn.th.dim, "gone in mono, nothing is lost");
     pn.choice(KIND, 29.0, 406.0, 288.0, 24.0);
-    comet(pn, 88.0, 495.0, 40.0);
+    comet(pn, 90.0, 500.0, 47.0);
     for (k, p) in [SIZE, MOTION].into_iter().enumerate() {
         pn.knob(p, 194.0 + k as f32 * 82.0, 466.0, 21.0);
     }
@@ -77,7 +78,7 @@ fn way(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     } else {
         format!("{} Delay {delay:.1} ms", if now == 0 { "Sharper bands without turning the phase." } else { "Softer bands." })
     };
-    pn.text(x + 2.0, y + h + 14.0, 10.5, Al::Left, if runs { pn.th.dim } else { VIOLET }, &text);
+    pn.text(x + 2.0, y + h + 14.0, 11.0, Al::Left, if runs { pn.th.dim } else { VIOLET }, &text);
 }
 
 /// Two microphones hear the same sound at different times. This finds out how much, and puts it
@@ -86,7 +87,7 @@ fn line_up(pn: &mut Panel, x: f32, y: f32, w: f32) {
     let (late, sure) = (pn.probe(AT_LAG), pn.probe(AT_LAG + 1));
     let clear_answer = sure.abs() > 0.3;
     let done = (late - pn.v(OFFSET)).abs() < 0.00002 && sure > 0.0;
-    if pn.button("Line up both sides", x, y, w, 22.0, clear_answer && !done) && clear_answer {
+    if pn.button("Line up both sides", x, y - 1.0, w, 24.0, clear_answer && !done) && clear_answer {
         pn.set(OFFSET, late);
         if sure < 0.0 {
             let now = pn.on(FLIP);
@@ -101,10 +102,11 @@ fn line_up(pn: &mut Panel, x: f32, y: f32, w: f32) {
     } else {
         format!("The {side} side is {:.2} ms late{}", late.abs() * 1000.0, if sure < 0.0 { ", flipped" } else { "" })
     };
-    pn.text(x + w, y + 36.0, 10.5, Al::Right, pn.th.dim, &text);
+    pn.text(x + w, y + 36.0, 11.0, Al::Right, pn.th.dim, &text);
 }
 
 fn pane(pn: &Panel, x: f32, y: f32, w: f32, h: f32) {
+    light::shadow(&pn.p, pn.rect(x, y, w, h), 10.0, 9.0, 0.55);
     pn.grad(
         x,
         y,
@@ -115,6 +117,15 @@ fn pane(pn: &Panel, x: f32, y: f32, w: f32, h: f32) {
         Color32::from_rgba_unmultiplied(0x0c, 0x12, 0x2b, 225),
     );
     pn.frame(x, y, w, h, 10.0, 1.0, clear(ICE, 0.16));
+    light::rim(&pn.p, pn.rect(x, y, w, h), 10.0, 1.6, 0.10);
+}
+
+/// A window into space, a little brighter around one place.
+fn space(pn: &Panel, x: f32, y: f32, w: f32, h: f32, at: (f32, f32), glow: Color32) {
+    light::field(&pn.p, pn.rect(x, y, w, h), 10.0, 11, 11, |u, v| {
+        let near = (-((u - at.0) * 2.3).powi(2) - ((v - at.1) * 2.1).powi(2)).exp();
+        between(rgb(0x03050f), glow, near)
+    });
 }
 
 fn name(pn: &Panel, x: f32, y: f32, text: &str) {
@@ -126,52 +137,84 @@ fn planet(pn: &mut Panel, x: f32, y: f32, r: f32) {
     let i = WIDTH as usize;
     let n = pn.norm(i);
     let w = r * (0.35 + 1.55 * n);
-    let ring = |pn: &Panel, from: f32, to: f32| {
-        for (k, width, color) in [(1.0, 3.0, clear(VIOLET, 0.75)), (0.84, 1.6, clear(ICE, 0.75))] {
-            let points: Vec<_> = (0..=30)
-                .map(|t| from + (to - from) * t as f32 / 30.0)
-                .map(|a| (x + a.cos() * w * k * 1.12, y - 2.0 + a.sin() * w * k * 0.30))
-                .collect();
-            pn.path(&points, width, color);
-        }
-    };
     use std::f32::consts::PI;
-    pn.glow(x, y - 2.0, r * 1.7, clear(ICE, 0.16));
+    let by = y - 2.0;
+    // The rings: dust in several shades, from the inner edge to the outer one.
+    let ring = |pn: &Panel, from: f32, to: f32| {
+        const DUST: [(f32, u32, f32); 7] = [
+            (0.70, 0x5fe0ff, 0.0),
+            (0.76, 0x5fe0ff, 0.80),
+            (0.83, 0x4a86d8, 0.45),
+            (0.86, 0x20305c, 0.25),
+            (0.90, 0xb48cff, 0.85),
+            (0.97, 0xd9c4ff, 0.95),
+            (1.00, 0xb48cff, 0.0),
+        ];
+        parts::weave(&pn.p, 41, DUST.len(), |k, j| {
+            let a = from + (to - from) * k as f32 / 40.0;
+            let (at, color, strength) = DUST[j];
+            // Nearer to us it is brighter.
+            let near = 0.62 + 0.38 * a.sin();
+            (pn.at(x + a.cos() * w * at * 1.12, by + a.sin() * w * at * 0.30), clear(rgb(color), strength * near))
+        });
+    };
+    let ball = r * 0.74;
+    light::corona(&pn.p, pn.at(x, by), ball, r * 0.8, clear(ICE, 0.22));
     ring(pn, PI, 2.0 * PI);
-    draw::disc(&pn.p, pn.at(x, y - 2.0), r * 0.74, |a, t| {
-        between(rgb(0x9fd6ff), rgb(0x2b3f8f), (0.5 + 0.5 * (a * 2.0 * PI + 0.6).sin() * t).clamp(0.0, 1.0))
+    draw::disc(&pn.p, pn.at(x, by), ball, |a, t| {
+        // The sun stands at the upper left; the edge shines a little through its air.
+        let toward = -((a - 0.64) * 2.0 * PI).cos() * t;
+        let day = between(rgb(0xbfe6ff), rgb(0x18235c), (0.42 + 0.62 * toward).clamp(0.0, 1.0));
+        between(day, ICE, 0.35 * t.powi(6))
     });
+    // The shadow of the rings on it.
+    let band: Vec<_> = (0..=20)
+        .map(|k| (k as f32 / 20.0 * 2.0 - 1.0) * ball * 0.96)
+        .map(|dx| {
+            let deep = (1.0 - (dx / (w * 1.0).max(ball)).powi(2)).max(0.0).sqrt();
+            (x + dx, by + deep * w * 0.27 + 4.5)
+        })
+        .filter(|q| (q.0 - x).hypot(q.1 - by) < ball - 1.5)
+        .collect();
+    if band.len() > 2 {
+        pn.path(&band, 4.0, Color32::from_black_alpha(70));
+    }
     ring(pn, 0.0, PI);
     parts::turn(pn, i, x, y, r * 1.3);
-    pn.text(x, y + 36.0, 11.5, Al::Mid, PALE, &format!("Width {}", pn.defs[i].text(pn.v(i), pn.defs)));
+    pn.text(x, y + 47.0, 13.0, Al::Mid, PALE, &format!("Width {}", pn.defs[i].text(pn.v(i), pn.defs)));
 }
 
 /// The strength of the stereo maker as a comet: the stronger, the longer its tail.
 fn comet(pn: &mut Panel, x: f32, y: f32, r: f32) {
     let i = MAKE as usize;
     let n = pn.norm(i);
-    draw::arc(&pn.p, pn.at(x, y), r, 0.375, 1.125, 3.0, rgb(0x24305c));
-    // The tail fades towards the start.
-    for k in 0..40 {
-        let (a, b) = (k as f32 / 40.0, (k + 1) as f32 / 40.0);
-        if n > 0.002 {
-            draw::arc(
-                &pn.p,
-                pn.at(x, y),
-                r,
-                0.375 + 0.75 * n * a,
-                0.375 + 0.75 * n * b,
-                1.0 + 6.0 * a,
-                clear(between(VIOLET, ICE, a), 0.15 + 0.85 * a),
-            );
+    light::halo(&pn.p, pn.at(x, y), r * 0.5, r * 0.8, Color32::from_black_alpha(90));
+    draw::arc(&pn.p, pn.at(x, y), r, 0.375, 1.125, 4.0, rgb(0x2a3768));
+    if n > 0.002 {
+        // The tail gets wider and brighter towards the head, with a mist around it.
+        for (wide, strength) in [(5.0, 0.30), (1.0, 1.0)] {
+            parts::weave(&pn.p, 41, 3, |k, j| {
+                let a = k as f32 / 40.0;
+                let c = parts::clock(0.375 + 0.75 * n * a);
+                let to = r + (j as f32 - 1.0) * (1.0 + 4.0 * a) * wide;
+                let edge = if j == 1 {
+                    1.0
+                } else if wide > 2.0 {
+                    0.0
+                } else {
+                    0.35
+                };
+                (pn.at(x + c.0 * to, y + c.1 * to), clear(between(VIOLET, ICE, a), strength * edge * (0.12 + 0.88 * a)))
+            });
         }
     }
     let c = parts::clock(0.375 + 0.75 * n);
-    pn.glow(x + c.0 * r, y + c.1 * r, 17.0, clear(ICE, 0.7));
-    pn.circle(x + c.0 * r, y + c.1 * r, 5.0, Color32::WHITE);
+    let head = pn.at(x + c.0 * r, y + c.1 * r);
+    light::corona(&pn.p, head, 6.0, 20.0, clear(ICE, 0.75));
+    pearl(pn, head, 7.0, rgb(0xeafaff));
     parts::turn(pn, i, x, y, r * 1.1);
-    pn.title(x, y - 1.0, 27.0, Al::Mid, PALE, &format!("{:.0}", pn.v(i) * 100.0));
-    pn.text(x, y + 20.0, 10.5, Al::Mid, pn.th.dim, "%");
+    pn.title(x, y - 1.0, 31.0, Al::Mid, PALE, &format!("{:.0}", pn.v(i) * 100.0));
+    pn.text(x, y + 22.0, 11.0, Al::Mid, pn.th.dim, "%");
     pn.text(x, y + r + 22.0, 12.0, Al::Mid, PALE, "Amount");
 }
 
@@ -214,28 +257,30 @@ fn stage(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
         let color = between(ICE, VIOLET, b as f32 / 3.0);
         let (top, tall) = (by + 11.0, row - 22.0);
         // A beam: bright along the middle, open towards the edges.
-        let beam = |half: f32, strength: f32| {
-            for s in [-1.0f32, 1.0] {
-                let (a, z) = (pn.at(mid, top), pn.at(mid + s * half.max(1.0), top + tall));
-                draw::across(
-                    &pn.p,
-                    Rect::from_two_pos(a, z),
-                    if s < 0.0 { clear(color, strength * 0.25) } else { clear(color, strength) },
-                    if s < 0.0 { clear(color, strength) } else { clear(color, strength * 0.25) },
-                );
-            }
+        let beam = |half: f32, strength: f32, core: f32| {
+            parts::weave(&pn.p, 17, 4, |k, j| {
+                let t = k as f32 / 8.0 - 1.0;
+                let c = between(color, Color32::WHITE, core * (-(t * 3.2).powi(2)).exp());
+                let there = strength * (0.10 + 0.90 * (-(t * 1.7).powi(2)).exp()) * [0.35, 1.0, 1.0, 0.35][j];
+                (pn.at(mid + t * half.max(1.0), top + tall * [0.0, 0.22, 0.78, 1.0][j]), clear(c, there))
+            });
         };
-        beam(full * now, if near { 0.55 } else { 0.40 });
+        beam(full * now, if near { 0.62 } else { 0.46 }, 0.0);
         // What is really there right now.
-        beam(full * now * share.sqrt(), 0.75);
+        beam(full * now * share.sqrt(), 0.95, 0.75);
         for s in [-1.0, 1.0] {
-            pn.fill(mid + s * full * own - 1.5, top - 2.0, 3.0, tall + 4.0, 1.5, if near { Color32::WHITE } else { color });
+            let wall = mid + s * full * own;
+            parts::weave(&pn.p, 5, 4, |k, j| {
+                let a = [0.0, 0.22, if near { 0.9 } else { 0.6 }, 0.22, 0.0][k] * [0.0, 1.0, 1.0, 0.0][j];
+                (pn.at(wall + (k as f32 - 2.0) * 5.0, top + tall * [-0.18, 0.2, 0.8, 1.18][j]), clear(color, a))
+            });
+            pn.fill(wall - 1.5, top - 2.0, 3.0, tall + 4.0, 1.5, if near { Color32::WHITE } else { shade(color, 0.35) });
             if kept < 0.98 {
                 pn.fill(mid + s * full * now * kept - 1.0, top, 2.0, tall, 0.0, ALARM);
             }
         }
         let text = ["Lows", "Low middle", "High middle", "Highs"][b];
-        pn.text(x + 12.0, by + row * 0.5, 10.5, Al::Left, PALE, text);
+        pn.text(x + 12.0, by + row * 0.5, 11.0, Al::Left, PALE, text);
         pn.text(
             x + w - 12.0,
             by + row * 0.5,
@@ -256,15 +301,24 @@ fn stage(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
             pn.line((x + 12.0, by), (mid - 36.0, by), 1.0, clear(PALE, 0.14));
             pn.line((mid + 36.0, by), (x + w - 12.0, by), 1.0, clear(PALE, 0.14));
             pn.fill(mid - 34.0, by - 8.0, 68.0, 16.0, 8.0, if near { rgb(0x2f3f7d) } else { rgb(0x1a2450) });
-            pn.text(mid, by, 10.0, Al::Mid, if near { Color32::WHITE } else { PALE }, &pn.defs[e].text(pn.v(e), pn.defs));
+            pn.text(mid, by, 11.0, Al::Mid, if near { Color32::WHITE } else { PALE }, &pn.defs[e].text(pn.v(e), pn.defs));
         }
     }
 }
 
 fn radar(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     use std::f32::consts::{FRAC_PI_4, PI};
-    pn.fill(x, y, w, h, 10.0, rgb(0x040716));
+    light::shadow(&pn.p, pn.rect(x, y, w, h), 10.0, 9.0, 0.55);
+    space(pn, x, y, w, h, (0.5, 0.56), rgb(0x16245c));
     let (cx, cy, r) = (x + w / 2.0, y + 212.0, 178.0);
+    // Beyond left and right the two sides work against each other.
+    for s in [-1.0f32, 1.0] {
+        parts::weave(&pn.p, 13, 3, |k, j| {
+            let a = s * (FRAC_PI_4 + FRAC_PI_4 * k as f32 / 12.0);
+            let len = r * [0.15, 0.7, 1.0][j];
+            (pn.at(cx + a.sin() * len, cy - a.cos() * len), clear(ALARM, [0.0, 0.05, 0.13][j] * k as f32 / 12.0))
+        });
+    }
     // Rings, and rays for left, middle and right.
     for k in 1..=4 {
         let rr = r * k as f32 / 4.0;
@@ -277,41 +331,59 @@ fn radar(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     }
     for (turn, name) in [(-FRAC_PI_4, "L"), (0.0, "M"), (FRAC_PI_4, "R")] {
         let q = ray(turn);
-        pn.text(cx + (q.0 - cx) * 1.06, cy + (q.1 - cy) * 1.06, 10.5, Al::Mid, clear(PALE, 0.8), name);
+        pn.text(cx + (q.0 - cx) * 1.06, cy + (q.1 - cy) * 1.06, 12.0, Al::Mid, PALE, name);
     }
     pn.line((cx - r, cy), (cx + r, cy), 1.0, clear(ICE, 0.30));
     // The beam of the radar goes round for the looks of it.
     let sweep = (pn.time as f32 * 0.35).fract() * 2.0 - 0.5;
-    for k in 0..26 {
-        let a = sweep - 0.5 - k as f32 * 0.012;
-        let (a, b) = (a * PI, (a - 0.013) * PI);
-        if a.abs() < PI * 0.5 && b.abs() < PI * 0.5 {
-            pn.shape(&[(cx, cy), ray(a), ray(b)], clear(ICE, 0.13 * (1.0 - k as f32 / 26.0)));
-        }
-    }
+    parts::weave(&pn.p, 13, 2, |k, j| {
+        let a = ((sweep - 0.5 - k as f32 * 0.026) * PI).clamp(-PI * 0.5, PI * 0.5);
+        let q = if j == 0 { (cx, cy) } else { ray(a) };
+        (pn.at(q.0, q.1), clear(ICE, 0.12 * (1.0 - k as f32 / 12.0)))
+    });
     // How loud it is in every direction.
     let loudest = (0..RAYS).map(|k| pn.probe(AT_RAY + k)).fold(1e-5f32, f32::max);
     let top = pn.falling("loudest", loudest);
-    let mut shape = vec![(cx, cy)];
-    let mut line = Vec::new();
-    for k in 0..RAYS {
-        let near = |i: i32| pn.probe(AT_RAY + (k as i32 + i).clamp(0, RAYS as i32 - 1) as usize);
-        let e = 0.25 * near(-1) + 0.5 * near(0) + 0.25 * near(1);
-        let len = (1.0 + to_db((e / top).max(1e-6)) * 0.5 / 26.0).clamp(0.0, 1.0) * r * 0.97;
-        let a = ((k as f32 + 0.5) / RAYS as f32 - 0.5) * PI;
-        let q = (cx + a.sin() * len, cy - a.cos() * len);
-        shape.push(q);
-        line.push(q);
-    }
-    for k in 0..line.len() - 1 {
-        // A sliver without any area would be drawn as a line through the whole window.
-        let area = (line[k].0 - cx) * (line[k + 1].1 - cy) - (line[k + 1].0 - cx) * (line[k].1 - cy);
-        if area.abs() < 6.0 {
-            continue;
-        }
-        pn.shape(&[(cx, cy), line[k], line[k + 1]], clear(VIOLET, 0.20));
-    }
-    pn.path(&line, 1.5, clear(VIOLET, 0.9));
+    let lens: Vec<f32> = (0..RAYS)
+        .map(|k| {
+            let near = |i: i32| pn.probe(AT_RAY + (k as i32 + i).clamp(0, RAYS as i32 - 1) as usize);
+            let e = 0.25 * near(-1) + 0.5 * near(0) + 0.25 * near(1);
+            (1.0 + to_db((e / top).max(1e-6)) * 0.5 / 26.0).clamp(0.0, 1.0) * r * 0.97
+        })
+        .collect();
+    // Twice as many directions as were measured, so that the edge is round.
+    let many = 2 * RAYS - 1;
+    let way = |k: usize| {
+        let a = ((k as f32 * 0.5 + 0.5) / RAYS as f32 - 0.5) * PI;
+        let len = if k % 2 == 0 {
+            lens[k / 2]
+        } else {
+            let l = |i: i32| lens[(k as i32 / 2 + i).clamp(0, RAYS as i32 - 1) as usize];
+            ((9.0 * (l(0) + l(1)) - l(-1) - l(2)) / 16.0).max(0.0)
+        };
+        (a, len)
+    };
+    let hue = |a: f32| {
+        let side = a.abs() / FRAC_PI_4;
+        if side < 1.0 { between(ICE, VIOLET, side) } else { between(VIOLET, ALARM, (side - 1.0) * 2.0) }
+    };
+    // A nebula: bright near its edge and at its source, with a mist around it.
+    const CLOUD: [(f32, f32, f32); 6] =
+        [(0.0, 0.0, 0.80), (0.35, 0.0, 0.42), (0.78, 0.0, 0.36), (1.0, 0.0, 0.74), (1.0, 7.0, 0.30), (1.0, 38.0, 0.0)];
+    let awake = ((to_db(top) + 100.0) / 40.0).clamp(0.0, 1.0);
+    parts::weave(&pn.p, many, CLOUD.len(), |k, j| {
+        let (a, len) = way(k);
+        let (part, more, strength) = CLOUD[j];
+        let out = (len * part + more * (len / 40.0).min(1.0)).min(r);
+        (pn.at(cx + a.sin() * out, cy - a.cos() * out), clear(hue(a), strength * awake * (len / 24.0).min(1.0)))
+    });
+    let line: Vec<_> = (0..many)
+        .map(|k| {
+            let (a, len) = way(k);
+            (cx + a.sin() * len, cy - a.cos() * len)
+        })
+        .collect();
+    pn.path(&line, 1.6, rgb(0xd6c6ff));
     // The sound itself, sample by sample.
     let next = pn.probe(AT_NEXT) as usize;
     let mut most = 0.05f32;
@@ -329,20 +401,39 @@ fn radar(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
         if u * u + v * v > 9.0 && u.hypot(v) <= r * 1.42 {
             let age = k as f32 / DOTS as f32;
             let short = (r / u.hypot(v)).min(1.0);
-            pn.circle(cx + u * short, cy - v * short, 0.9 + 0.7 * age, clear(ICE, 0.15 + 0.75 * age));
+            let young = age.powi(6);
+            let c = between(hue((u / v.max(0.01)).atan()), Color32::WHITE, 0.35 + 0.65 * young);
+            pn.circle(cx + u * short, cy - v * short, 0.8 + 0.6 * age + 0.7 * young, clear(c, 0.12 + 0.88 * age * age));
         }
     }
-    // Does it survive in mono?
+    // The horizon it rises from, lit by it.
     let same = pn.probe(AT_NOW);
+    let lit = ((to_db(most) + 42.0) / 36.0).clamp(0.0, 1.0);
+    let air = between(ICE, ALARM, (0.3 - 1.5 * same).clamp(0.0, 1.0));
+    const DEPTH: [(f32, f32); 6] = [(-9.0, 0.0), (-1.5, 0.35), (0.0, 1.0), (2.5, 0.40), (12.0, 0.10), (40.0, 0.0)];
+    let ground = |k: usize| {
+        let dx = (k as f32 / 32.0 - 0.5) * (w - 2.0);
+        (cx + dx, cy + dx * dx / 1900.0, (-(dx / (60.0 + 90.0 * lit)).powi(2)).exp())
+    };
+    parts::weave(&pn.p, 33, 3, |k, j| {
+        let (gx, gy, _) = ground(k);
+        (pn.at(gx, [gy, gy + 14.0, y + 262.0][j]), clear(rgb(0x060a1c), [1.0, 1.0, 0.0][j]))
+    });
+    parts::weave(&pn.p, 33, DEPTH.len(), |k, j| {
+        let (gx, gy, near) = ground(k);
+        let (down, strength) = DEPTH[j];
+        (pn.at(gx, gy + down), clear(between(air, Color32::WHITE, 0.5 * near * lit), strength * (0.30 + 0.70 * near * (0.25 + 0.75 * lit))))
+    });
+    // Does it survive in mono?
     let (bx, by, bw) = (x + 24.0, y + 254.0, w - 48.0);
     pn.fill(bx, by, bw, 10.0, 5.0, rgb(0x141c3c));
     draw::across(&pn.p, pn.rect(bx + 5.0, by, bw * 0.5 - 5.0, 10.0), clear(ALARM, 0.55), clear(ALARM, 0.05));
     draw::across(&pn.p, pn.rect(bx + bw * 0.5, by, bw * 0.5 - 5.0, 10.0), clear(ICE, 0.05), clear(ICE, 0.45));
     let mx = bx + 5.0 + (bw - 10.0) * (0.5 + 0.5 * same.clamp(-1.0, 1.0));
     pn.glow(mx, by + 5.0, 16.0, clear(if same < 0.0 { ALARM } else { ICE }, 0.8));
-    pn.fill(mx - 2.0, by - 3.0, 4.0, 16.0, 2.0, Color32::WHITE);
+    pearl(pn, pn.at(mx, by + 5.0), 8.0, if same < 0.0 { rgb(0xffc4ce) } else { rgb(0xd8f7ff) });
     for (t, text, al) in [(0.0, "-1  out of phase", Al::Left), (0.5, "0", Al::Mid), (1.0, "the same  +1", Al::Right)] {
-        pn.text(bx + bw * t, by + 23.0, 10.0, al, pn.th.dim, text);
+        pn.text(bx + bw * t, by + 24.0, 11.0, al, pn.th.dim, text);
     }
     let loss = pn.probe(AT_NOW + 1);
     let word = if loss > -1.0 {
@@ -377,20 +468,36 @@ fn head(pn: &mut Panel, x: f32, y: f32, r: f32) {
     }
     let a = pan * FRAC_PI_2;
     let (sx, sy) = (x + a.sin() * r, y - a.cos() * r);
-    // Waves on their way to both ears.
+    // Its light falls on the head, and reaches both ears.
     let by_head = pn.pick_of(PAN_KIND) == 2;
+    let (dx, dy) = (x - sx, y - 2.0 - sy);
+    let far = dx.hypot(dy).max(1.0);
+    let (ux, uy) = (-dy / far, dx / far);
+    parts::weave(&pn.p, 9, 2, |k, j| {
+        let t = k as f32 / 4.0 - 1.0;
+        let q = if j == 0 { (sx, sy) } else { (x + ux * t * 30.0, y - 2.0 + uy * t * 30.0) };
+        (pn.at(q.0, q.1), clear(VIOLET, [0.50, 0.10][j] * (1.0 - t * t)))
+    });
     for s in [-1.0f32, 1.0] {
-        let ear = (x + s * 21.0, y - 2.0);
+        let ear = (x + s * 23.0, y - 2.0);
         let near = 0.5 + 0.5 * s * pan;
-        pn.line((sx, sy), ear, 1.0 + 1.5 * near, clear(ICE, if by_head { 0.15 + 0.55 * near } else { 0.12 }));
+        pn.line((sx, sy), ear, 1.0 + 1.5 * near, clear(ICE, if by_head { 0.20 + 0.60 * near } else { 0.16 }));
     }
-    draw::disc(&pn.p, pn.at(x, y - 2.0), 19.0, |t, k| between(rgb(0x3a4c92), rgb(0x1b2554), k * (0.5 + 0.5 * (t * 2.0 * PI).sin())));
-    pn.shape(&[(x - 5.0, y - 19.0), (x, y - 27.0), (x + 5.0, y - 19.0)], rgb(0x3a4c92));
+    let skull = pn.at(x, y - 2.0);
+    light::shadow_round(&pn.p, skull, 20.0, 9.0, 0.6);
+    pn.shape(&[(x - 6.0, y - 20.0), (x, y - 29.0), (x + 6.0, y - 20.0)], rgb(0x5a6fc4));
     for s in [-1.0, 1.0] {
-        pn.fill(x + s * 20.0 - 2.5, y - 8.0, 5.0, 12.0, 2.5, rgb(0x5468b8));
+        let near = 0.5 + 0.5 * s * pan;
+        pn.fill(x + s * 21.5 - 3.0, y - 9.0, 6.0, 14.0, 3.0, between(rgb(0x3c4c94), ICE, 0.75 * near));
     }
-    pn.glow(sx, sy, 24.0, clear(VIOLET, 0.7));
-    pn.circle(sx, sy, 6.5, Color32::WHITE);
+    let lamp = (sx - x).atan2(y - sy);
+    draw::disc(&pn.p, skull, 21.0, |t, k| {
+        // The half that looks towards the sound is bright.
+        let toward = ((t * 2.0 * PI + FRAC_PI_2) - lamp).cos() * k;
+        between(rgb(0x18204c), rgb(0x8ea2f0), (0.36 + 0.60 * toward).clamp(0.0, 1.0))
+    });
+    light::corona(&pn.p, pn.at(sx, sy), 7.0, 24.0, clear(VIOLET, 0.8));
+    pearl(pn, pn.at(sx, sy), 9.0, rgb(0xf3ecff));
     let hit = pn.touch("around", pn.rect(x - r - 14.0, y - r - 14.0, 2.0 * r + 28.0, r + 34.0), Sense::click_and_drag());
     if (hit.dragged() || hit.clicked()) && !hit.double_clicked() {
         if let Some(q) = hit.interact_pointer_pos() {
@@ -419,21 +526,29 @@ fn head(pn: &mut Panel, x: f32, y: f32, r: f32) {
             p => format!("{p} % right"),
         },
     );
-    pn.text(744.0, 31.0, 10.5, Al::Left, pn.th.dim, "Place");
+    name(pn, 744.0, 31.0, "Place");
 }
 
 fn curves(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
-    pn.fill(x, y, w, h, 10.0, rgb(0x040716));
+    light::shadow(&pn.p, pn.rect(x, y, w, h), 10.0, 9.0, 0.55);
+    space(pn, x, y, w, h, (0.5, 0.52), rgb(0x111b48));
     let (top, tall) = (y + 28.0, h - 50.0);
     let fx = |f: f32| x + 12.0 + (w - 24.0) * ((f / 20.0).ln() / 1000f32.ln()).clamp(0.0, 1.0);
     let gy = |db: f32| top + tall * (0.5 - db / 40.0);
     for db in [-12.0, 0.0, 12.0] {
         pn.line((x + 12.0, gy(db)), (x + w - 12.0, gy(db)), 1.0, clear(ICE, if db == 0.0 { 0.28 } else { 0.09 }));
-        pn.text(x + w - 12.0, gy(db) - 7.0, 9.0, Al::Right, clear(PALE, 0.4), &format!("{db:+.0}"));
+        pn.text(
+            x + w - 12.0,
+            gy(db) - 9.0,
+            11.0,
+            Al::Right,
+            clear(PALE, 0.62),
+            &if db == 0.0 { "0 dB".to_owned() } else { format!("{db:+.0}") },
+        );
     }
     for (f, name) in [(50.0, "50"), (200.0, "200"), (1000.0, "1k"), (5000.0, "5k"), (15_000.0, "15k")] {
         pn.line((fx(f), top), (fx(f), top + tall), 1.0, clear(ICE, 0.07));
-        pn.text(fx(f), y + h - 11.0, 9.5, Al::Mid, clear(PALE, 0.5), name);
+        pn.text(fx(f), y + h - 11.0, 11.0, Al::Mid, clear(PALE, 0.62), name);
     }
     let mut about = None;
     for which in 0..2 {
@@ -447,7 +562,14 @@ fn curves(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
                 (fx(f), gy((gain as f32).clamp(-19.5, 19.5)))
             })
             .collect();
-        pn.path(&line, 1.8, color);
+        // What it adds or takes away as light between the curve and 0 dB.
+        parts::weave(&pn.p, line.len(), 3, |k, j| {
+            let (lx, ly) = line[k];
+            let far = ((ly - gy(0.0)).abs() / 14.0).min(1.0);
+            (pn.at(lx, ly + (gy(0.0) - ly) * [0.0, 0.4, 1.0][j]), clear(color, far * [0.46, 0.20, 0.04][j]))
+        });
+        let thread: Vec<_> = line.iter().step_by(2).map(|q| pn.at(q.0, q.1)).collect();
+        light::neon(&pn.p, &thread, 1.6, 10.0, color);
         let knobs =
             [[(M_LOW, M_LOW_F), (M_BELL, M_BELL_F), (M_HIGH, M_HIGH_F)], [(S_LOW, S_LOW_F), (S_BELL, S_BELL_F), (S_HIGH, S_HIGH_F)]][which];
         for (k, (g, f)) in knobs.into_iter().enumerate() {
@@ -473,8 +595,8 @@ fn curves(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
             if near {
                 about = Some((which, k, g, f));
             }
-            pn.glow(px, py, if near { 20.0 } else { 13.0 }, clear(color, 0.7));
-            star(pn, px, py, if near { 8.0 } else { 6.0 }, if near { Color32::WHITE } else { color });
+            pn.glow(px, py, if near { 24.0 } else { 17.0 }, clear(color, 0.75));
+            star(pn, px, py, if near { 10.0 } else { 8.0 }, if near { Color32::WHITE } else { color });
         }
     }
     match about {
@@ -494,11 +616,19 @@ fn curves(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
             pn.text(x + 31.0, y + 15.0, 11.0, Al::Left, PALE, "Middle");
             star(pn, x + 92.0, y + 15.0, 5.0, VIOLET);
             pn.text(x + 103.0, y + 15.0, 11.0, Al::Left, PALE, "Sides");
-            pn.text(x + w - 14.0, y + 15.0, 10.5, Al::Right, pn.th.dim, "Drag the stars");
+            pn.text(x + w - 14.0, y + 15.0, 11.0, Al::Right, pn.th.dim, "Drag the stars");
         }
     }
     pn.frame(x, y, w, h, 10.0, 1.0, clear(ICE, 0.16));
-    let _ = DEEP;
+}
+
+/// A small lamp: white where the light is, coloured at its edge, never grey.
+fn pearl(pn: &Panel, at: Pos2, r: f32, color: Color32) {
+    light::shadow_round(&pn.p, at, r, r * 0.8, 0.5);
+    draw::disc(&pn.p, at, r, |a, t| {
+        let toward = -((a - 0.64) * std::f32::consts::TAU).cos() * t;
+        between(Color32::WHITE, shade(color, -0.22), (0.30 + 0.75 * toward).clamp(0.0, 1.0))
+    });
 }
 
 /// A star with four points.
