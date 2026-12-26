@@ -26,6 +26,9 @@ wright-polish = { workspace = true, optional = true }
 wright-voice = { workspace = true, optional = true }
 wright-space = { workspace = true, optional = true }
 wright-rhythm = { workspace = true, optional = true }
+wright-moves = { workspace = true, optional = true }
+wright-voices = { workspace = true, optional = true }
+wright-haze = { workspace = true, optional = true }
 cpal = "0.18.2"
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "glow", "wayland", "x11"] }
 hound = "3.5.1"
@@ -43,7 +46,7 @@ wright-wasapi = { path = "../wasapi" }
 png = "0.18.1"
 
 [features]
-default = ["keys", "drums", "plucked", "bows", "synths", "mix", "polish", "voice", "space", "rhythm"]
+default = ["keys", "drums", "plucked", "bows", "synths", "mix", "polish", "voice", "space", "rhythm", "moves", "voices", "haze"]
 keys = ["dep:wright-keys"]
 drums = ["dep:wright-drums"]
 plucked = ["dep:wright-plucked"]
@@ -54,6 +57,9 @@ polish = ["dep:wright-polish"]
 voice = ["dep:wright-voice"]
 space = ["dep:wright-space"]
 rhythm = ["dep:wright-rhythm"]
+moves = ["dep:wright-moves"]
+voices = ["dep:wright-voices"]
+haze = ["dep:wright-haze"]
 # Draws the screens into files without opening a window, see `--pictures`.
 pictures = ["wright-core/pictures"]
 

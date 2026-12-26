@@ -75,6 +75,9 @@ suite! {
     Phasewright "phasewright" = wright_rhythm::phase::SPEC,
     Glitchwright "glitchwright" = wright_rhythm::glitch::SPEC,
     Gatewright "gatewright" = wright_rhythm::gate::SPEC,
+    Risewright "risewright" = wright_moves::rise::SPEC,
+    Chantwright "chantwright" = wright_voices::chant::SPEC,
+    Hazewright "hazewright" = wright_haze::mist::SPEC,
 }
 
 #[cfg(test)]
