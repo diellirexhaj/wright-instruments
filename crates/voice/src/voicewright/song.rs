@@ -277,7 +277,7 @@ fn roll(pn: &mut Panel, track: &Track, all: &mut Vec<Note>, now: &mut Vec<usize>
             pn.line((x, Y + if bar { 0.0 } else { RULER - 6.0 }), (x, Y + H), 1.0, clear(STEEL, if bar { 0.22 } else { 0.08 }));
         }
         if bar && x > X + 30.0 {
-            pn.text(x + 5.0, Y + RULER / 2.0, 10.0, Al::Left, STEEL, &format!("{}", b / 4 + 1));
+            pn.text(x + 5.0, Y + RULER / 2.0, 11.0, Al::Left, STEEL, &format!("{}", b / 4 + 1));
         }
         b += every;
     }
@@ -372,7 +372,7 @@ fn blob(pn: &Panel, track: &Track, n: &Note, view: &View, on: bool) {
     if x1 - x0 > 30.0 && row > 8.0 {
         let off = (n.sung - target) * 100.0;
         let text = if n.mute { "muted".into() } else { format!("{} {off:+.0}", called(target)) };
-        pn.text(x0 + 4.0, y - row.clamp(9.0, 34.0) * 0.75 - 5.0, 9.5, Al::Left, clear(color, 0.95), &text);
+        pn.text(x0 + 4.0, y - row.clamp(9.0, 34.0) * 0.75 - 5.0, 11.0, Al::Left, clear(color, 0.95), &text);
     }
 }
 

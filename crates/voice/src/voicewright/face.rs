@@ -1,4 +1,6 @@
-//! The window of Voicewright: black glass in a chrome frame, with the voice as a line of light.
+//! The window of Voicewright: black glass in a chrome frame. The notes are lanes that begin at a
+//! keyboard and lead into the distance; the voice runs away from the keys as a curtain of light,
+//! and what was corrected is the pink ground between it and the grey line that was sung.
 
 use super::P::*;
 use super::track::{self, LIVE};
@@ -6,6 +8,7 @@ use super::{PATH, seen, song};
 use crate::kit::{black, called, shine};
 use crate::scales::belongs;
 use wright_core::NOTES;
+use wright_core::face::light::{Camera, Scene, p3};
 use wright_core::face::*;
 
 pub const CYAN: Color32 = rgb(0x35e0ff);
@@ -51,9 +54,9 @@ pub fn bezel(pn: &Panel, x: f32, y: f32, w: f32, h: f32) {
 
 /// A black plate with a bright upper edge.
 fn plate(pn: &Panel, x: f32, y: f32, w: f32, h: f32, name: &str) {
-    pn.grad(x, y, w, h, 7.0, rgb(0x1d2026), rgb(0x101216));
-    pn.frame(x, y, w, h, 7.0, 1.0, rgb(0x2c313a));
-    pn.fill(x + 7.0, y, w - 14.0, 1.0, 0.0, clear(Color32::WHITE, 0.25));
+    let r = pn.rect(x, y, w, h);
+    light::shadow(&pn.p, r, 8.0, 7.0, 0.55);
+    light::lit_box(&pn.p, r, 8.0, rgb(0x191c22), 0.07);
     if !name.is_empty() {
         pn.title(x + 14.0, y + 17.0, 13.5, Al::Left, rgb(0xd5dbe4), name);
     }
@@ -114,7 +117,7 @@ pub fn lanes(pn: &Panel, x: f32, y: f32, w: f32, h: f32, low: f32, high: f32) ->
             pn.text(
                 x + 39.0,
                 place(k as f32),
-                (step * 0.72).clamp(8.0, 10.5),
+                (step * 0.72).clamp(8.0, 11.0),
                 Al::Right,
                 if held { rgb(0x001018) } else { rgb(0x3a4048) },
                 &called(k as f32),
@@ -123,6 +126,12 @@ pub fn lanes(pn: &Panel, x: f32, y: f32, w: f32, h: f32, low: f32, high: f32) ->
     }
     place
 }
+
+/// Semitones that the front edge of the runway is wide, and units into the distance for a second.
+const ACROSS: f32 = 20.0;
+const RUN: f32 = 4.0;
+/// Moments that are shown, 100 of them are a second.
+const PAST: usize = 640;
 
 fn stage(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     bezel(pn, x, y, w, h);
@@ -145,69 +154,181 @@ fn stage(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
         centre += (wanted - centre) * 0.06;
     }
     pn.set_num("centre", centre);
-    let (low, high) = (centre - 10.0, centre + 10.0);
+
+    let field = pn.rect(x, y, w, h);
     let whole = pn.p.clone();
-    pn.p = whole.with_clip_rect(pn.rect(x, y, w, h));
-    let place = lanes(pn, x, y, w, h, low, high);
-    let right = x + w - 70.0;
-    let step = (right - x - 44.0) / 640.0;
-    for s in 1..7 {
-        let gx = right - s as f32 * 100.0 * step;
-        pn.line((gx, y), (gx, y + h), 1.0, clear(STEEL, 0.07));
-        pn.text(gx + 4.0, y + h - 9.0, 9.0, Al::Left, clear(STEEL, 0.4), &format!("-{s} s"));
-    }
-    for (which, color) in [(0, clear(STEEL, 0.75)), (1, CYAN)] {
-        let mut part: Vec<(f32, f32)> = Vec::new();
-        // What lasted only for a moment was a breath and no note.
-        let flush = |pn: &Panel, part: &[(f32, f32)]| {
-            if part.len() < 7 {
-                return;
-            }
-            if which == 0 { pn.path(part, 1.3, color) } else { shine(pn, part, 2.0, color) }
+    pn.p = whole.with_clip_rect(field.intersect(whole.clip_rect()));
+    // The front edge is now. There a semitone is as wide as on the keys, so a few cents are seen.
+    let sway = pn.sway(field);
+    let cam = Camera::new(pn.at(x + w / 2.0, y + h - 76.0), w / ACROSS).turn(0.022 * sway.x, 0.42 - 0.025 * sway.y).away(13.0);
+    let end = -(PAST as f32) / 100.0 * RUN;
+    let at = |note: f32, ago: f32, up: f32| p3(note - centre, up, -ago / 100.0 * RUN);
+    let night = rgb(0x04060a);
+
+    // The lanes, and rails of light where the voice may go.
+    let mut floor = Scene::new(cam);
+    let mut rails = Scene::new(cam);
+    for k in (centre - 30.0) as i32..=(centre + 30.0) as i32 {
+        let left = k as f32 - centre;
+        let aim = aimed(pn, k);
+        let held = pn.shared.is_held(k.clamp(0, 127) as u8);
+        let lane = match aim {
+            _ if held => rgb(0x0f5366),
+            1 => rgb(if black(k) { 0x10283a } else { 0x16354a }),
+            2 => rgb(0x3d1a33),
+            _ => rgb(0x080b11),
         };
-        for ago in 0..=640usize {
-            let q = track.live(ago);
-            let note = if which == 0 { q.0.note } else { q.1.note };
-            let at = (right - ago as f32 * step, place(note));
-            let far = part.last().is_some_and(|l| (l.1 - at.1).abs() > 60.0);
-            if note <= 0.0 || far {
-                flush(pn, &part);
-                part.clear();
-            }
-            if note > 0.0 {
-                part.push(at);
-            }
-        }
-        flush(pn, &part);
-    }
-    pn.line((right, y), (right, y + h), 1.0, clear(CYAN, 0.35));
-    let (sung, out, goal) = (pn.probe(seen::SUNG), pn.probe(seen::OUT), pn.probe(seen::GOAL));
-    if sung > 0.0 {
-        if goal > 0.0 {
-            let gy = place(goal);
-            pn.fill(right + 1.0, gy - 7.0, 60.0, 14.0, 2.0, clear(CYAN, 0.14));
-            pn.text(right + 54.0, gy, 11.0, Al::Right, CYAN, &called(goal));
-        }
-        pn.glow(right, place(out), 22.0, clear(CYAN, 0.6));
-        pn.circle(right, place(out), 4.0, Color32::WHITE);
-        pn.ring(right, place(sung), 4.5, 1.4, STEEL);
-    } else if count == 0.0 {
-        pn.title(x + w / 2.0, y + h / 2.0 - 12.0, 20.0, Al::Mid, STEEL, "Sing something");
-        pn.text(
-            x + w / 2.0,
-            y + h / 2.0 + 14.0,
-            12.0,
-            Al::Mid,
-            clear(STEEL, 0.6),
-            "The grey line is what comes in, the bright one what goes out.",
+        let far = between(lane, night, 0.82);
+        floor.plain(
+            [p3(left - 0.48, 0.0, 0.0), p3(left + 0.48, 0.0, 0.0), p3(left + 0.48, 0.0, end), p3(left - 0.48, 0.0, end)],
+            [lane, lane, far, far],
         );
+        if aim == 1 {
+            let home = (k - pn.pick_of(KEY) as i32).rem_euclid(12) == 0;
+            let (near, wide) = if home { (0.95, 0.055) } else { (0.45, 0.03) };
+            let (a, b) = (clear(CYAN, near), clear(CYAN, 0.06));
+            rails.plain(
+                [p3(left - wide, 0.0, 0.0), p3(left + wide, 0.0, 0.0), p3(left + wide, 0.0, end), p3(left - wide, 0.0, end)],
+                [a, a, b, b],
+            );
+        }
     }
+    floor.show(&pn.p);
+    rails.show(&pn.p);
+    for s in 1..6 {
+        let (a, _) = cam.see(p3(-28.0, 0.0, -RUN * s as f32));
+        let ly = a.y - pn.origin.y;
+        pn.line((x, ly), (x + w, ly), 1.0, clear(STEEL, 0.16));
+        if s < 5 {
+            pn.fill(x + w - 56.0, ly - 15.0, 52.0, 16.0, 4.0, clear(night, 0.75));
+            pn.text(x + w - 10.0, ly - 7.0, 11.0, Al::Right, rgb(0x97a0ad), &format!("{s} s ago"));
+        }
+    }
+
+    // The voice. What lasted only for a moment was a breath and no note.
+    let moments = || (0..120).step_by(2).chain((120..PAST).step_by(5));
+    let mut parts: Vec<Vec<(f32, f32, f32)>> = vec![Vec::new()];
+    for ago in moments() {
+        let (sung, out) = track.live(ago);
+        let part = parts.last_mut().expect("there is one");
+        let torn = part.last().is_some_and(|l| (l.2 - out.note).abs() > 4.0);
+        if (out.note <= 0.0 || sung.note <= 0.0 || torn) && !part.is_empty() {
+            parts.push(Vec::new());
+        }
+        if out.note > 0.0 && sung.note > 0.0 {
+            parts.last_mut().expect("there is one").push((ago as f32, sung.note, out.note));
+        }
+    }
+    parts.retain(|part| part.len() > 2 && part[part.len() - 1].0 - part[0].0 > 7.0);
+    let fade = |ago: f32| 1.0 - 0.8 * ago / PAST as f32;
+    for part in &parts {
+        let mut ground = Scene::new(cam);
+        let mut curtain = Scene::new(cam);
+        for q in part.windows(2) {
+            let ((a, s0, o0), (b, s1, o1)) = (q[0], q[1]);
+            let (near, far) = (clear(PINK, 0.90 * fade(a)), clear(PINK, 0.90 * fade(b)));
+            ground.plain([at(s0, a, 0.0), at(o0, a, 0.0), at(o1, b, 0.0), at(s1, b, 0.0)], [near, near, far, far]);
+            let (near, far, none) = (clear(CYAN, 0.34 * fade(a)), clear(CYAN, 0.34 * fade(b)), Color32::TRANSPARENT);
+            curtain.plain([at(o0, a, 0.0), at(o1, b, 0.0), at(o1, b, 1.15), at(o0, a, 1.15)], [near, far, none, none]);
+        }
+        ground.path(&part.iter().map(|q| at(q.1, q.0, 0.0)).collect::<Vec<_>>(), 1.8, rgb(0xd5dbe4));
+        ground.show(&pn.p);
+        curtain.show(&pn.p);
+        let line: Vec<_> = part.iter().map(|q| cam.see(at(q.2, q.0, 0.0)).0).collect();
+        light::neon(&pn.p, &line, 2.6, 11.0, CYAN);
+    }
+
+    let (sung, out, goal) = (pn.probe(seen::SUNG), pn.probe(seen::OUT), pn.probe(seen::GOAL));
+    let goal = if sung > 0.0 && goal > 0.0 { goal.round() as i32 } else { -1 };
+    piano(pn, cam, centre, goal);
+    if sung > 0.0 {
+        let (here, there) = (cam.see(at(out, 0.0, 0.0)).0, cam.see(at(sung, 0.0, 0.0)).0);
+        light::halo(&pn.p, here, 6.0, 34.0, clear(CYAN, 0.50));
+        light::ball(&pn.p, here, 8.0, rgb(0xe9fbff), 1.0);
+        pn.p.circle_stroke(there, 6.0, egui::Stroke::new(2.0, rgb(0xe3e8ee)));
+        // How far the voice was moved, beside it.
+        let ct = (out - sung) * 100.0;
+        if ct.abs() >= 1.0 {
+            let side = if out >= sung { 1.0 } else { -1.0 };
+            let tag = here - pn.origin + vec2(side * 24.0, -21.0);
+            let from = if side > 0.0 { tag.x } else { tag.x - 50.0 };
+            light::haze(&pn.p, pn.rect(from, tag.y - 9.0, 50.0, 18.0), 8.0, 12.0, clear(night, 0.80));
+            pn.title(tag.x, tag.y, 17.0, if side > 0.0 { Al::Left } else { Al::Right }, rgb(0xffa3cf), &format!("{ct:+.0} ct"));
+        }
+    } else if count == 0.0 {
+        let (cx, cy) = (x + w / 2.0, y + 92.0);
+        light::haze(&pn.p, pn.rect(cx - 200.0, cy - 26.0, 400.0, 56.0), 20.0, 46.0, clear(night, 0.86));
+        pn.title(cx, cy - 10.0, 26.0, Al::Mid, rgb(0xeaf0f6), "Sing something");
+        pn.text(cx, cy + 18.0, 12.5, Al::Mid, rgb(0xaeb6c2), "Your voice runs along the lanes. Pink is what gets corrected.");
+    }
+    // What the colours mean.
+    pn.fill(x + 12.0, y + 10.0, 262.0, 22.0, 6.0, clear(night, 0.86));
+    for (dx, color, name) in [(10.0, rgb(0xd5dbe4), "sung"), (72.0, CYAN, "corrected"), (164.0, rgb(0xff86bf), "moved by")] {
+        pn.fill(x + 12.0 + dx, y + 19.5, 15.0, 3.0, 1.5, color);
+        pn.text(x + 33.0 + dx, y + 21.0, 11.5, Al::Left, color, name);
+    }
+    light::gloss(&pn.p, field, 6.0, 0.05);
+    light::inner_shadow(&pn.p, field, 6.0, 14.0, 0.7);
     pn.p = whole;
-    pn.fill(x + 56.0, y + 10.0, 150.0, 18.0, 4.0, clear(rgb(0x05070c), 0.8));
-    pn.line((x + 62.0, y + 19.0), (x + 78.0, y + 19.0), 1.4, STEEL);
-    pn.text(x + 84.0, y + 19.0, 10.5, Al::Left, STEEL, "sung");
-    pn.line((x + 120.0, y + 19.0), (x + 136.0, y + 19.0), 2.0, CYAN);
-    pn.text(x + 142.0, y + 19.0, 10.5, Al::Left, CYAN, "corrected");
+}
+
+/// The keys at the front edge of the runway, each as wide as its lane. The one that the voice is
+/// pulled to goes down and lights up.
+fn piano(pn: &mut Panel, cam: Camera, centre: f32, goal: i32) {
+    let (low, high) = ((centre - ACROSS / 2.0 - 1.5) as i32, (centre + ACROSS / 2.0 + 1.5) as i32);
+    let mut keys = Scene::new(cam);
+    (keys.gloss, keys.ambient) = (0.35, 0.50);
+    let mut names = Vec::new();
+    for pass in [false, true] {
+        for k in (low..=high).filter(|k| black(*k) == pass) {
+            let on = k as f32 - centre;
+            let down = pn.smooth(("key down", k), (k == goal) as u8 as f32, 0.12);
+            let held = pn.shared.is_held(k.clamp(0, 127) as u8);
+            let aim = aimed(pn, k);
+            let plain = match (pass, aim) {
+                (false, 0) => rgb(0x7f8791),
+                (true, 0) => rgb(0x1b1e24),
+                (false, 2) => between(rgb(0xe3e8ee), PINK, 0.45),
+                (true, 2) => between(rgb(0x23262d), PINK, 0.55),
+                (false, _) => rgb(0xe9edf2),
+                _ => rgb(0x2a2f38),
+            };
+            let color = between(plain, CYAN, if held { 0.75 } else { 0.72 * down });
+            let drop = -0.14 * down;
+            if pass {
+                keys.bias = -4.0;
+                // Narrower at the top, with a front that leans back.
+                let (top, foot) = (0.27 + drop, -0.2);
+                let low = |x: f32, z: f32| p3(on + 0.36 * x, foot, z);
+                let up = |x: f32, z: f32| p3(on + 0.29 * x, top, z);
+                keys.solid(
+                    &[
+                        [low(-1.0, 0.82), low(1.0, 0.82), up(1.0, 0.66), up(-1.0, 0.66)],
+                        [low(1.0, 0.82), low(1.0, 0.10), up(1.0, 0.10), up(1.0, 0.66)],
+                        [low(-1.0, 0.10), low(-1.0, 0.82), up(-1.0, 0.66), up(-1.0, 0.10)],
+                        [up(-1.0, 0.66), up(1.0, 0.66), up(1.0, 0.10), up(-1.0, 0.10)],
+                    ],
+                    color,
+                );
+                let (a, b) = (clear(Color32::WHITE, 0.30), Color32::TRANSPARENT);
+                keys.bias = -4.5;
+                keys.plain([up(-0.9, 0.64), up(0.9, 0.64), up(0.9, 0.35), up(-0.9, 0.35)], [a, a, b, b]);
+            } else {
+                keys.bias = 0.0;
+                let left = if black(k - 1) { on - 1.0 } else { on - 0.5 };
+                let right = if black(k + 1) { on + 1.0 } else { on + 0.5 };
+                keys.block(p3(left + 0.025, -0.55, 0.10), p3(right - 0.025, drop, 1.62), color);
+                names.push((k, cam.see(p3((left + right) / 2.0, drop, 1.50)).0 - pn.origin, aim));
+            }
+        }
+    }
+    keys.show(&pn.p);
+    for (k, q, aim) in names {
+        pn.text(q.x, q.y, 12.0, Al::Mid, if aim == 0 { rgb(0x0b0e12) } else { rgb(0x22303a) }, &called(k as f32));
+    }
+    // The edge between now and the past.
+    let line = [-ACROSS / 2.0 - 1.0, ACROSS / 2.0 + 1.0].map(|q| cam.see(p3(q, 0.0, 0.0)).0);
+    light::neon(&pn.p, &line, 1.4, 9.0, CYAN);
 }
 
 /// One octave whose keys switch the notes of the scale.
@@ -255,7 +376,7 @@ fn octave(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
             let c = if r.hovered() { shade(c, 0.15) } else { c };
             pn.grad(kx, y, kw, kh, 2.5, shade(c, if pass { 0.12 } else { -0.12 }), c);
             let ink = if pass && aim == 0 { rgb(0x8d95a1) } else { rgb(0x05141a) };
-            pn.text(kx + kw / 2.0, y + kh - 11.0, 10.0, Al::Mid, ink, NOTES[k as usize]);
+            pn.text(kx + kw / 2.0, y + kh - 11.0, 11.0, Al::Mid, ink, NOTES[k as usize]);
             // How much of the song was on this note.
             let share = pn.probe(seen::SHARE + k as usize);
             if share > 0.004 {
@@ -275,19 +396,27 @@ fn goal_is(pn: &Panel, k: i32) -> bool {
 
 /// The large dial for the speed.
 fn retune(pn: &mut Panel, x: f32, y: f32, r: f32) {
+    let ground = pn.at(x, y);
+    light::halo(&pn.p, ground, r + 16.0, 14.0, rgb(0x0b0d11));
+    let (from, to) = (0.375f32, 0.375 + 0.75 * pn.norm(SPEED));
+    let ring: Vec<_> =
+        (0..=48).map(|k| draw::around(ground, r + 8.0, (from + (to - from) * k as f32 / 48.0) * std::f32::consts::TAU)).collect();
+    if to - from > 0.004 {
+        light::neon(&pn.p, &ring, 3.0, 9.0, CYAN);
+    }
     for k in 0..=40 {
         let a = (0.375 + k as f32 / 40.0 * 0.75) * std::f32::consts::TAU;
         let on = k as f32 / 40.0 <= pn.norm(SPEED);
         let long = if k % 5 == 0 { 11.0 } else { 6.0 };
         let q = |d: f32| (x + a.cos() * (r + d), y + a.sin() * (r + d));
-        pn.line(q(6.0), q(6.0 + long), 1.6, if on { CYAN } else { rgb(0x3a414c) });
+        pn.line(q(14.0), q(12.0 + long), 1.4, if on { CYAN } else { rgb(0x3a414c) });
     }
     pn.bare_knob(Knob::Metal, rgb(0xc3c9d2), SPEED as usize, x, y, r);
     let text = pn.defs[SPEED as usize].text(pn.v(SPEED), pn.defs);
     // The words stand under the two ends of the scale.
     let end = (r + 17.0) * std::f32::consts::FRAC_1_SQRT_2;
-    pn.text(x - end - 4.0, y + end + 11.0, 10.5, Al::Mid, pn.th.dim, "machine");
-    pn.text(x + end + 4.0, y + end + 11.0, 10.5, Al::Mid, pn.th.dim, "human");
+    pn.text(x - end - 4.0, y + end + 11.0, 11.0, Al::Mid, pn.th.dim, "machine");
+    pn.text(x + end + 4.0, y + end + 11.0, 11.0, Al::Mid, pn.th.dim, "human");
     pn.title(x, y + r + 40.0, 18.0, Al::Mid, pn.th.ink, &text);
 }
 
@@ -331,7 +460,7 @@ fn controls(pn: &mut Panel) {
     for (k, p) in [THROAT, TRANSPOSE, DETUNE, BLEND, STRICT].into_iter().enumerate() {
         pn.knob(p, 956.0 + (k % 3) as f32 * 82.0, y + 84.0 + (k / 3) as f32 * 92.0, 24.0);
     }
-    pn.text(1120.0, y + 148.0, 10.5, Al::Mid, pn.th.dim, "Delay");
+    pn.text(1120.0, y + 148.0, 11.0, Al::Mid, pn.th.dim, "Delay");
     for (k, name) in ["Studio", "Live"].into_iter().enumerate() {
         if pn.button(name, 1086.0, y + 160.0 + k as f32 * 26.0, 68.0, 22.0, pn.pick_of(DELAY) == k) {
             pn.set(DELAY, k as f32);
@@ -361,10 +490,10 @@ fn fine(pn: &mut Panel) {
         shine(pn, &points, 1.8, CYAN);
     } else {
         pn.line((36.0, 152.0), (556.0, 152.0), 1.4, clear(STEEL, 0.5));
-        pn.text(296.0, 134.0, 11.5, Al::Mid, clear(STEEL, 0.7), "Choose a shape. The mod wheel adds vibrato as well.");
+        pn.text(296.0, 134.0, 11.5, Al::Mid, clear(STEEL, 0.85), "Choose a shape. The mod wheel adds vibrato as well.");
     }
     for s in 1..3 {
-        pn.text(36.0 + 520.0 * s as f32 / 3.0, 200.0, 9.0, Al::Mid, clear(STEEL, 0.5), &format!("{s} s"));
+        pn.text(36.0 + 520.0 * s as f32 / 3.0, 200.0, 11.0, Al::Mid, clear(STEEL, 0.8), &format!("{s} s"));
     }
     for (k, p) in [VIB_RATE, VIB_DEPTH, VIB_LOUD, VIB_THROAT, VIB_DELAY, VIB_RISE, VIB_WANDER].into_iter().enumerate() {
         pn.knob(p, 62.0 + k as f32 * 77.5, 262.0, 24.0);
@@ -394,9 +523,9 @@ fn fine(pn: &mut Panel) {
     if pn.button("As the singer", 1038.0, 92.0, 110.0, 26.0, false) {
         pn.set(CONCERT, 440.0 * (off / 12.0).exp2());
     }
-    pn.text(1148.0, 130.0, 10.5, Al::Right, pn.th.dim, &format!("the singer is {:+.0} ct from 440 Hz", off * 100.0));
+    pn.text(1148.0, 130.0, 11.0, Al::Right, pn.th.dim, &format!("the singer is {:+.0} ct from 440 Hz", off * 100.0));
     pn.text(606.0, 158.0, 11.5, Al::Left, pn.th.ink, "Every note by itself, in cents");
-    pn.text(1148.0, 158.0, 10.5, Al::Right, pn.th.dim, "draw with the mouse, right button sets back");
+    pn.text(1148.0, 158.0, 11.0, Al::Right, pn.th.dim, "draw with the mouse, right button sets back");
     bezel(pn, 610.0, 176.0, 532.0, 150.0);
     pn.line((610.0, 251.0), (1142.0, 251.0), 1.0, clear(STEEL, 0.3));
     let under = pn.bars("cents", 614.0, 180.0, 524.0, 142.0, 12, (-50.0, 50.0), 0.0, clear(CYAN, 0.85));
@@ -406,7 +535,7 @@ fn fine(pn: &mut Panel) {
         let c = cents.get(k).copied().unwrap_or(0.0);
         let lit = under == Some(k);
         pn.text(x, 340.0, 11.0, Al::Mid, if lit { CYAN } else { pn.th.ink }, NOTES[k]);
-        pn.text(x, 356.0, 9.5, Al::Mid, if lit { CYAN } else { pn.th.dim }, &format!("{c:+.0}"));
+        pn.text(x, 356.0, 11.0, Al::Mid, if lit { CYAN } else { pn.th.dim }, &format!("{c:+.0}"));
     }
     // What the key finder heard.
     plate(pn, 588.0, 388.0, 576.0, 258.0, "What was sung so far");
