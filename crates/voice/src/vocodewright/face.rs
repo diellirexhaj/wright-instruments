@@ -1,10 +1,13 @@
-//! The window of Vocodewright: a tin robot. Its mouth shows how far every band is open, the eyes
-//! are gauges, the ears turn its throat, and the songs it knows hang on its chest as cards.
+//! The window of Vocodewright: a tin robot. Every band is a pair of teeth in front of a lamp: the
+//! voice pulls them apart, and the light of the synth gets out. The eyes are gauges, the ears turn
+//! its throat, and the songs it knows hang on its chest as cards.
 
 use super::P::*;
 use super::{BEAT, CHORDS, KINDS, LEARNED, OWN, ROOTS, TONE, seen, start_beat, start_kinds, start_own, start_roots};
 use crate::kit::called;
+use egui::epaint::Mesh;
 use wright_core::NOTES as TWELVE;
+use wright_core::face::light::{Camera, Scene, p3};
 use wright_core::face::*;
 
 const TIN: Color32 = rgb(0x9cc7b8);
@@ -48,10 +51,11 @@ fn wall(pn: &Panel) {
 
 /// A sheet of tin with a rounded edge that catches the light, held by rivets.
 fn plate(pn: &Panel, x: f32, y: f32, w: f32, h: f32, round: f32, color: Color32) {
-    pn.fill(x + 1.0, y + 4.0, w, h, round, clear(Color32::BLACK, 0.35));
-    pn.grad(x, y, w, h, round, shade(color, 0.12), shade(color, -0.12));
-    pn.frame(x + 1.0, y + 1.0, w - 2.0, h - 2.0, round, 1.2, clear(Color32::WHITE, 0.28));
-    pn.frame(x, y, w, h, round, 1.2, clear(DARK, 0.75));
+    let r = pn.rect(x, y, w, h);
+    light::shadow(&pn.p, r, round, 9.0, 0.45);
+    light::lit_box(&pn.p, r, round, color, 0.11);
+    light::rim(&pn.p, r.shrink(2.0), round - 1.0, 2.2, 0.30);
+    pn.frame(x, y, w, h, round, 1.0, clear(DARK, 0.55));
     for (a, b) in [(x + 11.0, y + 11.0), (x + w - 11.0, y + 11.0), (x + 11.0, y + h - 11.0), (x + w - 11.0, y + h - 11.0)] {
         pn.circle(a, b + 1.2, 3.8, clear(Color32::BLACK, 0.4));
         pn.circle(a, b, 3.6, shade(color, -0.1));
@@ -69,7 +73,7 @@ fn tape(pn: &Panel, x: f32, y: f32, text: &str) {
 fn dial(pn: &mut Panel, p: super::P, x: f32, y: f32, r: f32, name: &str) {
     let (_, near) = pn.bare_knob(Knob::Plastic, CREAM, p as usize, x, y, r);
     let text = if near { pn.defs[p as usize].text(pn.v(p), pn.defs) } else { name.to_owned() };
-    pn.text(x, y + r + 11.0, 10.5, Al::Mid, if near { rgb(0x9c1f10) } else { DARK }, &text);
+    pn.text(x, y + r + 11.0, 11.0, Al::Mid, if near { rgb(0x9c1f10) } else { DARK }, &text);
 }
 
 fn voice(pn: &mut Panel) {
@@ -82,7 +86,7 @@ fn voice(pn: &mut Panel) {
     {
         dial(pn, p, 70.0 + (k % 2) as f32 * 98.0, 72.0 + (k / 2) as f32 * 72.0, 19.0, name);
     }
-    pn.text(119.0, 268.0, 10.5, Al::Mid, DARK, "S and T come from");
+    pn.text(119.0, 268.0, 11.0, Al::Mid, DARK, "S and T come from");
     pn.choice(HISS_KIND, 32.0, 278.0, 174.0, 24.0);
 }
 
@@ -99,7 +103,7 @@ fn synth(pn: &mut Panel) {
         } else {
             (rgb(0x9c1f10), "no second input, own synth")
         };
-        pn.text(1001.0, 52.0, 10.0, Al::Mid, color, text);
+        pn.text(1001.0, 52.0, 11.0, Al::Mid, color, text);
     }
     let all = [
         (SAW, "Saw"),
@@ -129,11 +133,15 @@ fn head(pn: &mut Panel) {
     pn.grad(500.0, 316.0, 120.0, 24.0, 2.0, shade(TIN, -0.45), shade(TIN, -0.6));
     // The ears: throat and stretch.
     for (x, p, name) in [(262.0, SHIFT, "Throat"), (858.0, STRETCH, "Stretch")] {
-        pn.grad(x - 27.0, 98.0, 54.0, 118.0, 12.0, shade(RED, 0.1), shade(RED, -0.3));
-        pn.frame(x - 27.0, 98.0, 54.0, 118.0, 12.0, 1.2, clear(DARK, 0.8));
-        let (_, near) = pn.bare_knob(Knob::Plastic, CREAM, p as usize, x, 146.0, 23.0);
+        // A coil leads to the ear, and the ear is a round box of red tin.
+        let ear = pn.rect(x - 31.0, 90.0, 62.0, 132.0);
+        light::shadow(&pn.p, ear, 22.0, 9.0, 0.5);
+        light::lit_box(&pn.p, ear, 22.0, rgb(0xb93422), 0.16);
+        light::rim(&pn.p, ear.shrink(3.0), 19.0, 2.0, 0.35);
+        light::halo(&pn.p, pn.at(x, 143.0), 27.0, 7.0, clear(Color32::BLACK, 0.45));
+        let (_, near) = pn.bare_knob(Knob::Plastic, CREAM, p as usize, x, 143.0, 26.0);
         let text = if near { pn.defs[p as usize].text(pn.v(p), pn.defs) } else { name.to_owned() };
-        pn.text(x, 192.0, 11.0, Al::Mid, CREAM, &text);
+        pn.text(x, 195.0, 11.5, Al::Mid, rgb(0xfff6e2), &text);
     }
     plate(pn, 290.0, 12.0, 540.0, 310.0, 34.0, TIN);
     pn.fill(306.0, 126.0, 508.0, 1.5, 0.0, clear(DARK, 0.25));
@@ -146,7 +154,7 @@ fn head(pn: &mut Panel) {
     // The nose lights up with every s.
     let s = pn.probe(seen::HISS);
     pn.led(560.0, 44.0, 9.0, RED, s);
-    pn.text(560.0, 64.0, 9.5, Al::Mid, DARK, "S, T, K");
+    pn.text(560.0, 64.0, 11.0, Al::Mid, DARK, "S, T, K");
     let r = pn.touch("freeze", pn.rect(505.0, 80.0, 110.0, 30.0), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     let down = if frozen { 2.0 } else { 0.0 };
     let ice = rgb(0x8fd8ec);
@@ -168,11 +176,16 @@ fn head(pn: &mut Panel) {
 }
 
 fn eye(pn: &Panel, x: f32, y: f32, value: f32, name: &str, frozen: bool) {
-    pn.circle(x, y + 2.5, 51.0, clear(Color32::BLACK, 0.35));
-    pn.circle(x, y, 50.0, shade(TIN, -0.35));
-    pn.ring(x, y, 48.0, 2.0, clear(Color32::WHITE, 0.35));
-    let paper = if frozen { rgb(0xcfeef6) } else { rgb(0xfaf0d2) };
-    pn.circle(x, y, 43.0, paper);
+    let c = pn.at(x, y);
+    light::shadow_round(&pn.p, c, 50.0, 9.0, 0.45);
+    light::ball(&pn.p, c, 51.0, rgb(0xc9d6d0), 0.5);
+    light::rim_round(&pn.p, c, 45.5, 4.0, -0.55);
+    // A lamp behind the paper gets brighter with the needle.
+    let lamp = if frozen { rgb(0xe2f8ff) } else { rgb(0xfff3c9) };
+    let paper = if frozen { rgb(0x9fcfdd) } else { rgb(0xe6cf95) };
+    let bright = 0.45 + 0.55 * value.clamp(0.0, 1.0);
+    draw::disc(&pn.p, c, 43.0, |_, t| between(lamp, paper, (t * t * (1.6 - bright)).clamp(0.0, 1.0)));
+    light::corona(&pn.p, c, 43.0, -9.0, clear(Color32::BLACK, 0.20));
     let on = |a: f32, r: f32| (x + a.sin() * r, y + 14.0 - a.cos() * r);
     let angle = |t: f32| (t - 0.5) * 1.9;
     for k in 0..=10 {
@@ -185,36 +198,92 @@ fn eye(pn: &Panel, x: f32, y: f32, value: f32, name: &str, frozen: bool) {
             if hot { RED } else { DARK },
         );
     }
-    pn.text(x, y + 30.0, 8.5, Al::Mid, DARK, name);
+    pn.text(x, y + 30.0, 11.0, Al::Mid, DARK, name);
     pn.line(on(angle(value.clamp(0.0, 1.0)), 38.0), (x, y + 14.0), 2.0, DARK);
     pn.circle(x, y + 14.0, 5.0, RED);
     pn.circle(x - 1.2, y + 12.6, 1.8, clear(Color32::WHITE, 0.6));
     // Glass.
-    pn.shape(&[(x - 30.0, y - 22.0), (x - 14.0, y - 35.0), (x - 6.0, y - 33.0), (x - 27.0, y - 12.0)], clear(Color32::WHITE, 0.35));
+    light::halo(&pn.p, c + vec2(-15.0, -21.0), 7.0, 17.0, clear(Color32::WHITE, 0.42));
 }
 
 fn mouth(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
-    pn.fill(x - 5.0, y - 5.0, w + 10.0, h + 10.0, 22.0, shade(TIN, -0.4));
-    pn.fill(x, y, w, h, 18.0, rgb(0x0c1a1a));
+    let lips = pn.rect(x - 7.0, y - 7.0, w + 14.0, h + 14.0);
+    light::lit_box(&pn.p, lips, 24.0, rgb(0x6f9a8d), -0.16);
+    light::rim(&pn.p, lips, 24.0, 2.0, -0.45);
+    let field = pn.rect(x, y, w, h);
+    pn.fill(x, y, w, h, 18.0, rgb(0x0a1213));
     let n = (pn.probe(seen::BANDS) as usize).clamp(8, 64);
     let middle = y + h / 2.0;
     let inner = w - 24.0;
     let step = inner / n as f32;
     let bands = pn.pick_of(MODE) == 0;
+    let sway = pn.sway(field);
+    let whole = pn.p.clone();
+    pn.p = whole.with_clip_rect(field.shrink(1.0).intersect(whole.clip_rect()));
+    // One unit is one point, so a band stays above its place in the tone line.
+    let cam = Camera::new(pn.at(x + w / 2.0, middle), 1.0).turn(0.10 * sway.x, 0.10 * sway.y).away(1100.0);
+    let mut lamps = Scene::new(cam);
+    let mut teeth = Scene::new(cam);
+    (teeth.gloss, teeth.ambient) = (0.55, 0.34);
+    let mut glows = Mesh::default();
+    let half = h / 2.0;
     for k in 0..n {
-        let level = pn.probe(seen::LEVEL + k);
-        // A mouth is widest in its middle.
+        let level = pn.probe(seen::LEVEL + k).clamp(0.0, 1.0);
+        // A mouth is widest in its middle, and the row of teeth is an arch.
         let t = (k as f32 + 0.5) / n as f32 * 2.0 - 1.0;
-        let room = (h / 2.0 - 8.0) * (1.0 - 0.34 * t * t * t * t);
-        let tall = 2.0 + level * room;
-        let cx = x + 12.0 + k as f32 * step;
-        let color = between(rgb(0xd8432f), AMBER, level);
-        pn.fill(cx + step * 0.1, middle - room, step * 0.8, room * 2.0, 2.0, clear(AMBER, 0.05));
-        if level > 0.25 {
-            pn.fill(cx - 1.0, middle - tall - 2.0, step + 2.0, tall * 2.0 + 4.0, 3.0, clear(color, 0.13));
+        let room = (half - 14.0) * (1.0 - 0.30 * t * t * t * t);
+        let gap = 1.2 + level * room;
+        let mid = -inner / 2.0 + (k as f32 + 0.5) * step;
+        let bow = -34.0 * t * t;
+        let hot = between(rgb(0xd8432f), rgb(0xffd05a), level);
+        let (core, rim) = (between(rgb(0xff8a2a), rgb(0xfff6d6), 1.4 * level), between(rgb(0x8f1d0c), rgb(0xff9a2a), 1.2 * level));
+        for side in [-1.0f32, 1.0] {
+            let (a, b) = (mid - step * 0.5, mid + step * 0.5);
+            lamps.plain(
+                [p3(a, 0.0, -30.0), p3(b, 0.0, -30.0), p3(b, side * (gap + 7.0), -30.0), p3(a, side * (gap + 7.0), -30.0)],
+                [core, core, rim, rim],
+            );
+            // The tooth: a rounded front in three strips, and its cut end in the light of the lamp.
+            let tin = between(rgb(0xe4ebe6), hot, 0.10 * level);
+            let (from, to) = (side * gap, side * (half + 4.0));
+            let cut = (step * 0.16).min(4.0);
+            let wide = step * 0.5 - (step * 0.05).min(0.8);
+            let (l, r) = (mid - wide, mid + wide);
+            // Its end is rounded off, more so where it is wide.
+            let tip = from + side * cut * 1.5;
+            let quad = |s: &mut Scene, x: [f32; 2], z: [f32; 2], c: Color32| {
+                s.quad([p3(x[0], tip, bow + z[0]), p3(x[1], tip, bow + z[1]), p3(x[1], to, bow + z[1]), p3(x[0], to, bow + z[0])], c);
+            };
+            quad(&mut teeth, [l, l + cut], [-cut * 1.4, 0.0], tin);
+            quad(&mut teeth, [l + cut, r - cut], [0.0, 0.0], shade(tin, -0.10 * t - 0.16 * t.abs()));
+            quad(&mut teeth, [r - cut, r], [0.0, -cut * 1.4], shade(tin, -0.25));
+            // The end shines in the light of the lamp, and some of it creeps up the tooth.
+            let (bright, none) = (between(rgb(0xe8651c), rgb(0xffe6a0), level), Color32::TRANSPARENT);
+            let mid_tone = between(shade(tin, -0.30), bright, 0.25 + 0.6 * level);
+            let far = tip + side * (5.0 + 28.0 * level);
+            let warm = clear(rgb(0xff8a30), 0.25 + 0.50 * level);
+            teeth.bias = -3.0;
+            teeth.plain(
+                [p3(l + cut, from, bow), p3(r - cut, from, bow), p3(r, tip, bow), p3(l, tip, bow)],
+                [bright, bright, mid_tone, mid_tone],
+            );
+            teeth.plain([p3(l, tip, bow), p3(r, tip, bow), p3(r, far, bow), p3(l, far, bow)], [warm, warm, none, none]);
+            teeth.bias = 0.0;
         }
-        pn.fill(cx + step * 0.1, middle - tall, step * 0.8, tall * 2.0, 2.0, clear(color, 0.35 + 0.65 * level));
+        if level > 0.12 {
+            let c = pn.at(x + w / 2.0 + mid, middle);
+            // Light that is only added, so that it stays clean over the tin.
+            let reach = (gap * 1.7).max(16.0);
+            let much = 0.95 * level / (2.0 * reach / step).max(3.0);
+            let warm = Color32::from_rgba_premultiplied(255, 150, 50, 0);
+            light::glow_into(&mut glows, c, reach, clear(warm, much));
+        }
     }
+    lamps.show(&pn.p);
+    teeth.show(&pn.p);
+    pn.p.add(egui::Shape::mesh(glows));
+    pn.p = whole;
+    light::inner_shadow(&pn.p, field, 18.0, 26.0, 0.85);
     // The tone over all bands is drawn into the mouth.
     let r = pn.touch("mouth", pn.rect(x, y, w, h), Sense::click_and_drag());
     let mut tone = pn.shared.array(TONE).unwrap_or_else(|| vec![0.0; 16]);
@@ -236,19 +305,22 @@ fn mouth(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
         }
         let near = r.hovered() || r.dragged();
         let line: Vec<_> = (0..16).map(|k| place(k, tone[k])).collect();
-        pn.path(&line, 1.4, clear(CREAM, if near { 0.9 } else { 0.4 }));
+        let below: Vec<_> = line.iter().map(|p| (p.0, p.1 + 2.0)).collect();
+        pn.path(&below, 3.0, clear(Color32::BLACK, 0.35));
+        pn.path(&line, if near { 2.6 } else { 2.0 }, rgb(0xb3281a));
         if near {
             for p in &line {
-                pn.circle(p.0, p.1, 3.0, CREAM);
+                pn.circle(p.0, p.1, 4.5, rgb(0xb3281a));
+                pn.circle(p.0, p.1, 2.6, CREAM);
             }
         }
-        pn.text(x + 14.0, y + h + 15.0, 10.0, Al::Left, DARK, &format!("{:.0} Hz", pn.v(LOW)));
-        pn.text(x + w - 14.0, y + h + 15.0, 10.0, Al::Right, DARK, &format!("{:.1} kHz", pn.v(HIGH) / 1000.0));
-        pn.text(x + w / 2.0, y + h + 15.0, 10.0, Al::Mid, clear(DARK, 0.75), "draw into the mouth to change its tone");
+        pn.text(x + 14.0, y + h + 17.0, 11.0, Al::Left, DARK, &format!("{:.0} Hz", pn.v(LOW)));
+        pn.text(x + w - 14.0, y + h + 17.0, 11.0, Al::Right, DARK, &format!("{:.1} kHz", pn.v(HIGH) / 1000.0));
+        pn.text(x + w / 2.0, y + h + 17.0, 11.0, Al::Mid, DARK, "draw into the mouth to change its tone");
     } else {
-        pn.text(x + 14.0, y + h + 15.0, 10.0, Al::Left, DARK, "100 Hz");
-        pn.text(x + w - 14.0, y + h + 15.0, 10.0, Al::Right, DARK, "9.0 kHz");
-        pn.text(x + w / 2.0, y + h + 15.0, 10.0, Al::Mid, clear(DARK, 0.75), "the shape of your throat");
+        pn.text(x + 14.0, y + h + 17.0, 11.0, Al::Left, DARK, "100 Hz");
+        pn.text(x + w - 14.0, y + h + 17.0, 11.0, Al::Right, DARK, "9.0 kHz");
+        pn.text(x + w / 2.0, y + h + 17.0, 11.0, Al::Mid, DARK, "the shape of your throat");
     }
 }
 
@@ -258,9 +330,9 @@ fn machine(pn: &mut Panel) {
     let mode = pn.pick_of(MODE);
     let row: &[(super::P, &str)] = match mode {
         0 => {
-            pn.text(34.0, 401.0, 10.5, Al::Left, DARK, "Bands");
+            pn.text(34.0, 401.0, 11.0, Al::Left, DARK, "Bands");
             pn.pick_bare(BANDS, 76.0, 390.0, 60.0);
-            pn.text(148.0, 401.0, 10.5, Al::Left, DARK, "drive");
+            pn.text(148.0, 401.0, 11.0, Al::Left, DARK, "drive");
             pn.pick_bare(SWAP, 184.0, 390.0, 150.0);
             &[
                 (LOW, "Lowest"),
@@ -273,11 +345,11 @@ fn machine(pn: &mut Panel) {
             ]
         }
         1 => {
-            pn.text(34.0, 401.0, 10.5, Al::Left, DARK, "A model of the throat, 200 times a second");
+            pn.text(34.0, 401.0, 11.0, Al::Left, DARK, "A model of the throat, 200 times a second");
             &[(TUBES, "Detail"), (SHARP, "Sharp"), (ATTACK, "Attack"), (RELEASE, "Release"), (CLEAR, "Clear")]
         }
         _ => {
-            pn.text(34.0, 401.0, 10.5, Al::Left, DARK, "A loudspeaker, a tube, and your mouth");
+            pn.text(34.0, 401.0, 11.0, Al::Left, DARK, "A loudspeaker, a tube, and your mouth");
             &[
                 (DRIVE, "Drive"),
                 (HORN, "Horn"),
@@ -317,7 +389,7 @@ fn chest(pn: &mut Panel) {
         pn.pick(SCALE, 404.0, 614.0, 122.0);
         dial(pn, OCTAVE, 496.0, 582.0, 13.0, "Octave");
     } else {
-        pn.text(404.0, 568.0, 10.5, Al::Left, DARK, "Next after");
+        pn.text(404.0, 568.0, 11.0, Al::Left, DARK, "Next after");
         pn.pick_bare(WALK, 404.0, 576.0, 80.0);
         dial(pn, COUNT, 510.0, 582.0, 13.0, "Chords");
         dial(pn, OCTAVE, 424.0, 616.0, 11.0, "Octave");
