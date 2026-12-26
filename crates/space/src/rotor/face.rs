@@ -1,11 +1,14 @@
-//! The face of Rotorwright: a walnut cabinet that is cut open, the floor plan with the
-//! microphones to drag around, and the half-moon lever that every organ player knows.
+//! The face of Rotorwright: a walnut cabinet that is cut open, in which the horn and the drum
+//! really turn in space, the floor plan with the microphones to drag around and the sound that
+//! winds itself around the cabinet, and the half-moon lever that every organ player knows.
 
 use super::P::*;
 use super::cabinets::{CABS, Cab};
 use super::{P, SPEEDS};
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
 use wright_core::face::draw::{disc, surface};
+use wright_core::face::light::{self, Camera, P3, Scene, Shape, p3};
 use wright_core::face::*;
 
 const BRASS: Color32 = rgb(0xd9a441);
@@ -26,12 +29,14 @@ pub fn draw(pn: &mut Panel) {
     lower(pn, 16.0, 506.0, 122.0);
 }
 
-/// A brass-edged plate of darker wood.
+/// A brass-edged plate of darker wood that lies on the table.
 fn plate(pn: &Panel, x: f32, y: f32, w: f32, h: f32, name: &str) {
-    pn.fill(x + 1.0, y + 3.0, w, h, 4.0, Color32::from_black_alpha(90));
-    pn.grad(x, y, w, h, 4.0, rgb(0x3a2116), rgb(0x2b170f));
-    pn.frame(x, y, w, h, 4.0, 1.4, clear(BRASS, 0.55));
-    pn.frame(x + 3.0, y + 3.0, w - 6.0, h - 6.0, 3.0, 1.0, Color32::from_black_alpha(110));
+    let r = pn.rect(x, y, w, h);
+    light::shadow(&pn.p, r, 4.0, 6.0, 0.55);
+    light::lit_box(&pn.p, r, 4.0, rgb(0x331c13), 0.07);
+    pn.frame(x, y, w, h, 4.0, 1.4, clear(BRASS, 0.6));
+    // The edge of the brass is polished where the light comes from.
+    light::rim(&pn.p, r, 4.0, 1.6, 0.45);
     if !name.is_empty() {
         pn.write(Face::Serif, x + 14.0, y + 17.0, 14.0, Al::Left, BRASS, name);
     }
@@ -51,48 +56,63 @@ fn dial(pn: &mut Panel, p: P, x: f32, y: f32, r: f32, name: &str) {
 // ---------------------------------------------------------------------------------------------
 // The cabinet
 
+/// Half the width and height of the opening, and how deep the cabinet is, in units of 100 points.
+const HALF: (f32, f32) = (1.49, 2.24);
+const DEEP: f32 = -1.95;
+/// The axis of both rotors.
+const AXIS: f32 = -0.92;
+
 fn cabinet(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, cab: &Cab) {
     let on = pn.on(ROTOR);
     // The body: walnut boards with the front taken off.
-    pn.fill(x + 3.0, y + 6.0, w, h, 6.0, Color32::from_black_alpha(120));
+    let body = pn.rect(x, y, w, h);
+    light::shadow(&pn.p, body, 5.0, 14.0, 0.6);
     let wood = rgb(cab.skin.0);
     pn.fill(x, y, w, h, 5.0, wood);
-    surface(&pn.p, pn.rect(x, y, w, h), [Surface::Wood, Surface::Tolex, Surface::Brushed][cab.skin.1 as usize % 3], wood, 1.4);
+    surface(&pn.p, body, [Surface::Wood, Surface::Tolex, Surface::Brushed][cab.skin.1 as usize % 3], wood, 1.4);
     pn.grad(x, y, w, 10.0, 4.0, Color32::from_white_alpha(38), Color32::from_white_alpha(0));
+    light::rim(&pn.p, body, 5.0, 2.0, 0.45);
     pn.fill(x - 4.0, y - 3.0, w + 8.0, 9.0, 3.0, shade(wood, 0.07));
     pn.line((x - 2.0, y - 2.0), (x + w + 2.0, y - 2.0), 1.0, Color32::from_white_alpha(60));
     let (ix, iw) = (x + 16.0, w - 32.0);
     let clip = pn.p.clip_rect();
-    let light = 0.35 + 0.65 * pn.probe(6).min(1.0);
+    // Quiet music shows, too.
+    let level = if on { pn.probe(6).clamp(0.0, 1.0).sqrt() } else { 0.0 };
+    // One look into the whole box: the horn is seen from below, the drum from above.
+    let sway = pn.sway(pn.rect(x, y, w, h));
+    let middle = y + 18.0 + 224.0;
+    let cam = Camera::new(pn.at(ix + iw / 2.0, middle), 100.0).turn(0.09 * sway.x, 0.02 + 0.06 * sway.y).away(5.6);
     // Three rooms: horn, speaker, drum.
     let rooms = [(y + 18.0, 150.0), (y + 180.0, 122.0), (y + 314.0, 152.0)];
     for (k, (ry, rh)) in rooms.into_iter().enumerate() {
-        pn.grad(ix, ry, iw, rh, 2.0, rgb(0x120a06), rgb(0x2b170d));
-        pn.p.set_clip_rect(pn.rect(ix, ry, iw, rh));
-        pn.glow(ix + iw / 2.0, ry + rh * 0.55, 190.0, clear(rgb(0xc9803a), if on { 0.16 + 0.16 * light } else { 0.07 }));
-        // The back wall has slots.
-        if k != 1 {
-            for j in 0..5 {
-                let sy = ry + 14.0 + (rh - 34.0) * j as f32 / 4.0;
-                pn.fill(ix + 18.0, sy, iw - 36.0, 5.0, 2.0, Color32::from_black_alpha(130));
-                pn.line((ix + 18.0, sy + 5.5), (ix + iw - 18.0, sy + 5.5), 1.0, clear(rgb(0xb0743c), 0.25));
-            }
-        }
+        pn.fill(ix, ry, iw, rh, 2.0, rgb(0x120a06));
+        pn.p.set_clip_rect(pn.rect(ix, ry, iw, rh).intersect(clip));
+        let (top, foot) = ((middle - ry) / 100.0, (middle - ry - rh) / 100.0);
+        walls(pn, cam, top, foot, k != 1);
+        let at = cam.see(p3(0.0, 0.5 * (top + foot), -1.5)).0 - pn.origin;
+        pn.glow(at.x, at.y, 170.0, clear(rgb(0xd08a42), if on { 0.20 + 0.16 * level } else { 0.09 }));
+        let mut s = Scene::new(cam);
+        (s.gloss, s.ambient) = (0.55, 0.30);
         match k {
             0 => {
                 if cab.horn {
-                    horn(pn, ix + iw / 2.0, ry + 62.0, pn.probe(0), pn.on(CONE), cab.arm.0);
+                    horn(pn, &mut s, cab.arm.0, level);
                 } else {
-                    pn.write(Face::Serif, ix + iw / 2.0, ry + rh / 2.0, 13.0, Al::Mid, clear(PALE, 0.35), "no horn in this one");
+                    pn.write(Face::Serif, ix + iw / 2.0, ry + rh / 2.0, 13.0, Al::Mid, clear(PALE, 0.7), "no horn in this one");
                 }
             }
-            1 => speaker(pn, ix, ry, iw, rh, cab),
-            _ if cab.blades > 1.5 => paddles(pn, ix + iw / 2.0, ry + 14.0, pn.probe(1), cab.blades as usize),
-            _ => drum(pn, ix + iw / 2.0, ry + 10.0, pn.probe(1), cab),
+            1 => speaker(pn, &mut s, top, foot, cab),
+            _ if cab.blades > 1.5 => paddles(pn, &mut s, top, foot, cab.blades as usize),
+            _ => drum(pn, &mut s, top, foot, cab, level),
         }
+        s.show(&pn.p);
+        if k == 1 {
+            valves(pn, cam, foot);
+        }
+        light::inner_shadow(&pn.p, pn.rect(ix, ry, iw, rh), 2.0, 16.0, 0.75);
         pn.p.set_clip_rect(clip);
         pn.frame(ix, ry, iw, rh, 2.0, 1.5, Color32::from_black_alpha(160));
-        pn.line((ix, ry + rh), (ix + iw, ry + rh), 1.0, clear(rgb(0xd89a5a), 0.5));
+        pn.line((ix, ry + rh), (ix + iw, ry + rh), 1.0, clear(rgb(0xd89a5a), 0.6));
     }
     // Saw marks where the front was.
     for (dx, a) in [(8.0, 0.35), (w - 8.0, 0.35)] {
@@ -102,194 +122,292 @@ fn cabinet(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, cab: &Cab) {
         }
     }
     let lamp = if on { 1.0 } else { 0.0 };
-    let r = pn.touch("rotor on", pn.rect(x + w - 44.0, y + h - 14.0, 40.0, 13.0), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    let r = pn.touch("rotor on", pn.rect(x + w - 60.0, y + h - 15.0, 56.0, 14.0), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     if r.clicked() {
         pn.set(ROTOR, 1.0 - lamp);
     }
-    pn.text(x + w - 26.0, y + h - 7.5, 10.0, Al::Right, clear(PALE, 0.8), "rotor");
-    pn.led(x + w - 14.0, y + h - 7.5, 3.5, rgb(0xff5a30), lamp);
+    pn.fill(x + w - 60.0, y + h - 14.5, 56.0, 13.0, 3.0, clear(DARK, 0.62));
+    pn.text(x + w - 23.0, y + h - 8.0, 11.0, Al::Right, PALE, "rotor");
+    pn.led(x + w - 13.0, y + h - 8.0, 3.5, rgb(0xff5a30), lamp);
     // Turns per minute, on small brass signs.
-    for (ry, k) in [(y + 152.0, 2), (y + 450.0, 3)] {
+    for (ry, k) in [(y + 150.0, 2), (y + 448.0, 3)] {
         if k == 2 && !cab.horn {
             continue;
         }
-        pn.grad(ix + 6.0, ry - 2.0, 62.0, 15.0, 2.0, shade(BRASS, 0.05), shade(BRASS, -0.2));
-        pn.write(Face::Mono, ix + 37.0, ry + 5.5, 10.0, Al::Mid, DARK, &format!("{:.0} rpm", pn.probe(k).abs()));
+        let sign = pn.rect(ix + iw - 72.0, ry - 2.0, 66.0, 17.0);
+        light::shadow(&pn.p, sign, 2.0, 3.0, 0.5);
+        light::lit_box(&pn.p, sign, 2.0, shade(BRASS, -0.06), 0.18);
+        pn.write(Face::Mono, ix + iw - 39.0, ry + 6.5, 11.0, Al::Mid, DARK, &format!("{:.0} rpm", pn.probe(k).abs()));
+    }
+}
+
+/// The boards inside one room: darker the deeper they are.
+fn walls(pn: &Panel, cam: Camera, top: f32, foot: f32, slots: bool) {
+    let mut s = Scene::new(cam);
+    let (w, near) = (HALF.0 + 0.05, 0.3);
+    let (dark, edge) = (rgb(0x1c0f08), rgb(0x5a3520));
+    let (left, right) = (rgb(0x2c180d), rgb(0x6a4026));
+    s.bias = 40.0;
+    s.plain(
+        [p3(-w, foot, DEEP), p3(w, foot, DEEP), p3(w, top, DEEP), p3(-w, top, DEEP)],
+        [rgb(0x3a2012), rgb(0x422515), rgb(0x24130b), rgb(0x1f1009)],
+    );
+    s.bias = 30.0;
+    s.plain([p3(-w, foot, near), p3(-w, foot, DEEP), p3(-w, top, DEEP), p3(-w, top, near)], [left, dark, dark, left]);
+    s.plain([p3(w, foot, DEEP), p3(w, foot, near), p3(w, top, near), p3(w, top, DEEP)], [dark, right, right, dark]);
+    s.plain([p3(-w, foot, near), p3(w, foot, near), p3(w, foot, DEEP), p3(-w, foot, DEEP)], [edge, rgb(0x7a4c2e), dark, dark]);
+    s.plain([p3(-w, top, near), p3(w, top, near), p3(w, top, DEEP), p3(-w, top, DEEP)], [rgb(0x3a2114), rgb(0x3a2114), dark, dark]);
+    // Joints between the boards of the floor.
+    s.bias = 20.0;
+    for k in 1..5 {
+        let z = near + (DEEP - near) * k as f32 / 5.0;
+        s.path(&[p3(-w, foot, z), p3(w, foot, z)], 1.0, Color32::from_black_alpha(90));
+    }
+    if slots {
+        for j in 0..5 {
+            let sy = foot + (top - foot) * (0.16 + 0.17 * j as f32);
+            let slot = |h: f32, c: Color32, s: &mut Scene| {
+                s.plain([p3(-1.2, sy, DEEP), p3(1.2, sy, DEEP), p3(1.2, sy + h, DEEP), p3(-1.2, sy + h, DEEP)], [c; 4]);
+            };
+            slot(0.075, rgb(0x0a0503), &mut s);
+            s.path(&[p3(-1.2, sy, DEEP), p3(1.2, sy, DEEP)], 1.0, clear(rgb(0xd08f52), 0.4));
+        }
+    }
+    s.show(&pn.p);
+}
+
+/// Places in space: along the axis of a lathe, then turned around the upright axis of the rotor.
+fn round(turn: f32) -> impl Fn(P3) -> P3 {
+    let (s, c) = turn.sin_cos();
+    move |q| p3(q.x * c + q.y * s, -q.z, q.y * c - q.x * s)
+}
+
+/// The soft shadow on the floor under something round, `w` wide and `d` deep.
+fn ground(s: &mut Scene, foot: f32, w: f32, d: f32, strength: f32) {
+    let place = |k: usize, r: f32| {
+        let (s, c) = (k as f32 / 14.0 * TAU).sin_cos();
+        p3(c * r * w * 0.5, foot + 0.005, AXIS + s * r * d * 0.5)
+    };
+    let dark = |a: f32| Color32::from_black_alpha((255.0 * a * strength) as u8);
+    s.bias = 20.0;
+    for k in 0..14 {
+        s.plain([place(k, 0.0), place(k + 1, 0.0), place(k + 1, 0.6), place(k, 0.6)], [dark(1.0), dark(1.0), dark(0.7), dark(0.7)]);
+        s.plain([place(k, 0.6), place(k + 1, 0.6), place(k + 1, 1.0), place(k, 1.0)], [dark(0.7), dark(0.7), dark(0.0), dark(0.0)]);
+    }
+    s.bias = 0.0;
+}
+
+/// A motor with its brass cap, and the belt to a wheel of radius `r` on the axis at height `up`.
+fn motor(s: &mut Scene, up: f32, r: f32) {
+    let at = p3(-1.22, up - 0.16, -0.55);
+    s.lathe(at, &[(-0.16, 0.13), (0.11, 0.13), (0.13, 0.0)], 12, rgb(0x6f6c66), |q| q);
+    s.lathe(at, &[(0.13, 0.05), (0.24, 0.05), (0.24, 0.0)], 8, BRASS, |q| q);
+    for (dy, side) in [(0.02, 1.0), (-0.03, -1.0)] {
+        let from = p3(-1.22, up + dy, -0.55 + 0.05 * side);
+        s.path(&[from, p3(-0.55 * r, up + dy, AXIS + 0.84 * r * side)], 2.0, rgb(0x0c0806));
     }
 }
 
 /// The horn with its two bells, of which one is only there for balance.
-fn horn(pn: &Panel, cx: f32, cy: f32, place: f32, cones: bool, arm: f32) {
-    let long = 96.0 * (arm / 0.17).clamp(0.55, 1.35);
-    // Shaft, pulley and belt.
-    pn.grad(cx - 4.0, cy, 8.0, 96.0, 0.0, rgb(0x8d8a84), rgb(0x55524d));
-    pn.grad(cx - 34.0, cy + 58.0, 68.0, 11.0, 3.0, rgb(0xa08a62), rgb(0x5a4a30));
-    pn.line((cx - 34.0, cy + 61.0), (cx - 118.0, cy + 63.0), 1.6, rgb(0x1c1512));
-    pn.line((cx - 34.0, cy + 66.0), (cx - 118.0, cy + 67.0), 1.6, rgb(0x1c1512));
-    motor(pn, cx - 118.0, cy + 65.0);
-    let (s, c) = (place * TAU).sin_cos();
-    // Seen from the front and a little from above: right is s, towards us is c.
-    let bells = if c > 0.0 { [(-1.0, true), (1.0, false)] } else { [(1.0, false), (-1.0, true)] };
-    for (side, dummy) in bells {
-        let (dx, dz) = (side * s, side * c);
-        let body = if dummy { rgb(0x6d665c) } else { rgb(0x2a2724) };
-        let shine = 0.10 + 0.10 * dz;
-        let (ex, ey) = (cx + dx * long, cy + dz * 13.0);
-        let wide = 25.0 * (1.0 + 0.22 * dz);
-        // The way across the bell as one sees it.
-        let flat = (0.22 + 0.78 * dz.abs()).min(1.0);
-        // Seen from the end there is nothing of its side.
-        let n = if (dx * long).abs() > 4.0 { 9 } else { 0 };
-        for k in 0..n {
-            let t0 = k as f32 / n as f32;
-            let t1 = (k + 1) as f32 / n as f32;
-            let r = |t: f32| 5.0 + (wide - 5.0) * t * t;
-            let q = |t: f32, up: f32| (cx + dx * long * t, cy + dz * 13.0 * t + up * r(t));
-            pn.shape(&[q(t0, -1.0), q(t1, -1.0), q(t1, 1.0), q(t0, 1.0)], shade(body, shine * (0.4 + t0)));
-            pn.line(q(t0, -0.55), q(t1, -0.55), 1.4, Color32::from_white_alpha((36.0 * (1.0 - 0.5 * t0)) as u8));
-        }
-        // The mouth is an ellipse.
-        let mouth = |r: f32| -> Vec<(f32, f32)> {
-            (0..28)
-                .map(|k| {
-                    let a = k as f32 / 28.0 * TAU;
-                    (ex + a.cos() * r * flat, ey + a.sin() * r)
-                })
-                .collect()
-        };
-        if dz > -0.15 {
-            pn.shape(&mouth(wide), shade(body, 0.16));
-            pn.shape(&mouth(wide - 2.5), if dummy { rgb(0x4d483f) } else { rgb(0x0b0908) });
-            if cones && !dummy {
-                pn.shape(&mouth(wide * 0.52), rgb(0xb8b1a2));
-                pn.shape(&mouth(wide * 0.36), rgb(0x8d8778));
-            }
-            if !dummy {
-                pn.glow(ex, ey, 26.0, clear(rgb(0xffb050), 0.35 * pn.probe(6).min(1.0)));
-            }
+fn horn(pn: &Panel, s: &mut Scene, arm: f32, level: f32) {
+    let turn = pn.probe(0) * TAU;
+    let long = 0.98 * (arm / 0.17).clamp(0.6, 1.22);
+    let hub = p3(0.0, 1.60, AXIS);
+    // Shaft, wheel and belt.
+    s.lathe(p3(0.0, 0.5, AXIS), &[(0.0, 0.045), (1.0, 0.045)], 10, rgb(0xa9a59c), |q| q);
+    s.lathe(p3(0.0, 0.93, AXIS), &[(0.0, 0.0), (0.0, 0.34), (0.035, 0.30), (0.07, 0.34)], 16, rgb(0xb08a4a), |q| q);
+    motor(s, 0.97, 0.30);
+    swirl(pn, s, pn.probe(2), turn, 1.60, 0.27, long, rgb(0xffc876));
+    for (dummy, turn) in [(true, turn + PI), (false, turn)] {
+        // The outside, and the inside of the mouth from its edge back to the throat.
+        let bell = |t: f32| 0.055 + 0.055 * t + 0.20 * t.powi(3);
+        let shape: Vec<(f32, f32)> = [0.05, 0.40, 0.62, 0.78, 0.90, 1.0].iter().map(|t| (t * long, bell(*t))).collect();
+        let (skin, deep) = if dummy { (rgb(0x6d5a40), rgb(0x4d3c28)) } else { (rgb(0xd29a3c), rgb(0x8a5a22)) };
+        s.gloss = if dummy { 0.25 } else { 0.9 };
+        s.lathe(hub, &shape, 16, skin, round(turn));
+        let edge = [(long, bell(1.0)), (long + 0.02, bell(1.0) + 0.012), (long + 0.02, bell(1.0) - 0.012)];
+        s.lathe(hub, &edge, 16, shade(skin, 0.25), round(turn));
+        s.gloss = 0.3;
+        let inside: Vec<(f32, f32)> = if dummy {
+            // Closed: nothing comes out of this one.
+            vec![(long, bell(1.0)), (long * 0.93, bell(0.93)), (long * 0.93, 0.0)]
         } else {
-            pn.shape(&mouth(wide), shade(body, 0.05));
+            shape.iter().rev().take(4).map(|q| (q.0, q.1 - 0.008)).collect()
+        };
+        s.lathe(hub, &inside, 16, deep, round(turn));
+        if dummy {
+            continue;
         }
+        let out = |t: f32| hub + round(turn)(p3(0.0, t * long, 0.0));
+        if pn.on(CONE) {
+            s.lathe(
+                hub,
+                &[(long * 0.93, 0.05), (long * 1.08, 0.125), (long * 1.10, 0.115), (long * 1.02, 0.0)],
+                14,
+                rgb(0xd8d0bf),
+                round(turn),
+            );
+        }
+        // It throws light where it throws the sound. From behind the bell hides it.
+        let seen = (0.35 + 0.65 * turn.cos()).clamp(0.0, 1.0);
+        s.bias = -0.5;
+        s.glow(out(1.06), 0.46, clear(rgb(0xffb860), (0.16 + 0.60 * level) * seen));
+        s.bias = 0.0;
     }
-    pn.circle(cx, cy, 9.0, rgb(0x3a3632));
-    pn.circle(cx - 2.0, cy - 2.5, 3.0, Color32::from_white_alpha(60));
+    s.gloss = 0.9;
+    s.lathe(hub, &[(-0.13, 0.0), (-0.13, 0.10), (0.12, 0.10), (0.17, 0.0)], 12, rgb(0xc7c1b4), |q| q);
 }
 
-fn motor(pn: &Panel, x: f32, y: f32) {
-    pn.grad(x - 13.0, y - 5.0, 26.0, 30.0, 3.0, rgb(0x7a766e), rgb(0x3b3833));
-    pn.fill(x - 9.0, y - 11.0, 18.0, 7.0, 1.0, rgb(0xa08a62));
-    for k in 0..4 {
-        pn.line((x - 11.0, y + 3.0 + 5.0 * k as f32), (x + 11.0, y + 3.0 + 5.0 * k as f32), 1.0, Color32::from_black_alpha(90));
+/// What turns quickly leaves a trace: a flat ring that fades out behind it.
+fn swirl(pn: &Panel, s: &mut Scene, rpm: f32, turn: f32, up: f32, near: f32, far: f32, color: Color32) {
+    let quick = ((rpm.abs() - 90.0) / 260.0).clamp(0.0, 1.0);
+    if quick <= 0.0 || pn.probe(6) < 0.0 {
+        return;
+    }
+    let (n, back) = (16, -rpm.signum() * (0.5 + 2.4 * quick));
+    let at = |k: usize, r: f32| p3(0.0, up, AXIS) + p3(0.0, 0.0, r).yaw(turn + back * k as f32 / n as f32);
+    let fade = |k: usize, a: f32| clear(color, quick * a * (1.0 - k as f32 / n as f32).powi(2));
+    for k in 0..n {
+        s.plain(
+            [at(k, near), at(k + 1, near), at(k + 1, far), at(k, far)],
+            [fade(k, 0.0), fade(k + 1, 0.0), fade(k + 1, 0.75), fade(k, 0.75)],
+        );
     }
 }
 
-/// Driver, the speaker that looks down, and the amplifier next to it.
-fn speaker(pn: &Panel, x: f32, y: f32, w: f32, h: f32, cab: &Cab) {
-    let cx = x + w / 2.0;
-    let shake = if pn.on(ROTOR) { (pn.time as f32 * 61.0).sin() * 1.6 * pn.probe(5).min(1.0) } else { 0.0 };
+/// Driver, and the speaker that looks down into the drum.
+fn speaker(pn: &Panel, s: &mut Scene, top: f32, foot: f32, cab: &Cab) {
+    let shake = if pn.on(ROTOR) { (pn.time as f32 * 61.0).sin() * 0.016 * pn.probe(5).min(1.0) } else { 0.0 };
+    let foot_of = |y: f32| p3(0.0, y, AXIS);
     if cab.horn {
-        pn.grad(cx - 22.0, y, 44.0, 20.0, 3.0, rgb(0x6a675f), rgb(0x34322e));
-        pn.grad(cx - 15.0, y + 20.0, 30.0, 9.0, 2.0, rgb(0x45423d), rgb(0x262421));
+        s.lathe(foot_of(top), &[(-0.29, 0.0), (-0.29, 0.13), (-0.20, 0.13), (-0.20, 0.23), (0.0, 0.23)], 14, rgb(0x77736a), |q| q);
     }
-    let top = y + 46.0;
-    pn.grad(cx - 30.0, top - 12.0, 60.0, 20.0, 3.0, rgb(0x5f5c55), rgb(0x2f2d2a));
-    pn.shape(&[(cx - 24.0, top + 8.0), (cx + 24.0, top + 8.0), (cx + 88.0, y + h - 12.0), (cx - 88.0, y + h - 12.0)], rgb(0x4a463f));
-    pn.shape(
-        &[
-            (cx - 17.0, top + 16.0 + shake),
-            (cx + 17.0, top + 16.0 + shake),
-            (cx + 78.0, y + h - 14.0 + shake * 0.4),
-            (cx - 78.0, y + h - 14.0 + shake * 0.4),
-        ],
-        rgb(0x1d1916),
-    );
-    for k in 1..5 {
-        let t = k as f32 / 5.0;
-        let (a, b) = (17.0 + 61.0 * t, top + 16.0 + (y + h - 14.0 - top - 16.0) * t);
-        pn.line((cx - a, b + shake * (1.0 - 0.6 * t)), (cx + a, b + shake * (1.0 - 0.6 * t)), 1.0, Color32::from_white_alpha(16));
+    ground(s, foot, 2.4, 1.8, 0.6);
+    // Magnet, basket, cone and rim, from the top to the bottom.
+    let m = foot + 0.80;
+    s.lathe(foot_of(m), &[(-0.10, 0.31), (0.09, 0.31), (0.11, 0.28), (0.11, 0.0)], 16, rgb(0x8a857a), |q| q);
+    s.gloss = 0.15;
+    s.lathe(foot_of(foot + 0.12 + shake), &[(0.0, 0.80), (0.24, 0.53), (0.60, 0.17)], 16, rgb(0x4a3f35), |q| q);
+    s.gloss = 0.7;
+    for k in 0..8 {
+        let a = (k as f32 + 0.5) / 8.0 * TAU;
+        let (r, w) = (|r: f32, y: f32| foot_of(y) + p3(0.0, 0.0, r).yaw(a), p3(0.045, 0.0, 0.0).yaw(a));
+        let (hi, lo) = (r(0.29, m - 0.08), r(0.90, foot + 0.12));
+        s.bias = -0.10;
+        s.solid(&[[lo - w, lo + w, hi + w, hi - w]], rgb(0x9a9488));
+        s.bias = 0.0;
     }
-    pn.fill(cx - 94.0, y + h - 13.0, 188.0, 6.0, 1.0, rgb(0x6d6a63));
-    // Valves that glow with the drive.
+    s.lathe(foot_of(foot), &[(0.0, 0.94), (0.10, 0.94), (0.12, 0.90), (0.12, 0.80)], 20, rgb(0x8a857a), |q| q);
+}
+
+/// The valves of the amplifier. They glow with the drive.
+fn valves(pn: &Panel, cam: Camera, foot: f32) {
     let hot = (pn.probe(5) * (1.0 + pn.v(PUSH) / 14.0)).clamp(0.0, 1.0);
+    let at = cam.see(p3(1.12, foot + 0.55, -0.70)).0 - pn.origin;
+    let (x, y) = (at.x, at.y);
+    pn.fill(x - 38.0, y + 2.0, 76.0, 9.0, 1.0, rgb(0x77736a));
+    pn.fill(x - 38.0, y + 2.0, 76.0, 2.0, 1.0, rgb(0xb8b3a6));
+    pn.fill(x - 32.0, y + 11.0, 5.0, 34.0, 0.0, rgb(0x3b3833));
+    pn.fill(x + 27.0, y + 11.0, 5.0, 34.0, 0.0, rgb(0x3b3833));
     for (k, big) in [(0, true), (1, true), (2, false)] {
-        let (vx, tall) = (x + w - 72.0 + 25.0 * k as f32, if big { 40.0 } else { 27.0 });
-        let vy = y + 58.0 - tall;
-        pn.glow(vx, vy + tall * 0.6, 24.0, clear(rgb(0xff8a30), 0.25 + 0.6 * hot));
+        let (vx, tall) = (x - 24.0 + 24.0 * k as f32, if big { 42.0 } else { 29.0 });
+        let vy = y - tall;
+        pn.glow(vx, vy + tall * 0.6, 30.0, clear(rgb(0xff8a30), 0.25 + 0.6 * hot));
         pn.fill(vx - 8.0, vy, 16.0, tall, 7.0, Color32::from_rgba_unmultiplied(255, 220, 180, 40));
         pn.fill(vx - 3.5, vy + 10.0, 7.0, tall - 16.0, 1.0, rgb(0x5a554d));
-        pn.line((vx, vy + 12.0), (vx, vy + tall - 8.0), 2.0, between(rgb(0xb8501c), rgb(0xffd890), hot));
-        pn.line((vx - 5.5, vy + 6.0), (vx - 5.5, vy + tall - 6.0), 1.0, Color32::from_white_alpha(80));
+        pn.line((vx, vy + 12.0), (vx, vy + tall - 8.0), 2.2, between(rgb(0xb8501c), rgb(0xffe0a0), hot));
+        pn.line((vx - 5.5, vy + 6.0), (vx - 5.5, vy + tall - 6.0), 1.4, Color32::from_white_alpha(110));
         pn.fill(vx - 9.0, vy + tall - 2.0, 18.0, 6.0, 1.0, rgb(0x1b1613));
     }
-    pn.fill(x + w - 88.0, y + 62.0, 76.0, 9.0, 1.0, rgb(0x77736a));
 }
 
 /// A fan has no drum: upright blades go round, and the sound comes through between them.
-fn paddles(pn: &Panel, cx: f32, y: f32, place: f32, blades: usize) {
-    let mut all: Vec<(f32, f32)> = (0..blades)
-        .map(|k| {
-            let a = (place + k as f32 / blades as f32) * TAU;
-            (a.sin(), a.cos())
-        })
-        .collect();
-    all.sort_by(|a, b| a.1.total_cmp(&b.1));
-    pn.ring(cx, y + 116.0, 9.0, 3.0, rgb(0x55524d));
-    pn.grad(cx - 3.0, y, 6.0, 132.0, 0.0, rgb(0x8d8a84), rgb(0x55524d));
-    for (s, c) in all {
-        let (far, lift) = (cx + s * 96.0, c * 12.0);
-        let near = cx + s * 10.0;
-        let light = 0.10 + 0.16 * c;
-        pn.shape(
-            &[(near, y + 14.0 + lift * 0.1), (far, y + 8.0 + lift), (far, y + 96.0 + lift), (near, y + 90.0 + lift * 0.1)],
-            shade(rgb(0x8f9a94), light),
-        );
-        pn.line((far, y + 8.0 + lift), (far, y + 96.0 + lift), 2.0, shade(rgb(0xb9c4bd), light));
+fn paddles(pn: &Panel, s: &mut Scene, top: f32, foot: f32, blades: usize) {
+    let turn = pn.probe(1) * TAU;
+    let (hi, lo) = (top - 0.14, foot + 0.42);
+    ground(s, foot, 2.4, 2.0, 0.6);
+    s.lathe(p3(0.0, foot, AXIS), &[(0.0, 0.05), (top - foot, 0.05)], 10, rgb(0xa9a59c), |q| q);
+    s.lathe(p3(0.0, foot, AXIS), &[(0.18, 0.0), (0.18, 0.22), (0.26, 0.22), (0.26, 0.0)], 24, rgb(0xb08a4a), |q| q);
+    motor(s, foot + 0.24, 0.22);
+    swirl(pn, s, pn.probe(3), turn, 0.5 * (hi + lo), 0.2, 1.0, rgb(0xcfe0d6));
+    for k in 0..blades {
+        let a = turn + k as f32 / blades as f32 * TAU;
+        // A little bent, so that the light runs over them.
+        let at = |i: usize, j: usize| {
+            let t = i as f32 / 6.0;
+            p3(0.0, hi + (lo - hi) * j as f32, AXIS) + p3(0.10 * (t * PI).sin(), 0.0, 0.08 + 0.92 * t).yaw(a)
+        };
+        s.sheet(7, 2, at, |i, _| shade(rgb(0x9fb0a6), 0.05 * i as f32 - 0.1));
     }
-    pn.grad(cx - 9.0, y + 6.0, 18.0, 90.0, 4.0, rgb(0x6d6a63), rgb(0x3a3733));
-    pn.line((cx - 9.0, y + 112.0), (cx - 132.0, y + 116.0), 1.6, rgb(0x1c1512));
-    motor(pn, cx - 132.0, y + 112.0);
+    s.lathe(p3(0.0, lo - 0.04, AXIS), &[(0.0, 0.0), (0.0, 0.11), (hi - lo + 0.08, 0.11), (hi - lo + 0.08, 0.0)], 18, rgb(0x7d7a72), |q| q);
 }
 
-fn drum(pn: &Panel, cx: f32, y: f32, place: f32, cab: &Cab) {
-    let (rx, ry, tall) = (92.0 * (cab.arm.1 / 0.13).clamp(0.62, 1.25), 14.0, 96.0);
-    let oval = |yy: f32, r: f32| -> Vec<(f32, f32)> {
-        (0..36)
-            .map(|k| {
-                let a = k as f32 / 36.0 * TAU;
-                (cx + a.cos() * rx * r, yy + a.sin() * ry * r)
-            })
-            .collect()
-    };
-    pn.shape(&oval(y + tall + 6.0, 1.06), Color32::from_black_alpha(120));
-    pn.shape(&oval(y + tall, 1.0), rgb(0x3d342b));
-    // The mantle in strips, so that the light and the opening go round.
-    let n = 40;
-    for k in 0..n {
-        let (a, b) = (k as f32 / n as f32 * 0.5, (k + 1) as f32 / n as f32 * 0.5);
-        // 0 is left, 0.25 in front, 0.5 right.
-        let at = |t: f32| (cx - (t * TAU).cos() * rx, (t * TAU).sin() * ry);
-        let ((x0, d0), (x1, d1)) = (at(a), at(b));
-        let mid = 0.5 * (a + b);
-        let blades = cab.blades.max(1.0);
-        // The place of the opening as seen from the front.
-        let turn = ((mid - 0.25 + place) * blades + 0.5).rem_euclid(1.0) - 0.5;
-        let open = turn.abs() < 0.13 * if blades > 1.5 { 1.6 } else { 1.0 };
-        let light = 0.30 * (mid * TAU).sin() - 0.18 + 0.05 * ((mid - place) * 60.0).sin();
-        let c = shade(rgb(0x8a7660), light);
-        pn.shape(&[(x0, y + d0), (x1, y + d1), (x1, y + tall + d1), (x0, y + tall + d0)], c);
-        if open {
-            pn.shape(
-                &[(x0, y + 22.0 + d0), (x1, y + 22.0 + d1), (x1, y + tall - 12.0 + d1), (x0, y + tall - 12.0 + d0)],
-                shade(rgb(0x0e0a07), 0.10 * (turn / 0.13).abs()),
-            );
+/// The drum of thin wood. The speaker blows into it from above, and a bent board inside throws
+/// the sound out through the opening.
+fn drum(pn: &Panel, s: &mut Scene, top: f32, foot: f32, cab: &Cab, level: f32) {
+    let turn = pn.probe(1) * TAU;
+    let r = 0.98 * (cab.arm.1 / 0.13).clamp(0.66, 1.12);
+    let (hi, lo) = (top - 0.36, foot + 0.27);
+    ground(s, foot, 2.6 * r, 2.2 * r, 0.75);
+    s.lathe(p3(0.0, foot, AXIS), &[(0.0, 0.05), (lo - foot, 0.05)], 10, rgb(0xa9a59c), |q| q);
+    s.lathe(p3(0.0, foot, AXIS), &[(0.15, 0.40), (0.19, 0.36), (0.23, 0.40), (0.23, 0.2)], 16, rgb(0xb08a4a), |q| q);
+    motor(s, foot + 0.19, 0.36);
+    let open = 0.62;
+    let at = |a: f32, y: f32| p3(0.0, y, AXIS) + p3(0.0, 0.0, r).yaw(turn + a);
+    let (pale, inside) = (rgb(0xbd8f58), rgb(0x37251a));
+    // Staves, dark at their joints; seen from inside the wood is raw.
+    let stave = |k: usize| shade(pale, if k % 4 == 0 { -0.11 } else { 0.015 * ((k * 7) % 4) as f32 - 0.03 });
+    s.gloss = 0.35;
+    const N: usize = 32;
+    let (up, down) = (hi - 0.15, lo + 0.12);
+    let (first, long) = (open, TAU - 2.0 * open);
+    let step = TAU / N as f32;
+    for k in 0..N {
+        // The opening is in front of the middle: there only the bands above and below are left.
+        let a = step * k as f32;
+        let gap = a + 0.5 * step < open || a + 0.5 * step > TAU - open;
+        let whole = [(lo, hi), (lo, hi)];
+        for (y0, y1) in if gap { [(up, hi), (lo, down)] } else { whole }.into_iter().take(1 + gap as usize) {
+            s.solid(&[[at(a, y0), at(a + step, y0), at(a + step, y1), at(a, y1)]], stave(k));
         }
     }
-    pn.shape(&oval(y, 1.0), rgb(0xa08a70));
-    pn.shape(&oval(y, 0.80), rgb(0x1a120c));
-    pn.grad(cx - 3.5, y + tall + 8.0, 7.0, 30.0, 0.0, rgb(0x8d8a84), rgb(0x55524d));
-    pn.line((cx - rx, y + tall - 6.0), (cx - 132.0, y + tall + 6.0), 1.6, rgb(0x1c1512));
-    pn.line((cx - rx + 6.0, y + tall + 3.0), (cx - 132.0, y + tall + 10.0), 1.6, rgb(0x1c1512));
-    motor(pn, cx - 132.0, y + tall + 10.0);
+    // The inside is dark.
+    s.gloss = 0.0;
+    let within = |k: usize, y: f32| {
+        let q = at(first + long * k as f32 / 12.0, y);
+        p3(q.x * 0.97, y, AXIS + (q.z - AXIS) * 0.97)
+    };
+    for k in 0..12 {
+        s.solid(&[[within(k + 1, down), within(k, down), within(k, up), within(k + 1, up)]], inside);
+    }
+    for (y0, y1) in [(hi, up), (down, lo)] {
+        s.lathe(p3(0.0, 0.0, AXIS), &[(y0, r * 0.97), (y1, r * 0.97)], 18, inside, |q| q);
+    }
+    // Hoops of brass at both ends.
+    s.gloss = 0.9;
+    for y in [hi - 0.03, lo + 0.03] {
+        // They lie on top of the staves.
+        s.bias = -0.5;
+        s.lathe(p3(0.0, y, AXIS), &[(-0.022, r + 0.012), (0.022, r + 0.012)], 26, rgb(0xc08f3c), |q| q);
+    }
+    s.bias = 0.0;
+    s.gloss = 0.2;
+    // The floor of the drum, and the board that bends the sound to the side.
+    s.bias = 0.3;
+    s.lathe(p3(0.0, lo + 0.02, AXIS), &[(0.0, r * 0.97), (0.0, 0.0)], 16, inside, |q| q);
+    s.bias = 0.0;
+    let board = |i: usize, j: usize| {
+        let (u, v) = (i as f32 / 4.0 * 2.0 - 1.0, j as f32 / 5.0);
+        let z = -0.78 * r + 1.5 * r * v;
+        let wide = (r * r * 0.90 - z * z).max(0.02).sqrt().min(r * 0.62);
+        p3(0.0, hi - 0.06 + (lo + 0.10 - hi) * (v * FRAC_PI_2).sin().powf(1.4), AXIS) + p3(u * wide, 0.0, z).yaw(turn)
+    };
+    s.sheet(5, 6, board, |_, j| between(rgb(0x3c2a1b), rgb(0xd09a58), (j as f32 / 5.0).powi(2) * (0.45 + 0.55 * level)));
+    // Light out of the opening while it can be seen.
+    let seen = (0.2 + 0.8 * turn.cos()).clamp(0.0, 1.0);
+    s.bias = -0.6;
+    s.glow(at(0.0, 0.5 * (up + down)), 0.60, clear(rgb(0xff7a48), (0.06 + 0.34 * level) * seen));
+    s.bias = 0.0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -299,57 +417,61 @@ fn plan(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, cab: &Cab) {
     plate(pn, x, y, w, h, "Microphones");
     pn.pick_bare(MIC, x + 118.0, y + 7.0, 102.0);
     pn.text(x + w - 14.0, y + 17.0, 11.0, Al::Right, pn.th.dim, "drag them around");
-    let (gx, gy, gw, gh) = (x + 10.0, y + 34.0, w - 20.0, h - 98.0);
-    pn.fill(gx, gy, gw, gh, 2.0, rgb(0x1a0f0a));
-    let (cx, cy) = (gx + gw / 2.0, gy + gh * 0.40);
+    let (gx, gy, gw, gh) = (x + 10.0, y + 34.0, w - 20.0, h - 108.0);
+    let ground = pn.rect(gx, gy, gw, gh);
+    let (cx, cy) = (gx + gw / 2.0, gy + gh * 0.42);
+    // The floor in the light of one lamp above the cabinet.
+    light::field(&pn.p, ground, 3.0, 13, 9, |u, v| {
+        let far = ((u - 0.5) * gw / gh).hypot(v - 0.42);
+        between(rgb(0x4a2c1a), rgb(0x140b07), (far * 1.25).min(1.0).sqrt())
+    });
+    light::texture(&pn.p, ground, 3.0, Surface::Wood, 0.25);
     // Distance on a scale that opens near the cabinet.
     let to = |d: f32| 34.0 + 74.0 * (d / 0.3).ln() / 10f32.ln();
     let clip = pn.p.clip_rect();
     pn.p.set_clip_rect(pn.rect(gx, gy, gw, gh));
-    for (d, name) in [(0.3, ""), (0.5, "0.5 m"), (1.0, "1 m"), (2.0, "2 m"), (3.0, "3 m")] {
-        pn.ring(cx, cy, to(d), 1.0, clear(PALE, 0.13));
-        if !name.is_empty() {
-            pn.text(cx + 3.0, cy + to(d) + 6.0, 9.0, Al::Left, clear(PALE, 0.4), name);
-        }
+    for d in [0.3, 0.5, 1.0, 2.0, 3.0] {
+        pn.ring(cx, cy, to(d), 1.0, clear(PALE, 0.16));
     }
-    // The cabinet from above, its doors, and what leaves the mouths.
+    // The cabinet from above, its doors, and what leaves the mouths: the sound flies on while the
+    // mouth turns, so that it winds itself around the cabinet. The faster, the tighter.
     let k = 26.0 / 0.36;
     let (bw, bh) = ((cab.half.0 * k).clamp(16.0, 34.0), (cab.half.1 * k).clamp(14.0, 30.0));
-    let level = pn.probe(6).min(1.0);
+    let level = pn.probe(6).clamp(0.0, 1.0).sqrt();
     let on = pn.on(ROTOR);
-    for (mouth, c) in [(1usize, rgb(0xd8583a)), (0, BRASS)] {
+    let flies = (pn.time as f32 * 1.6).fract();
+    for (mouth, c) in [(1usize, rgb(0xe8603c)), (0, rgb(0xf0b448))] {
         if (mouth == 0 && !cab.horn) || !on {
             continue;
         }
-        let place = pn.probe(mouth);
-        let (s, q) = (place * TAU).sin_cos();
-        // A fan of light where it looks.
-        for j in 0..6 {
-            let far = 20.0 + 22.0 * j as f32;
-            let open = 0.34;
-            let edge = |a: f32, r: f32| {
-                let (s, q) = (place * TAU + a).sin_cos();
-                (cx + s * r, cy + q * r)
-            };
-            pn.shape(
-                &[
-                    edge(-open, far),
-                    edge(0.0, far * 1.04),
-                    edge(open, far),
-                    edge(open, far + 22.0),
-                    edge(0.0, (far + 22.0) * 1.04),
-                    edge(-open, far + 22.0),
-                ],
-                clear(c, (0.05 + 0.22 * level) * (1.0 - j as f32 / 6.0)),
-            );
+        let place = pn.probe(mouth) * TAU;
+        let speed = pn.probe(2 + mouth) / 60.0 * TAU;
+        for j in 0..8 {
+            let far = j as f32 + flies;
+            let (r, then) = (24.0 + 16.5 * far, place - speed * 0.050 * far);
+            let bright = (0.16 + 0.84 * level) * (1.0 - far / 8.5).max(0.0) * (far * 1.5).min(1.0);
+            let wave: Vec<Pos2> = (0..7)
+                .map(|i| {
+                    let a = then + 0.50 * (i as f32 / 3.0 - 1.0);
+                    pn.at(cx + a.sin() * r, cy + a.cos() * r)
+                })
+                .collect();
+            light::neon(&pn.p, &wave, 1.3 + 1.2 * bright, 7.0, clear(c, bright));
         }
-        pn.line((cx, cy), (cx + s * 18.0, cy + q * 18.0), 4.0, c);
+        let (s, q) = place.sin_cos();
+        pn.line((cx, cy), (cx + s * 18.0, cy + q * 18.0), 4.5, c);
+        pn.circle(cx + s * 18.0, cy + q * 18.0, 3.6, shade(c, 0.3));
     }
     pn.frame(cx - bw, cy - bh, 2.0 * bw, 2.0 * bh, 2.0, 3.0, rgb(0x8a5430));
     let gap = bw * pn.v(DOORS);
     pn.line((cx - gap, cy + bh - 1.5), (cx + gap, cy + bh - 1.5), 4.0, rgb(0x1a0f0a));
     pn.circle(cx, cy, 3.0, PALE);
-    pn.text(cx, gy + gh - 8.0, 9.5, Al::Mid, clear(PALE, 0.5), "front");
+    for (d, name) in [(1.0, "1 m"), (3.0, "3 m")] {
+        let right = cx - to(d) - 3.0;
+        light::haze(&pn.p, pn.rect(right - 20.0, cy - 4.0, 18.0, 8.0), 4.0, 7.0, clear(rgb(0x1d100a), 0.75));
+        pn.text(right, cy, 11.0, Al::Right, clear(PALE, 0.85), name);
+    }
+    pn.text(cx, gy + gh - 9.0, 11.0, Al::Mid, clear(PALE, 0.85), "front");
     let mics: [(P, P, &str, Color32); 4] =
         [(D1_A, D1_D, "L", rgb(0xd8583a)), (D2_A, D2_D, "R", rgb(0xd8583a)), (H1_A, H1_D, "L", BRASS), (H2_A, H2_D, "R", BRASS)];
     for (k, (a, d, name, c)) in mics.into_iter().enumerate() {
@@ -370,23 +492,27 @@ fn plan(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, cab: &Cab) {
         }
         let held = r.hovered() || r.dragged();
         // Body towards the outside, basket towards the cabinet.
-        pn.line((mx, my), (mx + s * 17.0, my + q * 17.0), 5.0, rgb(0x6d6a63));
-        pn.circle(mx, my, if held { 10.0 } else { 8.5 }, shade(c, if held { 0.2 } else { 0.0 }));
-        pn.ring(mx, my, if held { 10.0 } else { 8.5 }, 1.2, DARK);
+        let size = if held { 11.0 } else { 9.5 };
+        light::shadow_round(&pn.p, pn.at(mx, my), size, 6.0, 0.6);
+        pn.line((mx, my), (mx + s * 19.0, my + q * 19.0), 6.0, rgb(0x4d4a45));
+        pn.line((mx - 0.8, my - 0.8), (mx + s * 19.0 - 0.8, my + q * 19.0 - 0.8), 2.0, rgb(0xa8a49a));
+        light::ball(&pn.p, pn.at(mx, my), size, shade(c, if held { 0.35 } else { 0.18 }), 0.4);
         pn.write(Face::Serif, mx, my, 11.0, Al::Mid, DARK, name);
         if held {
             let text = format!("{:.2} m, {:.0}°", pn.v(d), pn.v(a));
             pn.fill(gx + 6.0, gy + 6.0, 92.0, 17.0, 2.0, DARK);
-            pn.text(gx + 52.0, gy + 14.5, 10.5, Al::Mid, c, &text);
+            pn.text(gx + 52.0, gy + 14.5, 11.0, Al::Mid, shade(c, 0.12), &text);
         }
     }
+    light::inner_shadow(&pn.p, ground, 3.0, 12.0, 0.6);
     pn.p.set_clip_rect(clip);
     pn.circle(gx + gw - 52.0, gy + 12.0, 4.0, BRASS);
-    pn.text(gx + gw - 44.0, gy + 12.0, 10.0, Al::Left, clear(PALE, 0.7), "horn");
+    pn.text(gx + gw - 44.0, gy + 12.0, 11.0, Al::Left, clear(PALE, 0.9), "horn");
     pn.circle(gx + gw - 52.0, gy + 27.0, 4.0, rgb(0xd8583a));
-    pn.text(gx + gw - 44.0, gy + 27.0, 10.0, Al::Left, clear(PALE, 0.7), "drum");
+    pn.text(gx + gw - 44.0, gy + 27.0, 11.0, Al::Left, clear(PALE, 0.9), "drum");
     for (k, (p, name)) in [(SPREAD, "Width"), (ROOM, "Room"), (ROOM_SIZE, "Room size"), (MOTOR, "Motor, wind")].into_iter().enumerate() {
-        dial(pn, p, x + 50.0 + 90.0 * k as f32, y + h - 38.0, 15.0, name);
+        let r = if k == 0 { 21.0 } else { 15.0 };
+        dial(pn, p, x + 50.0 + 90.0 * k as f32, y + h - 28.0 - r, r, name);
     }
 }
 
@@ -396,31 +522,40 @@ fn plan(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, cab: &Cab) {
 fn speed(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     plate(pn, x, y, w, h, "Speed");
     pn.pick_bare(HAND, x + w - 126.0, y + 7.0, 114.0);
-    // The half moon.
-    let (cx, cy, r) = (x + 104.0, y + 116.0, 66.0);
-    let moon: Vec<(f32, f32)> = (0..=36)
-        .map(|k| {
-            let a = std::f32::consts::PI + k as f32 / 36.0 * std::f32::consts::PI;
-            (cx + a.cos() * r, cy + a.sin() * r)
-        })
-        .collect();
-    let mut plate_: Vec<(f32, f32)> = moon.clone();
-    plate_.push((cx + r, cy + 12.0));
-    plate_.push((cx - r, cy + 12.0));
-    pn.shape(&plate_.iter().map(|q| (q.0 + 1.5, q.1 + 3.0)).collect::<Vec<_>>(), Color32::from_black_alpha(120));
-    pn.shape(&plate_, rgb(0xb98a35));
-    pn.shape(
-        &moon
-            .iter()
-            .map(|q| (cx + (q.0 - cx) * 0.94, cy + (q.1 - cy) * 0.94))
-            .chain([(cx + r * 0.94, cy + 9.0), (cx - r * 0.94, cy + 9.0)])
-            .collect::<Vec<_>>(),
-        rgb(0x20130c),
-    );
+    // The half moon: a hollow in a frame of polished brass.
+    let (cx, cy, r) = (x + 104.0, y + 124.0, 78.0);
+    let around = |r: f32, foot: f32| -> Vec<(f32, f32)> {
+        let arc = (0..=24).map(|k| PI + k as f32 / 24.0 * PI).map(|a| (cx + a.cos() * r, cy + a.sin() * r));
+        arc.chain([(cx + r, cy + foot), (cx - r, cy + foot)]).collect()
+    };
+    for k in [0.0, 2.5] {
+        pn.shape(&around(r + 4.0 - k, 14.0 - k).iter().map(|q| (q.0 + 3.0, q.1 + 5.0)).collect::<Vec<_>>(), Color32::from_black_alpha(66));
+    }
+    pn.shape(&around(r, 12.0), rgb(0xa87a2c));
+    let brass = |k: usize| shade(rgb(0xc9963c), 0.42 * Vec2::angled(PI + k as f32 / 24.0 * PI).dot(light::FROM) - 0.08);
+    // One mesh for the whole arc: its edges lie on brass and under the dark hollow.
+    let mut arc = Shape::Mesh(Arc::default());
+    if let Shape::Mesh(m) = &mut arc {
+        let m = Arc::make_mut(m);
+        for k in 0..=24 {
+            let (s, c) = (PI + k as f32 / 24.0 * PI).sin_cos();
+            m.colored_vertex(pn.at(cx + c * (r - 0.6), cy + s * (r - 0.6)), brass(k));
+            m.colored_vertex(pn.at(cx + c * (r - 7.0), cy + s * (r - 7.0)), brass(k));
+        }
+        for k in 0..24 {
+            let a = 2 * k;
+            m.add_triangle(a, a + 1, a + 2);
+            m.add_triangle(a + 2, a + 1, a + 3);
+        }
+    }
+    pn.p.add(arc);
+    pn.shape(&around(r - 6.0, 7.0), rgb(0x1b0f09));
+    pn.shape(&around(r - 9.0, 4.0), rgb(0x2a180e));
+    pn.shape(&around(r * 0.36, 4.0), rgb(0x1b0f09));
     let live = pn.probe(4);
     for (k, name) in SPEEDS.iter().enumerate() {
         let a = -std::f32::consts::FRAC_PI_2 + (k as f32 - 1.0) * 0.95;
-        let (tx, ty) = (cx + a.cos() * r * 0.73, cy + a.sin() * r * 0.73);
+        let (tx, ty) = (cx + a.cos() * r * 0.755, cy + a.sin() * r * 0.755);
         let hit =
             pn.touch(("speed", k), pn.rect(tx - 24.0, ty - 18.0, 48.0, 40.0), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
         if hit.clicked() {
@@ -430,15 +565,15 @@ fn speed(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
         pn.write(
             Face::Serif,
             tx,
-            ty - if k == 1 { 6.0 } else { 0.0 },
-            13.0,
+            ty - if k == 1 { 4.0 } else { 0.0 },
+            14.0,
             Al::Mid,
             if here {
-                BRASS
+                shade(BRASS, 0.2)
             } else if hit.hovered() {
                 PALE
             } else {
-                clear(PALE, 0.55)
+                clear(PALE, 0.72)
             },
             name,
         );
@@ -446,18 +581,25 @@ fn speed(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     // The lever stands where the rotor is asked to be.
     let a = -std::f32::consts::FRAC_PI_2 + (live - 1.0) * 0.95;
     let (s, q) = (a.sin(), a.cos());
-    pn.line((cx, cy + 1.0), (cx + q * 24.0, cy + s * 24.0), 9.0, rgb(0x151010));
-    pn.line((cx, cy), (cx + q * 23.0, cy + s * 23.0), 6.0, rgb(0xd8cfbf));
-    pn.circle(cx + q * 24.0, cy + s * 24.0, 7.0, rgb(0xefe6d3));
-    pn.circle(cx + q * 24.0 - 2.0, cy + s * 24.0 - 2.0, 2.3, Color32::WHITE);
+    let end = (cx + q * 31.0, cy + s * 31.0);
+    pn.line((cx + 2.0, cy + 5.0), (end.0 + 3.0, end.1 + 6.0), 9.0, Color32::from_black_alpha(110));
+    light::shadow_round(&pn.p, pn.at(end.0, end.1), 10.0, 10.0, 0.6);
+    pn.line((cx, cy), end, 9.0, rgb(0x6f6a60));
+    pn.line((cx - 0.8, cy - 0.8), (end.0 - 0.8, end.1 - 0.8), 5.0, rgb(0xcfc8ba));
+    pn.line((cx - 1.4, cy - 1.4), (end.0 - 1.4, end.1 - 1.4), 1.6, Color32::WHITE);
     let hub = pn.at(cx, cy);
-    let k = pn.at(1.0, 0.0).x - pn.at(0.0, 0.0).x;
-    disc(&pn.p, hub, 11.0 * k, |a, t| shade(BRASS, 0.35 * (a * TAU * 2.0).sin() * t));
+    light::shadow_round(&pn.p, hub, 13.0, 6.0, 0.6);
+    disc(&pn.p, hub, 13.0, |a, t| shade(BRASS, 0.35 * (a * TAU * 2.0).sin() * t));
+    light::rim_round(&pn.p, hub, 13.0, 3.0, 0.6);
+    light::ball(&pn.p, pn.at(end.0, end.1), 10.0, rgb(0xf2e8d4), 1.0);
     // Dials that show how fast both really turn.
     for (k, (name, c)) in [("horn", BRASS), ("drum", rgb(0xd8583a))].into_iter().enumerate() {
         let (mx, my) = (x + 226.0 + 80.0 * k as f32, y + 92.0);
+        light::shadow_round(&pn.p, pn.at(mx, my), 34.0, 8.0, 0.55);
         pn.circle(mx, my, 34.0, rgb(0xb98a35));
-        pn.circle(mx, my, 31.0, rgb(0xf0e2bf));
+        light::rim_round(&pn.p, pn.at(mx, my), 34.0, 4.0, 0.7);
+        pn.circle(mx, my, 30.5, rgb(0xeadbb6));
+        light::rim_round(&pn.p, pn.at(mx, my), 31.0, 4.0, -0.5);
         for j in 0..=8 {
             let a = (0.375 + 0.75 * j as f32 / 8.0) * TAU;
             pn.line(
@@ -471,7 +613,7 @@ fn speed(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
         let a = (0.375 + 0.75 * (rpm / 700.0).min(1.0)) * TAU;
         pn.line((mx - a.cos() * 6.0, my - a.sin() * 6.0), (mx + a.cos() * 24.0, my + a.sin() * 24.0), 1.8, rgb(0x8c2a14));
         pn.circle(mx, my, 3.5, DARK);
-        pn.write(Face::Serif, mx, my + 18.0, 10.0, Al::Mid, rgb(0x4a3a22), &format!("{rpm:.0}"));
+        pn.write(Face::Serif, mx, my + 18.0, 11.0, Al::Mid, rgb(0x3a2c18), &format!("{rpm:.0}"));
         pn.text(mx, my + 45.0, 11.0, Al::Mid, c, name);
     }
     let beat = pn.on(BEAT);
@@ -493,7 +635,7 @@ fn speed(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     pn.switch_named(D_BACK, x + 14.0, y + 296.0, "Drum the other way");
     for (k, (p, name)) in [(BEAT_SLOW, "Slow turn"), (BEAT_FAST, "Fast turn")].into_iter().enumerate() {
         let px = x + 176.0 + 88.0 * k as f32;
-        pn.text(px, y + 268.0, 11.0, Al::Left, if beat { PALE } else { clear(PALE, 0.4) }, name);
+        pn.text(px, y + 268.0, 11.0, Al::Left, if beat { PALE } else { clear(PALE, 0.72) }, name);
         pn.pick_bare(p, px, y + 280.0, 80.0);
     }
 }
@@ -511,14 +653,14 @@ fn box_of(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32, cab: &Cab) {
     let border = format!("{:.0} Hz", cab.cross * pn.v(CROSS));
     dial(pn, CROSS, x + 286.0, y + 116.0, 12.0, "");
     pn.text(x + 304.0, y + 110.0, 11.0, Al::Left, PALE, "Border");
-    pn.text(x + 304.0, y + 124.0, 11.0, Al::Left, if cab.horn { BRASS } else { clear(PALE, 0.3) }, &border);
+    pn.text(x + 304.0, y + 124.0, 11.0, Al::Left, if cab.horn { BRASS } else { clear(PALE, 0.72) }, &border);
 }
 
 fn amplifier(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     plate(pn, x, y, w, h, "Amplifier");
     pn.pick_bare(AMP, x + 104.0, y + 7.0, 132.0);
     for (k, (p, name, r)) in
-        [(IN, "Input", 17.0), (PUSH, "Drive", 24.0), (AMP_TONE, "Tone", 17.0), (BACK, "With level", 17.0)].into_iter().enumerate()
+        [(IN, "Input", 17.0), (PUSH, "Drive", 30.0), (AMP_TONE, "Tone", 17.0), (BACK, "With level", 17.0)].into_iter().enumerate()
     {
         dial(pn, p, x + 48.0 + 88.0 * k as f32, y + 72.0, r, name);
     }
@@ -575,6 +717,6 @@ fn lower(pn: &mut Panel, x: f32, y: f32, h: f32) {
     for (k, (p, name)) in
         [(SIDES, "Sides in"), (LOW, "Low cut"), (HIGH, "High cut"), (MIX, "Mix"), (LEVEL, "Level")].into_iter().enumerate()
     {
-        dial(pn, p, c + 31.0 + 54.0 * k as f32, y + 66.0, 15.0, name);
+        dial(pn, p, c + 31.0 + 54.0 * k as f32, y + 66.0, if k == 3 { 20.0 } else { 15.0 }, name);
     }
 }

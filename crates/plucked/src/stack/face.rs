@@ -4,6 +4,7 @@
 use super::P::{self, *};
 use super::{AMPS, BANDS, BESIDE, CABS, cab};
 use wright_core::NOTES;
+use wright_core::face::light::{self, Camera, P3, Scene, p3};
 use wright_core::face::*;
 use wright_dsp::{db, to_db};
 
@@ -48,11 +49,15 @@ pub fn draw(pn: &mut Panel) {
 // -------------------------------------------------------------------------------------- the head
 
 fn head(pn: &mut Panel) {
-    pn.glow(590.0, 214.0, 560.0, Color32::from_black_alpha(90));
-    pn.fill(12.0, 6.0, 1156.0, 218.0, 10.0, rgb(0x060606));
-    pn.surface(14.0, 8.0, 1152.0, 214.0, Surface::Tolex, rgb(0x1a1a1b));
-    pn.fill(14.0, 8.0, 1152.0, 214.0, 4.0, Color32::from_black_alpha(150));
-    pn.frame(22.0, 15.0, 1136.0, 200.0, 6.0, 1.6, rgb(0xbdb8aa));
+    let whole = pn.rect(13.0, 7.0, 1154.0, 216.0);
+    light::shadow(&pn.p, whole, 11.0, 12.0, 0.75);
+    light::lit_box(&pn.p, whole, 11.0, rgb(0x222123), 0.30);
+    light::texture(&pn.p, whole.shrink(2.0), 9.0, Surface::Tolex, 0.10);
+    // The white cord around the front, which lies deeper than the box.
+    let front = pn.rect(24.0, 16.0, 1132.0, 198.0);
+    light::hollow(&pn.p, front, 7.0, rgb(0x0a0a0b), 10.0);
+    pn.frame(23.0, 15.0, 1134.0, 200.0, 7.0, 3.0, rgb(0x6f6b60));
+    pn.frame(23.0, 14.6, 1134.0, 200.0, 7.0, 1.3, rgb(0xd8d2c2));
     tubes(pn, 30.0, 22.0, 800.0, 104.0);
     tuner(pn, 842.0, 22.0, 308.0, 104.0);
     // Silver panel.
@@ -113,32 +118,47 @@ fn tubes(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
             }
             continue;
         }
-        pn.grad(cx - tw / 2.0, top, tw, tall, tw * 0.45, clear(rgb(0xc9d6dc), 0.20), clear(rgb(0x8fa0a8), 0.10));
-        // Grey plates with the red hot wire between them.
-        pn.grad(cx - tw * 0.30, top + tall * 0.24, tw * 0.60, tall * 0.54, 2.0, rgb(0x5b5a5c), rgb(0x29282a));
-        pn.fill(cx - 1.6, top + tall * 0.20, 3.2, tall * 0.62, 1.6, between(rgb(0x3a1d10), rgb(0xffb65a), heat.min(1.0)));
+        // The glass is round: dark in the middle, light runs along both edges.
+        let bulb = pn.rect(cx - tw / 2.0, top, tw, tall);
+        light::field(&pn.p, bulb, tw * 0.46, 8, 3, |u, _| {
+            let edge = (2.0 * u - 1.0).abs().powi(3);
+            clear(between(rgb(0xffb070), rgb(0xd5e2e8), edge), 0.05 + 0.34 * edge)
+        });
+        // Grey plates, round as well, with the red hot wire between them.
+        let plates = pn.rect(cx - tw * 0.31, top + tall * 0.24, tw * 0.62, tall * 0.54);
+        light::field(&pn.p, plates, 2.5, 6, 2, |u, v| {
+            let round = 1.0 - (2.0 * u - 0.75).powi(2);
+            between(rgb(0x17161a), rgb(0x8d8a8c), 0.15 + 0.65 * round.max(0.0) - 0.22 * v)
+        });
+        pn.glow(cx, top + tall * 0.52, tall * 0.42, clear(rgb(0xff8a30), 0.75 * heat.min(1.2)));
+        let wire = [pn.at(cx, top + tall * 0.21), pn.at(cx, top + tall * 0.81)];
+        light::neon(&pn.p, &wire, 2.4, 12.0 * heat.clamp(0.1, 1.3), between(rgb(0x3a1d10), rgb(0xffb65a), heat.min(1.0)));
         for s in [-1.0, 1.0] {
-            pn.fill(cx + s * tw * 0.17 - 1.0, top + tall * 0.26, 2.0, tall * 0.50, 1.0, clear(rgb(0xff7a2a), 0.75 * heat.min(1.0)));
+            pn.fill(cx + s * tw * 0.19 - 1.0, top + tall * 0.27, 2.0, tall * 0.48, 1.0, clear(rgb(0xff7a2a), 0.85 * heat.min(1.0)));
+            pn.fill(cx + s * tw * 0.36 - 0.7, top + tall * 0.16, 1.4, tall * 0.70, 0.7, clear(rgb(0xb8b4ae), 0.45));
         }
         // The silver getter at the top and light on the glass.
-        pn.grad(cx - tw * 0.30, top + 3.0, tw * 0.60, tall * 0.13, 4.0, clear(rgb(0xe8eef0), 0.55), clear(rgb(0xe8eef0), 0.05));
-        pn.fill(cx - tw * 0.38, top + tall * 0.18, 2.4, tall * 0.58, 1.2, clear(Color32::WHITE, 0.22));
-        pn.fill(cx - tw * 0.56, y + h - 9.0, tw * 1.12, 9.0, 1.0, rgb(0x2a1f18));
+        pn.grad(cx - tw * 0.36, top + 3.0, tw * 0.72, tall * 0.16, 6.0, clear(rgb(0xf2f6f8), 0.75), clear(rgb(0xb8c0c4), 0.05));
+        pn.fill(cx - tw * 0.40, top + tall * 0.16, 2.6, tall * 0.62, 1.3, clear(Color32::WHITE, 0.50));
+        pn.fill(cx + tw * 0.33, top + tall * 0.24, 1.4, tall * 0.46, 0.7, clear(Color32::WHITE, 0.26));
+        // The socket.
+        light::lit_box(&pn.p, pn.rect(cx - tw * 0.58, y + h - 10.0, tw * 1.16, 12.0), 2.0, rgb(0x3b2a20), 0.8);
     }
     // Cloth.
     let mut gx = x;
     while gx < x + w {
-        pn.line((gx, y), (gx, y + h), 1.0, Color32::from_black_alpha(70));
-        gx += 4.0;
+        pn.line((gx, y), (gx, y + h), 1.0, Color32::from_black_alpha(46));
+        gx += 5.0;
     }
     let mut gy = y;
     while gy < y + h {
-        pn.line((x, gy), (x + w, gy), 1.0, Color32::from_black_alpha(48));
-        gy += 4.0;
+        pn.line((x, gy), (x + w, gy), 1.0, Color32::from_black_alpha(34));
+        gy += 5.0;
     }
     pn.fill(x + 12.0, y + 9.0, 210.0, 28.0, 3.0, Color32::from_black_alpha(190));
     pn.write(Face::Poster, x + 22.0, y + 23.0, 21.0, Al::Left, rgb(0xe9e4d6), AMPS[amp.min(AMPS.len() - 1)]);
     pn.p = whole;
+    light::inner_shadow(&pn.p, pn.rect(x, y, w, h), 3.0, 14.0, 0.85);
     pn.frame(x, y, w, h, 3.0, 1.4, rgb(0x050505));
 }
 
@@ -181,7 +201,7 @@ fn tuner(pn: &mut Panel, x: f32, y: f32, w: f32, h: f32) {
     }
     pn.switch_named(MUTE, x + 12.0, y + 20.0, "Silent");
     let semis = pn.v(TRANSPOSE);
-    pn.text(x + 12.0, y + h - 11.0, 10.5, Al::Left, pn.th.dim, "Transpose");
+    pn.text(x + 12.0, y + h - 11.0, 11.0, Al::Left, pn.th.dim, "Transpose");
     for (dx, by, sign) in [(76.0, -1.0, "−"), (138.0, 1.0, "+")] {
         if pn.button(sign, x + dx, y + h - 20.0, 20.0, 17.0, false) {
             pn.set(TRANSPOSE, (semis.round() + by).clamp(-12.0, 12.0));
@@ -204,41 +224,30 @@ fn concert(pn: &mut Panel, x: f32, y: f32) {
         pn.set(TUNE_A, 440.0);
     }
     let c = if r.hovered() || r.dragged() { pn.th.ink } else { pn.th.dim };
-    pn.text(x, y, 10.5, Al::Right, c, &format!("A = {:.0} Hz", pn.v(TUNE_A)));
+    pn.text(x, y, 11.0, Al::Right, c, &format!("A = {:.0} Hz", pn.v(TUNE_A)));
 }
 
 // ----------------------------------------------------------------------------------- three bands
 
 fn plate(pn: &Panel, x: f32, y: f32, w: f32, h: f32, name: &str, c: Color32) {
-    pn.grad(x, y, w, h, 5.0, rgb(0x2a2a2d), rgb(0x1d1d20));
-    pn.frame(x, y, w, h, 5.0, 1.0, pn.th.line);
-    pn.fill(x, y, w, 3.0, 1.5, c);
+    let area = pn.rect(x, y, w, h);
+    light::shadow(&pn.p, area, 7.0, 8.0, 0.6);
+    pn.grad(x, y, w, h, 7.0, rgb(0x343338), rgb(0x1c1c20));
+    light::rim(&pn.p, area.shrink(0.5), 7.0, 1.2, 0.22);
+    pn.glow(x + 40.0, y + 21.0, 70.0, clear(c, 0.10));
+    pn.fill(x + 7.0, y + 0.5, w - 14.0, 2.4, 1.2, c);
     pn.write(Face::Poster, x + 14.0, y + 21.0, 17.0, Al::Left, c, name);
 }
 
 fn bands(pn: &mut Panel) {
     let (x, y, w, h) = (16.0, 274.0, 1148.0, 134.0);
-    pn.glass(x, y, w, h);
-    pn.freq_grid(x, y, w, h);
+    let area = pn.rect(x, y, w, h);
+    light::hollow(&pn.p, area, 8.0, rgb(0x0b0a0c), 14.0);
     let split = pn.on(SPLIT);
     let (a, b) = (pn.v(CROSS), pn.v(CROSS_TOP).max(pn.v(CROSS) * 1.6));
     let bands: [(Color32, f32, f32); 3] =
         [(RED, pn.v(LOW_LEVEL), pn.probe(5)), (ORANGE, pn.v(MID_LEVEL), pn.probe(6)), (YELLOW, pn.v(TOP_LEVEL), pn.probe(7))];
-    for (k, (color, level, heard)) in bands.into_iter().enumerate() {
-        let f = |j: usize| {
-            let hz = 20.0 * 1000f32.powf(j as f32 / 180.0);
-            let low = |c: f32| 1.0 / (1.0 + (hz / c).powi(4));
-            let g = match k {
-                0 => low(a),
-                1 => (1.0 - low(a)) * low(b),
-                _ => (1.0 - low(a)) * (1.0 - low(b)),
-            };
-            ((to_db(g) + level + 42.0) / 58.0).clamp(0.0, 1.0)
-        };
-        let lit = pn.falling(("band", k), (heard * 1.6).min(1.0));
-        let c = if split { between(shade(color, -0.45), color, 0.45 + 0.55 * lit) } else { pn.th.line };
-        pn.plot(x, y + 4.0, w, h - 4.0, 181, c, true, f);
-    }
+    hills(pn, (x, y, w, h), split, (a, b), bands);
     for (k, (p, f)) in [(CROSS, a), (CROSS_TOP, b)].into_iter().enumerate() {
         let fx = x + w * Panel::freq_place(f);
         let t =
@@ -251,9 +260,10 @@ fn bands(pn: &mut Panel) {
             }
         }
         let c = if t.hovered() || t.dragged() { pn.th.ink } else { clear(pn.th.ink, 0.55) };
-        pn.line((fx, y + 4.0), (fx, y + h - 4.0), 1.4, c);
-        pn.fill(fx - 26.0, y + 6.0, 52.0, 16.0, 8.0, rgb(0x2b2b2e));
-        pn.text(fx, y + 14.0, 10.0, Al::Mid, c, &if f < 1000.0 { format!("{f:.0} Hz") } else { format!("{:.2} kHz", f / 1000.0) });
+        light::neon(&pn.p, &[pn.at(fx, y + 24.0), pn.at(fx, y + h - 4.0)], 1.6, 7.0, c);
+        light::shadow(&pn.p, pn.rect(fx - 31.0, y + 5.0, 62.0, 19.0), 9.5, 4.0, 0.6);
+        light::lit_box(&pn.p, pn.rect(fx - 31.0, y + 5.0, 62.0, 19.0), 9.5, rgb(0x3a393e), 0.7);
+        pn.text(fx, y + 14.5, 11.0, Al::Mid, pn.th.ink, &if f < 1000.0 { format!("{f:.0} Hz") } else { format!("{:.2} kHz", f / 1000.0) });
     }
     let (py, ph) = (418.0, 232.0);
     plate(pn, 16.0, py, 300.0, ph, "Low end", RED);
@@ -280,6 +290,99 @@ fn bands(pn: &mut Panel) {
     if !split {
         pn.fill(326.0, py, 838.0, ph, 5.0, clear(rgb(0x141416), 0.62));
         pn.text(745.0, py + 212.0, 12.0, Al::Mid, pn.th.ink, "Not split: the whole sound goes straight into the amp");
+    }
+}
+
+/// The three bands as hills of light. Each one swells with what it hears, and rolls away to the
+/// back. Not split, they are one long hill that swells with the whole sound.
+fn hills(pn: &mut Panel, (x, y, w, h): (f32, f32, f32, f32), split: bool, (a, b): (f32, f32), bands: [(Color32, f32, f32); 3]) {
+    const NX: usize = 97;
+    const NZ: usize = 8;
+    const DEEP: f32 = 150.0;
+    let sway = pn.sway(pn.rect(x, y, w, h));
+    let mut s = Scene::new(Camera::new(pn.at(x + w * 0.5, y + h - 16.0), 1.0).away(2600.0).turn(0.02 * sway.x, 0.34 + 0.06 * sway.y));
+    s.ambient = 0.55;
+    s.gloss = 0.45;
+    let whole = pn.probe(9);
+    let heard: [f32; 3] =
+        std::array::from_fn(|k| pn.falling(("band", k), ((if split { bands[k].2 } else { whole }) * 1.6).clamp(0.0, 1.0)).sqrt());
+    let low = |hz: f32, c: f32| 1.0 / (1.0 + (hz / c).powi(4));
+    let time = pn.time as f32;
+    // Height and colour of the front edge.
+    let edge: Vec<(f32, Color32)> = (0..NX)
+        .map(|i| {
+            let t = i as f32 / (NX - 1) as f32;
+            let hz = 20.0 * 1000f32.powf(t);
+            let part = [low(hz, a), (1.0 - low(hz, a)) * low(hz, b), (1.0 - low(hz, a)) * (1.0 - low(hz, b))];
+            let (mut high, mut c) = (0.0f32, [0.0f32; 3]);
+            for k in 0..3 {
+                let up = if split { ((bands[k].1 + 24.0) / 34.0).clamp(0.05, 1.0) } else { 0.72 };
+                let swell = 0.62 + 0.38 * heard[k] * (1.0 + 0.10 * (time * (9.0 + 5.0 * k as f32) + t * (40.0 + 50.0 * k as f32)).sin());
+                high += part[k] * up * swell;
+                let color = if split { bands[k].0 } else { between(ORANGE, bands[k].0, 0.35) };
+                let glow = 0.66 + 0.34 * heard[k];
+                for (sum, v) in c.iter_mut().zip([color.r(), color.g(), color.b()]) {
+                    *sum += part[k] * v as f32 * glow;
+                }
+            }
+            // The valley where one band hands over to the next.
+            let deep = if split { 1.0 - 1.35 * part.iter().fold(1.0, |m: f32, p| m - p * p).max(0.0) } else { 1.0 };
+            // Every hill has its top in the middle of its band.
+            let place = |hz: f32| Panel::freq_place(hz);
+            let (from, to) = match (split, hz < a, hz < b) {
+                (false, ..) => (-0.25, 1.25),
+                (_, true, _) => (-0.25, place(a)),
+                (_, _, true) => (place(a), place(b)),
+                _ => (place(b), 1.25),
+            };
+            let dome = 0.72 + 0.28 * ((t - from) / (to - from).max(1e-3) * std::f32::consts::PI).sin();
+            (high * deep * dome * (h - 34.0), Color32::from_rgb(c[0] as u8, c[1] as u8, c[2] as u8))
+        })
+        .collect();
+    let at = |i: usize, z: f32| -> P3 {
+        let t = i as f32 / (NX - 1) as f32;
+        let back = z / DEEP;
+        let roll = 0.10 * (t * 38.0 + back * 7.0 - time * 0.5).sin() * back;
+        p3((t - 0.5) * w, edge[i].0 * ((1.0 - back * back) * (1.0 + roll)).max(0.0), -z)
+    };
+    s.sheet(NX, NZ, |i, j| at(i, j as f32 / (NZ - 1) as f32 * DEEP), |i, j| shade(edge[i].1, -0.10 * j as f32));
+    // The cut at the front, clear towards the floor.
+    s.bias = -200.0;
+    for i in 0..NX - 1 {
+        let (p, q) = (at(i, 0.0), at(i + 1, 0.0));
+        let (c, d) = (edge[i].1, edge[i + 1].1);
+        s.plain(
+            [p, q, p3(q.x, 0.0, 0.0), p3(p.x, 0.0, 0.0)],
+            [clear(c, 0.80), clear(d, 0.80), clear(shade(d, -0.6), 0.75), clear(shade(c, -0.6), 0.75)],
+        );
+    }
+    // Lines along the hills, fainter towards the back, and light on the front edge.
+    s.bias = -6.0;
+    for j in 1..NZ - 2 {
+        let z = j as f32 / (NZ - 1) as f32 * DEEP;
+        for i in (0..NX - 2).step_by(2) {
+            s.path(&[at(i, z), at(i + 2, z)], 1.0, clear(shade(edge[i].1, 0.5), 0.34 - 0.05 * j as f32));
+        }
+    }
+    let cam = s.cam;
+    let inside = pn.p.with_clip_rect(pn.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0));
+    s.show(&inside);
+    let front: Vec<Pos2> = (0..NX).map(|i| cam.see(at(i, 0.0)).0).collect();
+    let part = |hz: f32| ((Panel::freq_place(hz) * (NX - 1) as f32) as usize).clamp(1, NX - 2);
+    for (k, (from, to)) in [(0, part(a)), (part(a), part(b)), (part(b), NX - 1)].into_iter().enumerate() {
+        if to > from {
+            let color = if split { bands[k].0 } else { between(ORANGE, bands[k].0, 0.35) };
+            light::neon(&inside, &front[from..=to], 2.2, 7.0 + 9.0 * heard[k], color);
+        }
+    }
+    // The names of the frequencies stand on the hills.
+    for (hz, name) in
+        [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k")]
+    {
+        let fx = x + w * Panel::freq_place(hz);
+        if ((fx - x - w * Panel::freq_place(a)).abs() > 20.0) && ((fx - x - w * Panel::freq_place(b)).abs() > 20.0) {
+            pn.text(fx, y + h - 8.0, 11.0, Al::Mid, pn.th.ink, name);
+        }
     }
 }
 
@@ -341,10 +444,11 @@ fn floor(pn: &mut Panel) {
     pn.path(&[(0.0, 330.0), (1180.0, 330.0)], 7.0, rgb(0x0a0a0a));
     for (k, b) in all.iter().enumerate() {
         let (x, y, w, h) = (18.0 + k as f32 * 192.0, 278.0, 180.0, 368.0);
-        pn.glow(x + w / 2.0, y + h - 40.0, 150.0, Color32::from_black_alpha(110));
-        pn.fill(x - 1.5, y - 1.5, w + 3.0, h + 3.0, 10.0, rgb(0x0a0a0a));
-        pn.grad(x, y, w, h, 9.0, shade(b.color, 0.14), shade(b.color, -0.22));
-        pn.frame(x + 4.0, y + 4.0, w - 8.0, h - 8.0, 7.0, 1.0, clear(Color32::WHITE, 0.25));
+        let body = pn.rect(x, y, w, h);
+        light::shadow(&pn.p, body, 11.0, 14.0, 0.85);
+        light::lit_box(&pn.p, body, 11.0, shade(b.color, -0.08), 0.26);
+        light::gloss(&pn.p, body.shrink(3.0), 9.0, 0.06);
+        light::rim(&pn.p, body.shrink(1.0), 10.0, 2.0, 0.45);
         let on = if matches!(b.main, GATE) {
             pn.v(b.main) > -89.0
         } else if matches!(b.main, OCT_ONE) {
@@ -379,11 +483,10 @@ fn floor(pn: &mut Panel) {
         picture(pn, k, x + 20.0, y + 214.0, w - 40.0, 92.0, on);
         let (fx, fy) = (x + w / 2.0, y + h - 32.0);
         let r = pn.touch(("foot", k), pn.rect(fx - 19.0, fy - 19.0, 38.0, 38.0), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-        pn.circle(fx, fy, 18.0, rgb(0x1a1a1c));
-        draw::disc(&pn.p, pn.at(fx, fy), 14.0, |a, t| {
-            shade(rgb(0xb9bcc0), 0.25 * (a * std::f32::consts::TAU).sin() * -1.0 * t + if r.hovered() { 0.1 } else { 0.0 })
-        });
-        pn.ring(fx, fy, 9.0, 1.0, rgb(0x77797d));
+        pn.circle(fx, fy, 19.0, rgb(0x161618));
+        light::rim_round(&pn.p, pn.at(fx, fy), 19.0, 1.4, 0.4);
+        light::shadow_round(&pn.p, pn.at(fx, fy), 14.0, 5.0, 0.7);
+        light::ball(&pn.p, pn.at(fx, fy), 14.0, shade(rgb(0xb4b7bc), if r.hovered() { 0.15 } else { 0.0 }), 0.9);
         if r.clicked() {
             if on {
                 pn.set(b.main, b.off);
@@ -472,11 +575,13 @@ fn cones(which: usize) -> (usize, usize, f32, bool) {
 fn speaker(pn: &mut Panel) {
     let which = pn.pick_of(CAB).min(CABS.len() - 1);
     let (x, y, w, h) = (16.0, 274.0, 452.0, 376.0);
-    pn.fill(x, y, w, h, 6.0, rgb(0x050505));
-    pn.surface(x + 2.0, y + 2.0, w - 4.0, h - 4.0, Surface::Tolex, rgb(0x1a1a1b));
-    pn.fill(x + 2.0, y + 2.0, w - 4.0, h - 4.0, 4.0, Color32::from_black_alpha(150));
+    let outside = pn.rect(x, y, w, h);
+    light::shadow(&pn.p, outside, 9.0, 12.0, 0.75);
+    light::lit_box(&pn.p, outside, 9.0, rgb(0x222123), 0.30);
+    light::texture(&pn.p, outside.shrink(2.0), 8.0, Surface::Tolex, 0.10);
     let (cx0, cy0, cw, ch) = (x + 16.0, y + 16.0, w - 32.0, h - 32.0);
-    pn.fill(cx0, cy0, cw, ch, 3.0, rgb(0x0d0d0f));
+    light::hollow(&pn.p, pn.rect(cx0, cy0, cw, ch), 5.0, rgb(0x121214), 16.0);
+    pn.frame(cx0, cy0, cw, ch, 5.0, 1.4, rgb(0x8f8a7c));
     let whole = pn.p.clone();
     pn.p = whole.with_clip_rect(pn.rect(cx0, cy0, cw, ch));
     let (cols, rows, size, horn) = cones(which);
@@ -496,12 +601,7 @@ fn speaker(pn: &mut Panel) {
             if i == across / 2 && j == 0 {
                 first = (cx, cy);
             }
-            draw::disc(&pn.p, pn.at(cx, cy), r, |a, t| {
-                shade(rgb(0x2e2d2f), 0.20 * (a * std::f32::consts::TAU).sin() * t - 0.10 + 0.10 * ((t * 26.0).sin() * 0.3))
-            });
-            pn.ring(cx, cy, r * 0.98, r * 0.05, rgb(0x4a4a4d));
-            pn.ring(cx, cy, r * 0.86, r * 0.06, rgb(0x141416));
-            draw::disc(&pn.p, pn.at(cx, cy), r * 0.32 + push, |a, t| shade(rgb(0x55555a), -0.30 * (a * std::f32::consts::TAU).sin() * t));
+            cone(pn, cx, cy, r, push, level);
         }
     }
     if horn {
@@ -517,7 +617,7 @@ fn speaker(pn: &mut Panel) {
             ("Your own response", "A WAV file with the response of a cabinet; left and right count as the two microphones")
         };
         pn.write(Face::Poster, cx0 + cw / 2.0, cy0 + ch / 2.0 - 34.0, 26.0, Al::Mid, ORANGE, a);
-        pn.text(cx0 + cw / 2.0, cy0 + ch / 2.0 - 6.0, 10.5, Al::Mid, pn.th.dim, b);
+        pn.text(cx0 + cw / 2.0, cy0 + ch / 2.0 - 6.0, 11.0, Al::Mid, pn.th.dim, b);
         if which > 0 {
             let has = pn.shared.array("own").is_some_and(|a| a.len() > 65);
             pn.text(
@@ -597,6 +697,34 @@ fn speaker(pn: &mut Panel) {
     pn.knobs(&[HORN as usize, SUB as usize], 994.0, 556.0, 25.0, 108.0);
 }
 
+/// One loudspeaker: basket with screws, rubber ring, paper cone that goes down to the dust cap.
+/// It pushes to and fro with the sound.
+fn cone(pn: &Panel, cx: f32, cy: f32, r: f32, push: f32, level: f32) {
+    let turn = std::f32::consts::TAU;
+    // How much a ring that looks up or down at this angle catches of the light from the upper left.
+    let sun = |a: f32| (a * turn + 2.3).cos();
+    let c = pn.at(cx, cy);
+    light::shadow_round(&pn.p, c, r, 0.10 * r, 0.8);
+    draw::disc(&pn.p, c, r, |a, _| shade(rgb(0x59595e), -0.10 - 0.34 * sun(a)));
+    draw::disc(&pn.p, c, r * 0.93, |a, _| shade(rgb(0x2a2a2d), 0.12 * sun(a)));
+    for k in 0..8 {
+        let a = (k as f32 + 0.5) / 8.0 * turn;
+        pn.circle(cx + r * 0.955 * a.cos(), cy + r * 0.955 * a.sin(), (r * 0.028).max(1.0), rgb(0xb5b5ba));
+    }
+    // The rubber ring stands out: its inner side looks away from its outer side.
+    draw::disc(&pn.p, c, r * 0.89, |a, _| shade(rgb(0x3b3a3e), -0.06 - 0.30 * sun(a)));
+    draw::disc(&pn.p, c, r * 0.83, |a, _| shade(rgb(0x2b2a2d), 0.20 * sun(a)));
+    // The paper goes down into the dark.
+    draw::disc(&pn.p, c, r * 0.77 + 0.3 * push, |a, t| {
+        let rib = 0.035 * (t * 30.0).sin();
+        shade(rgb(0x4a4540), 0.30 * sun(a) * t - 0.52 * (1.0 - t) - 0.08 + rib)
+    });
+    pn.glow(cx, cy, r * 0.75, clear(ORANGE, 0.16 * level));
+    let cap = r * 0.29 + push;
+    light::shadow_round(&pn.p, c, cap, 0.10 * r, 0.7);
+    light::ball(&pn.p, c, cap, rgb(0x4e4d53), 0.55);
+}
+
 /// The second box, small, in the corner, with its microphone.
 fn beside(pn: &mut Panel, x: f32, y: f32) {
     let k = pn.pick_of(BESIDE_IT);
@@ -611,15 +739,14 @@ fn beside(pn: &mut Panel, x: f32, y: f32) {
     for i in 0..across {
         for j in 0..down {
             let (cx, cy) = (x + 7.0 + (i as f32 + 0.5) * gap, y + 8.0 + (j as f32 + 0.5) * row);
-            draw::disc(&pn.p, pn.at(cx, cy), r, |a, t| shade(rgb(0x37363a), 0.2 * (a * std::f32::consts::TAU).sin() * t));
-            pn.circle(cx, cy, r * 0.33, rgb(0x5a5a60));
+            cone(pn, cx, cy, r, 0.0, 0.0);
         }
     }
     let (mx, my) = (x + w / 2.0 + pn.v(OFF2) * r, y + 8.0 + row * 0.5);
     pn.circle(mx, my, 8.0, rgb(0xb8babd));
     pn.ring(mx, my, 8.0, 1.6, YELLOW);
-    pn.write(Face::Poster, mx, my, 9.5, Al::Mid, rgb(0x111113), "2");
-    pn.text(x + w / 2.0, y + h - 12.0, 10.5, Al::Mid, YELLOW, BESIDE[k.min(BESIDE.len() - 1)]);
+    pn.write(Face::Poster, mx, my, 11.0, Al::Mid, rgb(0x111113), "2");
+    pn.text(x + w / 2.0, y + h - 12.0, 11.0, Al::Mid, YELLOW, BESIDE[k.min(BESIDE.len() - 1)]);
 }
 
 /// Curve of a microphone in dB. It is worked out only when something has moved.

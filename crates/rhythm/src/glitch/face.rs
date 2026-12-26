@@ -1,10 +1,13 @@
 //! The face of Glitchwright: a terminal in the dark. Everything is made of square dots, each lane
-//! has a colour of its own, and above the grid runs what comes out.
+//! has a colour of its own, and above the grid stands what comes out: a skyline of dots, with hops
+//! that show from which place of the tape each piece was taken. Depth comes from dots that are
+//! stacked in layers, never from a soft shadow.
 
 use super::P::*;
 use super::*;
 use crate::curve::LIBRARY;
 use crate::editor::{self, Look};
+use light::Shape;
 
 const INK: Color32 = rgb(0xd6f5e3);
 const DIM: Color32 = rgb(0x6f8f86);
@@ -17,45 +20,91 @@ const COLORS: [u32; LANES] =
 
 /// Left edge and size of the grid.
 const GX: f32 = 176.0;
-const GY: f32 = 124.0;
+const GY: f32 = 220.0;
 const GW: f32 = 1024.0;
-const RH: f32 = 25.0;
+const RH: f32 = 19.0;
+/// The skyline above it: its top, its height, and the floor on which it stands.
+const SY: f32 = 118.0;
+const SH: f32 = 96.0;
+const FLOOR: f32 = SY + 76.0;
+/// Top and height of the boxes at the bottom.
+const BY: f32 = 478.0;
+const BH: f32 = 210.0;
 
 fn tint(lane: usize) -> Color32 {
     rgb(COLORS[lane])
 }
 
+/// Square areas with hard edges. All of them become one mesh.
+struct Dots {
+    all: Vec<(Rect, Color32)>,
+    origin: Pos2,
+}
+
+impl Dots {
+    fn new(pn: &Panel) -> Self {
+        Self { all: Vec::with_capacity(64), origin: pn.origin }
+    }
+
+    fn put(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color32) {
+        if w > 0.0 && h > 0.0 {
+            self.all.push((Rect::from_min_size(self.origin + vec2(x, y), vec2(w, h)), color));
+        }
+    }
+
+    fn show(self, pn: &Panel) {
+        let mut shape = Shape::Mesh(Arc::default());
+        if let Shape::Mesh(m) = &mut shape {
+            let m = Arc::make_mut(m);
+            m.vertices.reserve(4 * self.all.len());
+            m.indices.reserve(6 * self.all.len());
+            self.all.iter().for_each(|(r, c)| m.add_colored_rect(*r, *c));
+        }
+        pn.p.add(shape);
+    }
+}
+
 pub fn draw(pn: &mut Panel) {
-    pn.fill(0.0, 0.0, 1240.0, 700.0, 0.0, rgb(0x07090d));
+    let mut d = Dots::new(pn);
+    d.put(0.0, 0.0, 1240.0, 700.0, rgb(0x07090d));
     for k in 0..31 {
         // Dots of an old screen that never quite go out.
         for j in 0..18 {
-            pn.fill(k as f32 * 40.0 + 19.0, j as f32 * 40.0 + 9.0, 2.0, 2.0, 0.0, rgb(0x101a1c));
+            d.put(k as f32 * 40.0 + 19.0, j as f32 * 40.0 + 9.0, 2.0, 2.0, rgb(0x101a1c));
         }
     }
+    d.show(pn);
     let shown = scene_shown(pn);
+    let t = table(pn, shown);
     scenes(pn, shown);
-    scope(pn);
+    prompt(pn, &t);
     links(pn);
+    skyline(pn, shown, &t);
+    pn.main_knob_as(Knob::Pixel, GREEN, MIX, 88.0, SY + 33.0, 25.0);
     grid_of(pn, shown);
     lane_box(pn, shown);
     maker(pn, shown);
     pattern(pn);
 }
 
-/// A key made of dots.
+/// A key made of dots. It stands two dots high and goes down under the mouse.
 fn key(pn: &mut Panel, name: &str, x: f32, y: f32, w: f32, h: f32, lit: bool, color: Color32) -> bool {
     let r = pn.touch(("key", name, x as i32, y as i32), pn.rect(x, y, w, h), Sense::click());
-    let (back, ink) = if lit {
-        (color, PIT)
+    let (back, side, ink) = if lit {
+        (color, shade(color, -0.45), PIT)
     } else if r.hovered() {
-        (rgb(0x182a2b), INK)
+        (rgb(0x1d3334), rgb(0x2f5551), INK)
     } else {
-        (rgb(0x0d1518), INK)
+        (rgb(0x121d20), rgb(0x1f3a38), INK)
     };
-    pn.fill(x, y, w, h, 0.0, back);
-    pn.frame(x, y, w, h, 0.0, 1.0, if lit { color } else { DARK });
-    pn.text(x + w / 2.0, y + h / 2.0, 8.0, Al::Mid, ink, name);
+    let down = if r.is_pointer_button_down_on() { 2.0 } else { 0.0 };
+    let mut d = Dots::new(pn);
+    d.put(x, y + 2.0, w, h - 2.0, side);
+    d.put(x, y + down, w, h - 3.0, back);
+    // The upper edge catches the light.
+    d.put(x, y + down, w, 1.0, if lit { shade(color, 0.45) } else { side });
+    d.show(pn);
+    pn.text(x + w / 2.0, y + (h - 3.0) / 2.0 + down, 8.0, Al::Mid, ink, name);
     r.clicked()
 }
 
@@ -87,25 +136,57 @@ fn save(pn: &mut Panel, scene: usize, t: Vec<f32>) {
     pn.mem.touched = true;
 }
 
+/// The keys of the scenes. Each one shows its pattern in small.
 fn scenes(pn: &mut Panel, shown: usize) {
-    pn.text(14.0, 21.0, 8.0, Al::Left, DIM, "SCENE");
+    const Y: f32 = 8.0;
+    const H: f32 = 62.0;
+    pn.text(14.0, 15.0, 8.0, Al::Left, DIM, "SCENE");
     let live = pn.probe(SHOW_SCENE);
     let pinned = pn.num("glitch pin") as usize;
+    let steps = COUNT[pn.pick_of(STEPS_).min(6)];
     for k in 0..SCENES {
         let x = 56.0 + 45.0 * k as f32;
-        let filled = pn.shared.array(NAMES[k]).is_some_and(|t| t.iter().any(|x| *x > 0.0));
         let name = format!("{:02}", k + 1);
-        if key(pn, &name, x, 8.0, 41.0, 26.0, k == shown, if pinned > 0 { PINK } else { GREEN }) {
+        let r = pn.touch(("key", &name), pn.rect(x, Y, 41.0, H), Sense::click());
+        let (lit, c) = (k == shown, if pinned > 0 { PINK } else { GREEN });
+        let (back, side) = match (lit, r.hovered()) {
+            (true, _) => (c, shade(c, -0.45)),
+            (_, true) => (rgb(0x1d3334), rgb(0x2f5551)),
+            _ => (rgb(0x121d20), rgb(0x1f3a38)),
+        };
+        let mut d = Dots::new(pn);
+        d.put(x, Y + 3.0, 41.0, H - 3.0, side);
+        d.put(x, Y, 41.0, H - 3.0, back);
+        d.put(x, Y, 41.0, 1.0, if lit { shade(c, 0.45) } else { side });
+        let (mx, my) = (x + 2.0, Y + 15.0);
+        d.put(mx, my, 37.0, 42.0, PIT);
+        if let Some(mut t) = pn.shared.array(NAMES[k]) {
+            t.resize(TABLE, 0.0);
+            let w = 36.0 / steps as f32;
+            for lane in 0..LANES {
+                let mut s = 0;
+                while s < steps {
+                    let n = grid::block(&t, lane, s, steps).map_or(0, |b| b.first + b.steps - s);
+                    if n > 0 {
+                        d.put(mx + 1.0 + s as f32 * w, my + 2.0 + 3.0 * lane as f32, (n as f32 * w - 0.5).max(1.0), 2.0, tint(lane));
+                    }
+                    s += n.max(1);
+                }
+            }
+        }
+        if live == k as f32 {
+            d.put(x, Y + H + 3.0, 41.0, 3.0, GREEN);
+            // Where it is right now.
+            let place = pn.probe(SHOW_PLACE) / steps as f32;
+            d.put(mx + (place * 36.0).floor(), my, 1.0, 42.0, INK);
+        }
+        d.show(pn);
+        pn.text(x + 20.5, Y + 8.0, 8.0, Al::Mid, if lit { PIT } else { INK }, &name);
+        if r.clicked() {
             pn.set(SCENE, (k + 1) as f32);
             if pinned > 0 {
                 pn.set_num("glitch pin", (k + 1) as f32);
             }
-        }
-        if filled && k != shown {
-            pn.fill(x + 34.0, 11.0, 4.0, 4.0, 0.0, DIM);
-        }
-        if live == k as f32 {
-            pn.fill(x, 37.0, 41.0, 3.0, 0.0, GREEN);
         }
     }
     if key(pn, if pinned > 0 { "STAYS" } else { "FOLLOWS" }, 602.0, 8.0, 58.0, 26.0, pinned > 0, PINK) {
@@ -118,50 +199,215 @@ fn scenes(pn: &mut Panel, shown: usize) {
     pn.slider(ROUNDS, 1150.0, 14.0, 78.0);
 }
 
-/// What came out along the pattern, in columns of dots, and how far back it was taken from.
-fn scope(pn: &mut Panel) {
-    let (y, h) = (50.0, 40.0);
-    pn.fill(GX, y, GW, h, 0.0, PIT);
-    pn.frame(GX - 1.0, y - 1.0, GW + 2.0, h + 2.0, 0.0, 1.0, DARK);
-    let steps = COUNT[pn.pick_of(STEPS_).min(6)] as f32;
-    let place = pn.probe(SHOW_PLACE) / steps;
-    let now = (place * COLUMNS as f32) as usize;
-    let w = GW / COLUMNS as f32;
+/// What happens right now, in large letters.
+fn prompt(pn: &mut Panel, t: &[f32]) {
+    let (x, y) = (602.0, 62.0);
+    let steps = COUNT[pn.pick_of(STEPS_).min(6)];
     let down = pn.probe(SHOW_DOWN);
+    let blink = (pn.time * 2.0).fract() < 0.5;
+    let (word, color) = if down >= 0.0 {
+        let lane = down as usize % LANES;
+        let step = (pn.probe(SHOW_PLACE).max(0.0) as usize).min(steps - 1);
+        let value = grid::block(t, lane, step, steps).map_or(String::new(), |b| grid::say(lane, b.value).to_uppercase());
+        (format!("{} {value}", ALL[lane].name.to_uppercase()), tint(lane))
+    } else {
+        ("LIVE".into(), GREEN)
+    };
+    let word = format!("> {}{}", word.trim_end(), if blink { "_" } else { "" });
+    // Three dots deep: the letters stand on their own shadow.
+    pn.text(x + 3.0, y + 3.0, 24.5, Al::Left, shade(color, -0.72), &word);
+    pn.text(x, y, 24.5, Al::Left, color, &word);
+    pn.text(1200.0, 56.0, 8.0, Al::Right, DIM, &format!("ROUND {:04}", (pn.probe(SHOW_ROUND).max(0.0) as i32) % 10_000));
+    pn.text(1200.0, 70.0, 8.0, Al::Right, DIM, &format!("TAKEN FROM {:5.2} STEPS AGO", pn.probe(SHOW_BACK).clamp(0.0, 99.0)));
+}
+
+/// A block of the first lanes that is played, and how its piece of tape moves.
+struct Cut {
+    lane: usize,
+    block: grid::Block,
+}
+
+/// The blocks that cut the tape in this round, as the engine picks them: the first lane wins.
+fn cuts(pn: &Panel, t: &[f32], steps: usize) -> Vec<Cut> {
+    let round = if pn.on(FRESH) { pn.probe(SHOW_ROUND) as i64 } else { 0 };
+    let seed = pn.v(SEED) as u32;
+    let mut taken = [false; STEPS];
+    let mut all = Vec::new();
+    for lane in (0..TIMES).filter(|l| pn.on(ON0 as usize + l)) {
+        let chance = pn.v(CH0 as usize + lane);
+        let mut s = 0;
+        while s < steps {
+            let Some(block) = grid::block(t, lane, s, steps).filter(|b| b.first == s) else {
+                s += 1;
+                continue;
+            };
+            if !taken[s] && grid::dice(seed, lane, s, round).unit() < chance {
+                taken[s..s + block.steps].fill(true);
+                all.push(Cut { lane, block });
+            }
+            s += block.steps;
+        }
+    }
+    all
+}
+
+/// A hop from one place to another, in dots, with an arrow where it lands.
+fn hop(d: &mut Dots, from: f32, to: f32, high: f32, c: Color32) {
+    let n = ((to - from).abs().max(high * 1.8) / 5.0).ceil().max(3.0) as usize;
+    let inside = |x: f32| (GX + 2.0..GX + GW - 4.0).contains(&x);
+    for k in 0..n {
+        let t = k as f32 / n as f32;
+        let (x, y) = (from + (to - from) * t, FLOOR - 4.0 - high * 4.0 * t * (1.0 - t));
+        let (x, y) = ((x / 2.0).round() * 2.0, (y / 2.0).round() * 2.0);
+        if inside(x) {
+            d.put(x + 1.0, y + 2.0, 4.0, 4.0, PIT);
+            d.put(x - 1.0, y, 3.0, 3.0, c);
+        }
+    }
+    if inside(to) {
+        for (k, w) in [9.0, 5.0, 1.0].into_iter().enumerate() {
+            d.put(to - (w / 2.0f32).floor(), FLOOR - 10.0 + 3.0 * k as f32, w, 3.0, c);
+        }
+    }
+}
+
+/// What came out along the pattern, as a skyline of dots in the colour of the lane that made it,
+/// and above it from where each piece was taken: hops back on the tape.
+fn skyline(pn: &mut Panel, shown: usize, t: &[f32]) {
+    let steps = COUNT[pn.pick_of(STEPS_).min(6)];
+    let live = pn.probe(SHOW_SCENE) == shown as f32;
+    let place = pn.probe(SHOW_PLACE) / steps as f32;
+    let now = (place * COLUMNS as f32) as usize;
+    let (w, sw) = (GW / COLUMNS as f32, GW / steps as f32);
+    let sway = pn.sway(pn.rect(GX, SY, GW, SH));
+    // One layer of dots behind the next one moves a little with the mouse.
+    let (dx, dy) = ((3.0 - 2.0 * sway.x).round(), (4.0 + sway.y).round());
+    let cuts = cuts(pn, t, steps);
+    let mut lanes = [usize::MAX; STEPS];
+    for c in &cuts {
+        lanes[c.block.first..c.block.first + c.block.steps].fill(c.lane);
+    }
+    let mut d = Dots::new(pn);
+    // An evening sky in five flat bands, dotted where they meet.
+    d.put(GX - 2.0, SY - 2.0, GW + 4.0, SH + 4.0, DARK);
+    for (k, c) in [0x05070b, 0x060b10, 0x081117, 0x0b1a20, 0x0f262a].into_iter().enumerate() {
+        let y = SY + 15.2 * k as f32;
+        d.put(GX, y, GW, FLOOR - y, rgb(c));
+        if k > 0 {
+            (0..64).for_each(|j| d.put(GX + 16.0 * j as f32 + 8.0 * (k % 2) as f32, y - 4.0, 4.0, 4.0, rgb(c)));
+        }
+    }
+    d.put(GX, FLOOR, GW, SY + SH - FLOOR, rgb(0x060a0d));
+    for k in (0..steps).step_by(4) {
+        d.put(GX + sw * k as f32, SY, 1.0, SH, clear(INK, 0.10));
+    }
+    let mut front = Dots::new(pn);
     for c in 0..COLUMNS {
         // What was played longer ago is darker.
         let age = ((now + COLUMNS - c) % COLUMNS) as f32 / COLUMNS as f32;
-        let level = (pn.probe(SHOW_WAVE + c).min(1.0) * 1.1).powf(0.7).min(1.0);
-        let dots = (level * h / 2.0 / 4.0).round();
-        let color = between(GREEN, rgb(0x0e3b2c), age);
-        if dots > 0.0 {
-            pn.fill(GX + c as f32 * w, y + h / 2.0 - dots * 4.0, w - 1.0, dots * 8.0, 0.0, color);
-        } else {
-            pn.fill(GX + c as f32 * w, y + h / 2.0 - 1.0, w - 1.0, 2.0, 0.0, color);
+        let level = (pn.probe(SHOW_WAVE + c).min(1.0) * 1.1).powf(0.6).min(1.0);
+        let high = (level * 15.0).round() * 4.0;
+        let lane = if live { lanes[c * steps / COLUMNS] } else { usize::MAX };
+        let bright = between(if lane < LANES { tint(lane) } else { GREEN }, PIT, 0.72 * age);
+        let x = GX + c as f32 * w;
+        if high < 4.0 {
+            // Without sound there are flat stones.
+            front.put(x, FLOOR - 3.0, w - 1.0, 3.0, between(PIT, bright, 0.55));
+            continue;
         }
-        let back = pn.probe(SHOW_WAY + c);
-        if back > 0.02 {
-            let up = (back / 8.0).clamp(0.0, 1.0) * (h - 6.0);
-            pn.fill(GX + c as f32 * w, y + 1.0 + (up / 3.0).round() * 3.0, w, 3.0, 0.0, between(PINK, rgb(0x4a1230), age));
+        for k in [2.0, 1.0] {
+            d.put(x + dx * k, FLOOR - high - dy * k, w, high + dy * k, between(PIT, bright, if k == 1.0 { 0.34 } else { 0.18 }));
+        }
+        let third = (high / 12.0).ceil() * 4.0;
+        front.put(x, FLOOR - high, w - 1.0, high, between(PIT, bright, 0.46));
+        front.put(x, FLOOR - high, w - 1.0, high - third, between(PIT, bright, 0.62));
+        front.put(x, FLOOR - high, w - 1.0, third.min(high), between(PIT, bright, 0.80));
+        front.put(x, FLOOR - high, w - 1.0, 3.0, shade(bright, 0.35));
+        // The floor is polished.
+        for (k, a) in [0.26, 0.15, 0.07].into_iter().enumerate() {
+            if high > 8.0 * k as f32 {
+                front.put(x, FLOOR + 3.0 + 6.0 * k as f32, w - 1.0, 4.0, between(rgb(0x060a0d), bright, a));
+            }
+        }
+        // The place on the tape that was read for this column.
+        let back = pn.probe(SHOW_WAY + c) / steps as f32 * COLUMNS as f32;
+        if live && back > 0.5 && c as f32 >= back {
+            front.put(GX + ((c as f32 - back) * w).floor(), FLOOR + 1.0, w, 2.0, bright);
         }
     }
-    for k in (0..steps as usize).step_by(4) {
-        pn.fill(GX + GW * k as f32 / steps, y, 1.0, h, 0.0, clear(INK, 0.12));
+    d.put(GX, FLOOR, GW, 1.0, rgb(0x2b4a48));
+    d.show(pn);
+    front.show(pn);
+
+    let mut d = Dots::new(pn);
+    let unit = QUARTERS[pn.pick_of(UNIT).clamp(1, 23)];
+    for Cut { lane, block } in &cuts {
+        let (x, long) = (GX + block.first as f32 * sw, block.steps as f32 * sw);
+        let c = shade(tint(*lane), 0.18);
+        let n = ALL[*lane].list.len();
+        let pick = if n > 0 { grid::index(block.value, n) } else { 0 };
+        match *lane {
+            STUTTER => {
+                // The first piece again and again.
+                let piece = ((grid::REPEATS[pick] / unit) as f32 * sw).max(6.0);
+                d.put(x, FLOOR + 1.0, piece.min(long) - 1.0, 4.0, c);
+                for k in 1..(long / piece).ceil() as usize {
+                    let to = x + piece * k as f32;
+                    hop(&mut d, to - piece, to, (piece * 0.75).clamp(10.0, 58.0) * (1.0 - 0.3 * piece * k as f32 / long), c);
+                }
+            }
+            SLICE => {
+                let from = x - grid::BACK[pick] as f32 * sw;
+                let (a, b) = (from.max(GX), (from + long).max(GX));
+                d.put(a, FLOOR + 1.0, b - a - 1.0, 4.0, c);
+                hop(&mut d, from + 4.0, x + 4.0, 62.0, c);
+            }
+            REVERSE => {
+                let part = long / grid::PARTS[pick] as f32;
+                for k in 0..grid::PARTS[pick] as usize {
+                    let left = x + part * k as f32;
+                    hop(&mut d, left + part - 3.0, left + 5.0, (part * 0.5).clamp(12.0, 44.0), c);
+                }
+            }
+            // The speed of the tape along the block: down to a stop, up and down, or steady.
+            _ => {
+                let n = (long / 6.0) as usize;
+                for k in 0..n {
+                    let t = k as f32 / n as f32;
+                    let high = match *lane {
+                        TAPE => 58.0 * (1.0 - t),
+                        SPEED => 6.0 + 14.0 * (grid::SPEEDS[pick] as f32).min(4.0) * t,
+                        _ => 32.0 + 24.0 * (t * std::f32::consts::TAU * 2.0).sin(),
+                    };
+                    let (x, y) = (x + 6.0 * k as f32, FLOOR - 4.0 - (high / 3.0).round() * 3.0);
+                    d.put(x + 2.0, y + 2.0, 5.0, 4.0, PIT);
+                    d.put(x, y, 5.0, 3.0, c);
+                }
+            }
+        }
     }
-    pn.fill(GX + GW * place, y, 2.0, h, 0.0, INK);
-    // The prompt.
-    let blink = (pn.time * 2.0).fract() < 0.5;
-    let word = if down >= 0.0 { ALL[down as usize % LANES].name.to_uppercase() } else { "LIVE".into() };
-    pn.text(14.0, 54.0, 8.0, Al::Left, DIM, &format!("ROUND {:04}", (pn.probe(SHOW_ROUND).max(0.0) as i32) % 10_000));
-    pn.text(14.0, 67.0, 8.0, Al::Left, DIM, &format!("BACK {:5.2} STEPS", pn.probe(SHOW_BACK).clamp(0.0, 99.0)));
-    let color = if down >= 0.0 { tint(down as usize % LANES) } else { GREEN };
-    pn.text(14.0, 84.0, 15.0, Al::Left, color, &format!("> {word}{}", if blink { "_" } else { "" }));
+    // Two heads: the white one writes, the coloured one reads where the sound is taken from.
+    let x = GX + (GW * place).floor();
+    let (back, down) = (pn.probe(SHOW_BACK) / steps as f32 * GW, pn.probe(SHOW_DOWN));
+    if live && back > 3.0 && down >= 0.0 && x - back > GX {
+        let c = tint(down as usize % LANES);
+        let from = (x - back).floor();
+        d.put(from - 1.0, SY, 4.0, SH, clear(c, 0.22));
+        d.put(from, SY, 2.0, SH, c);
+        d.put(from - 3.0, SY + SH - 5.0, 8.0, 5.0, c);
+    }
+    for (wide, a) in [(36.0, 0.03), (20.0, 0.05), (8.0, 0.10)] {
+        d.put(x - wide / 2.0 + 1.0, SY, wide, SH, clear(INK, a));
+    }
+    d.put(x, SY, 2.0, SH, INK);
+    d.put(x - 3.0, SY, 8.0, 5.0, INK);
+    d.show(pn);
 }
 
 /// The effects in the order in which the sound goes through them. They can be dragged, or moved by
 /// their arrows.
 fn links(pn: &mut Panel) {
-    const Y: f32 = 97.0;
+    const Y: f32 = 90.0;
     const H: f32 = 20.0;
     const GAP: f32 = 18.0;
     const W: f32 = (GW + GAP) / LINKS as f32 - GAP;
@@ -260,32 +506,65 @@ fn grid_of(pn: &mut Panel, shown: usize) {
     let round = pn.probe(SHOW_ROUND) as i64;
     let sel = (pn.num("glitch lane") as usize % LANES, pn.num("glitch step") as usize % STEPS);
 
+    // The board: one plate for each step, and grooves between the lanes.
+    let mut d = Dots::new(pn);
+    let tall = RH * LANES as f32;
+    d.put(GX - 2.0, GY - 2.0, GW + 4.0, tall + 6.0, DARK);
+    d.put(GX, GY, GW, tall, rgb(0x04070a));
+    for s in 0..steps {
+        let near = if live { ((place.floor() - s as f32).max(0.0) / steps as f32 * 5.0).min(1.0) } else { 1.0 };
+        let back = if (s / 4) % 2 == 0 { rgb(0x111b1f) } else { rgb(0x0b1317) };
+        let back = if s as f32 > place { back } else { shade(back, 0.05 * (1.0 - near)) };
+        d.put(GX + s as f32 * cw, GY, cw - 1.0, tall, back);
+        // Its left edge catches the light.
+        d.put(GX + s as f32 * cw, GY, 1.0, tall, shade(back, if s % 4 == 0 { 0.16 } else { 0.05 }));
+    }
+    for lane in 0..LANES {
+        let y = GY + lane as f32 * RH;
+        d.put(GX, y, GW, 1.0, clear(INK, 0.045));
+        d.put(GX, y + RH - 2.0, GW, 2.0, rgb(0x04070a));
+        let glows = if live { pn.probe(SHOW_LANES + lane).clamp(0.0, 1.0) } else { 0.0 };
+        if glows > 0.02 {
+            // The lane that works lights its whole row, in steps towards the playhead.
+            for k in 0..8 {
+                let left = (place * cw - 40.0 * (k + 1) as f32).max(0.0);
+                let right = (place * cw - 40.0 * k as f32).max(0.0);
+                d.put(GX + left, y + 1.0, right - left, RH - 3.0, clear(tint(lane), 0.20 * glows * (1.0 - k as f32 / 8.0)));
+            }
+        }
+    }
+    let mut words: Vec<(f32, f32, Color32, String)> = Vec::new();
+    let mut chosen_at = None;
+
     for lane in 0..LANES {
         let y = GY + lane as f32 * RH;
         let c = tint(lane);
         let on = pn.on(ON0 as usize + lane);
         // Name, switch and chance.
         let chosen = lane == sel.0;
-        let r = pn.touch(("lane", lane), pn.rect(30.0, y, 88.0, RH - 2.0), Sense::click());
+        let r = pn.touch(("lane", lane), pn.rect(30.0, y, 88.0, RH - 1.0), Sense::click());
         if r.clicked() {
             pn.set_num("glitch lane", lane as f32);
         }
         r.on_hover_text(ALL[lane].what);
         if chosen {
-            pn.fill(12.0, y, GX - 16.0, RH - 2.0, 0.0, rgb(0x14201f));
+            d.put(10.0, y, GX - 14.0, RH - 1.0, rgb(0x182726));
+            d.put(10.0, y, 2.0, RH - 1.0, c);
         }
-        let lamp = pn.touch(("lamp", lane), pn.rect(12.0, y, 18.0, RH - 2.0), Sense::click());
+        let lamp = pn.touch(("lamp", lane), pn.rect(12.0, y, 18.0, RH - 1.0), Sense::click());
         if lamp.clicked() {
             pn.set_norm(ON0 as usize + lane, !on as u8 as f32);
         }
         let glows = pn.probe(SHOW_LANES + lane).clamp(0.0, 1.0);
-        pn.frame(15.0, y + 6.0, 11.0, 11.0, 0.0, 1.0, if on { c } else { DARK });
+        d.put(15.0, y + 3.0, 11.0, 11.0, if on { c } else { rgb(0x3a5653) });
+        d.put(16.0, y + 4.0, 9.0, 9.0, PIT);
         if on {
-            pn.fill(18.0, y + 9.0, 5.0, 5.0, 0.0, between(shade(c, -0.25), INK, glows));
+            d.put(18.0, y + 6.0, 5.0, 5.0, between(shade(c, -0.25), INK, glows));
+            d.put(18.0, y + 6.0, 5.0, 2.0, between(shade(c, 0.2), INK, glows));
         }
-        pn.text(34.0, y + 12.0, 8.0, Al::Left, if on { c } else { DIM }, &ALL[lane].name.to_uppercase());
+        words.push((34.0, y + 9.0, if on { c } else { DIM }, ALL[lane].name.to_uppercase()));
         let i = CH0 as usize + lane;
-        let r = pn.touch(("chance", lane), pn.rect(118.0, y, 46.0, RH - 2.0), Sense::click_and_drag());
+        let r = pn.touch(("chance", lane), pn.rect(118.0, y, 46.0, RH - 1.0), Sense::click_and_drag());
         if r.dragged() {
             let n = pn.norm(i) - r.drag_delta().y / 120.0;
             pn.set_norm(i, n.clamp(0.0, 1.0));
@@ -295,19 +574,13 @@ fn grid_of(pn: &mut Panel, shown: usize) {
         }
         let chance = pn.v(i);
         let hot = r.hovered() || r.dragged();
-        pn.fill(120.0, y + 16.0, 42.0, 3.0, 0.0, DARK);
-        pn.fill(120.0, y + 16.0, (42.0 * chance / 3.0).round() * 3.0, 3.0, 0.0, if on { c } else { DIM });
-        pn.text(162.0, y + 8.0, 8.0, Al::Right, if hot { INK } else { DIM }, &format!("{:.0}", chance * 100.0));
+        d.put(120.0, y + 13.0, 42.0, 3.0, DARK);
+        d.put(120.0, y + 13.0, (42.0 * chance / 3.0).round() * 3.0, 3.0, if on { c } else { DIM });
+        let word = format!("{:.0}", chance * 100.0);
+        words.push((162.0 - draw::dots_width(&word, 7.0), y + 7.0, if hot { INK } else { DIM }, word));
         r.on_hover_text("Chance that a block of this lane plays");
 
-        // The empty cells.
-        for s in 0..steps {
-            let quarter = s % 4 == 0;
-            let band = (s / 4) % 2 == 0;
-            let back = if band { rgb(0x0f1619) } else { rgb(0x0a1013) };
-            pn.fill(GX + s as f32 * cw, y, cw - 1.0, RH - 2.0, 0.0, if quarter { shade(back, 0.02) } else { back });
-        }
-        // The blocks.
+        // The blocks: slabs of three layers that rise while they play.
         let seed = pn.v(SEED) as u32;
         let fresh = pn.on(FRESH);
         let mut s = 0;
@@ -316,31 +589,50 @@ fn grid_of(pn: &mut Panel, shown: usize) {
                 s += 1;
                 continue;
             };
-            let (x, w) = (GX + s as f32 * cw, b.steps as f32 * cw - 1.0);
+            let (x, w) = (GX + s as f32 * cw, b.steps as f32 * cw - 2.0);
             let plays = on && grid::dice(seed, lane, s, if fresh { round } else { 0 }).unit() < chance;
-            let over = live && place >= s as f32 && place < (s + b.steps) as f32;
+            let over = live && place >= s as f32 && place < (s + b.steps) as f32 && plays;
             let base = if plays { c } else { rgb(0x4a5a58) };
-            pn.fill(x, y, w, RH - 2.0, 0.0, between(rgb(0x0a1013), base, if over && plays { 0.55 } else { 0.28 }));
-            // The value fills the block in rows of dots.
-            let rows = (b.value * 7.0).round();
-            for q in 0..=rows as usize {
-                pn.fill(x, y + RH - 5.0 - 3.0 * q as f32, w, 2.0, 0.0, if over && plays { between(base, INK, 0.5) } else { base });
+            let (rise, h) = (if over { 4.0 } else { 1.0 }, RH - 4.0);
+            for k in 0..3 {
+                let k = 2.0 - k as f32;
+                d.put(x + k, y + k + 1.0, w, h, shade(base, -0.62 - 0.10 * k));
             }
-            pn.fill(x, y, 3.0, RH - 2.0, 0.0, base);
+            let y0 = y - rise;
+            let face = between(rgb(0x0a1013), base, if over { 0.74 } else { 0.40 });
+            d.put(x, y0, w, h, face);
+            // The value fills the block in rows of dots.
+            let rows = (b.value * 4.0).round();
+            for q in 0..=rows as usize {
+                let c = if over { between(base, INK, 0.45) } else { base };
+                d.put(x, y0 + h - 2.0 - 3.0 * q as f32, w, 2.0, c);
+            }
+            d.put(x, y0, w, 1.0, shade(base, 0.45));
+            d.put(x, y0, 3.0, h, shade(base, 0.25));
             let word = grid::say(lane, b.value).replace(" %", "");
             if draw::dots_width(&word, 7.0) + 8.0 < w {
-                pn.fill(x + 5.0, y + 3.0, draw::dots_width(&word, 7.0) + 4.0, 11.0, 0.0, clear(PIT, 0.75));
-                pn.text(x + 7.0, y + 8.0, 8.0, Al::Left, if plays { INK } else { DIM }, &word);
+                d.put(x + 5.0, y0 + 2.0, draw::dots_width(&word, 7.0) + 4.0, 11.0, clear(PIT, 0.80));
+                words.push((x + 7.0, y0 + 8.0, if plays { INK } else { DIM }, word));
             }
             if (lane, s) == sel {
-                pn.frame(x - 1.0, y - 1.0, w + 2.0, RH, 0.0, 1.0, INK);
+                chosen_at = Some((x - 1.0, y0 - 1.0, w + 2.0, h + 2.0));
             }
             s += b.steps;
         }
     }
     if live {
-        pn.fill(GX + place.floor() * cw, GY, cw - 1.0, RH * LANES as f32 - 2.0, 0.0, clear(INK, 0.06));
-        pn.fill(GX + place * cw, GY, 2.0, RH * LANES as f32 - 2.0, 0.0, clear(INK, 0.8));
+        let x = GX + (place * cw).floor();
+        for (wide, a) in [(36.0, 0.03), (20.0, 0.05), (8.0, 0.10)] {
+            d.put(x - wide / 2.0 + 1.0, GY, wide, tall, clear(INK, a));
+        }
+        d.put(x, GY, 2.0, tall, INK);
+    }
+    d.show(pn);
+    for (x, y, c, word) in words {
+        pn.text(x, y, 8.0, Al::Left, c, &word);
+    }
+    if let Some((x, y, w, h)) = chosen_at {
+        pn.frame(x, y, w, h, 0.0, 1.0, INK);
     }
     hands(pn, shown, &mut t, steps, cw);
 }
@@ -448,8 +740,12 @@ fn clean(t: &mut [f32], lane: usize, first: usize, n: usize) {
 }
 
 fn frame_of(pn: &Panel, x: f32, y: f32, w: f32, h: f32, name: &str, color: Color32) {
+    // A card of three layers.
+    for (k, c) in [(6.0, 0x0a1618), (3.0, 0x12292a)] {
+        pn.fill(x + k, y + k, w, h, 0.0, rgb(c));
+    }
     pn.fill(x, y, w, h, 0.0, rgb(0x0b1114));
-    pn.frame(x, y, w, h, 0.0, 1.0, DARK);
+    pn.frame(x, y, w, h, 0.0, 1.0, rgb(0x2b4f4b));
     // The name interrupts the frame, as in old programs.
     let tw = draw::dots_width(name, 7.0);
     pn.fill(x + 12.0, y - 6.0, tw + 12.0, 12.0, 0.0, rgb(0x07090d));
@@ -458,7 +754,7 @@ fn frame_of(pn: &Panel, x: f32, y: f32, w: f32, h: f32, name: &str, color: Color
 
 /// Everything about the lane that was touched last.
 fn lane_box(pn: &mut Panel, shown: usize) {
-    let (x, y, w, h) = (12.0, 466.0, 560.0, 222.0);
+    let (x, y, w, h) = (12.0, BY, 554.0, BH);
     let lane = pn.num("glitch lane") as usize % LANES;
     let c = tint(lane);
     let info = &ALL[lane];
@@ -509,17 +805,23 @@ fn lane_box(pn: &mut Panel, shown: usize) {
 
     let ky = y + 112.0;
     let row = |pn: &mut Panel, from: f32, all: &[P]| {
+        if all.len() < 3 {
+            for (k, p) in all.iter().enumerate() {
+                pn.main_knob_as(Knob::Pixel, c, *p, x + from + 118.0 * k as f32, ky + 16.0, 34.0);
+            }
+            return;
+        }
         let step = if all.len() < 4 { 104.0 } else { 86.0 };
         for (k, p) in all.iter().enumerate() {
-            pn.knob_as(Knob::Pixel, c, *p, x + from + step * k as f32, ky, 24.0);
+            pn.knob_as(Knob::Pixel, c, *p, x + from + step * k as f32, ky, 25.0);
         }
     };
     match lane {
         STUTTER => {
-            row(pn, 60.0, &[ST_PITCH, ST_LESS]);
+            row(pn, 76.0, &[ST_PITCH, ST_LESS]);
             hint(
                 pn,
-                x + 220.0,
+                x + 270.0,
                 y + 84.0,
                 &["Each repeat can be higher or lower", "than the one before, and quieter.", "The first one is always the original."],
             );
@@ -564,17 +866,17 @@ fn lane_box(pn: &mut Panel, shown: usize) {
         ),
         SCRATCH => scratch(pn, x, y, w, here.map_or(0, |b| grid::index(b.value, 4))),
         GATE => {
-            row(pn, 60.0, &[GA_CHOPS, GA_SOFT]);
+            row(pn, 76.0, &[GA_CHOPS, GA_SOFT]);
             hint(
                 pn,
-                x + 220.0,
+                x + 270.0,
                 y + 84.0,
                 &["The value is how long each part stays", "open. Edges are rounded, and their", "middle lies exactly on the beat."],
             );
         }
         PITCH => {
-            row(pn, 60.0, &[PI_FINE, PI_MIX]);
-            hint(pn, x + 220.0, y + 84.0, &["Semitones. The speed stays the same."]);
+            row(pn, 76.0, &[PI_FINE, PI_MIX]);
+            hint(pn, x + 270.0, y + 84.0, &["Semitones. The speed stays the same."]);
         }
         CRUSH => row(pn, 60.0, &[CR_BITS, CR_RATE, CR_PUSH, CR_MIX]),
         FILTER => {
@@ -634,8 +936,8 @@ fn scratch(pn: &mut Panel, x: f32, y: f32, w: f32, slot: usize) {
         editor::save(pn, CURVES[slot], &points);
     }
     let shelf = pn.num("glitch shelf") as usize % LIBRARY.len();
-    pn.text(x + 16.0, y + 204.0, 8.0, Al::Left, DIM, LIBRARY[shelf].name);
-    let (ex, ey, ew, eh) = (x + 176.0, y + 74.0, w - 192.0, 134.0);
+    pn.text(x + 16.0, y + 198.0, 8.0, Al::Left, DIM, LIBRARY[shelf].name);
+    let (ex, ey, ew, eh) = (x + 176.0, y + 72.0, w - 192.0, 128.0);
     pn.fill(ex, ey, ew, eh, 0.0, PIT);
     pn.frame(ex, ey, ew, eh, 0.0, 1.0, DARK);
     for k in 1..8 {
@@ -649,7 +951,7 @@ fn scratch(pn: &mut Panel, x: f32, y: f32, w: f32, slot: usize) {
 
 /// Patterns by themselves, and tools for the whole scene.
 fn maker(pn: &mut Panel, shown: usize) {
-    let (x, y, w, h) = (584.0, 466.0, 300.0, 222.0);
+    let (x, y, w, h) = (584.0, BY, 298.0, BH);
     frame_of(pn, x, y, w, h, "PATTERN MAKER", PINK);
     let style = pn.num("glitch style") as usize % STYLES.len();
     for (k, name) in STYLES.iter().enumerate() {
@@ -675,8 +977,8 @@ fn maker(pn: &mut Panel, shown: usize) {
     let slot = pn.ui.scope_id().with("glitch copy");
     let tools = ["NEW PATTERN", "ONLY THIS LANE", "CLEAR", "<", ">", "DOUBLE", "COPY", "PASTE"];
     let places = [
-        (0.0, 0.0, 133.0, 30.0),
-        (137.0, 0.0, 133.0, 30.0),
+        (0.0, -6.0, 133.0, 38.0),
+        (137.0, -6.0, 133.0, 38.0),
         (0.0, 36.0, 64.0, 22.0),
         (68.0, 36.0, 30.0, 22.0),
         (102.0, 36.0, 31.0, 22.0),
@@ -685,7 +987,8 @@ fn maker(pn: &mut Panel, shown: usize) {
         (137.0, 62.0, 133.0, 22.0),
     ];
     for (k, (name, (bx, by, bw, bh))) in tools.into_iter().zip(places).enumerate() {
-        if !key(pn, name, x + 14.0 + bx, y + 122.0 + by, bw, bh, false, PINK) {
+        // The first one is what most people came for.
+        if !key(pn, name, x + 14.0 + bx, y + 118.0 + by, bw, bh, k == 0, PINK) {
             continue;
         }
         match k {
@@ -756,7 +1059,7 @@ fn moved(old: &[f32], steps: usize, by: usize) -> Vec<f32> {
 }
 
 fn pattern(pn: &mut Panel) {
-    let (x, y, w, h) = (896.0, 466.0, 332.0, 222.0);
+    let (x, y, w, h) = (896.0, BY, 328.0, BH);
     frame_of(pn, x, y, w, h, "TIME AND CHANCE", GREEN);
     pn.text(x + 16.0, y + 24.0, 8.0, Al::Left, DIM, "Steps");
     let now = pn.pick_of(STEPS_);
@@ -766,13 +1069,12 @@ fn pattern(pn: &mut Panel) {
         }
     }
     pn.pick(UNIT, x + 16.0, y + 60.0, 86.0);
-    flag(pn, FRESH, "NEW EACH ROUND", x + 16.0, y + 92.0, 116.0);
+    flag(pn, FRESH, "NEW EACH ROUND", x + 112.0, y + 86.0, 96.0);
     pn.slider(SEED, x + 116.0, y + 58.0, 88.0);
     for (k, p) in [SWING, FADE].into_iter().enumerate() {
         pn.knob_as(Knob::Pixel, GREEN, p, x + 236.0 + 62.0 * k as f32, y + 72.0, 18.0);
     }
-    for (k, p) in [STRAY, LEVEL, MIX].into_iter().enumerate() {
-        pn.knob_as(Knob::Pixel, GREEN, p, x + 40.0 + 62.0 * k as f32, y + 160.0, 20.0);
-    }
-    hint(pn, x + 206.0, y + 136.0, &["Same dice, same", "place in the song:", "the same sound."]);
+    pn.main_knob_as(Knob::Pixel, GREEN, STRAY, x + 52.0, y + 146.0, 25.0);
+    pn.knob_as(Knob::Pixel, GREEN, LEVEL, x + 140.0, y + 152.0, 20.0);
+    hint(pn, x + 200.0, y + 140.0, &["Same dice, same", "place in the song:", "the same sound."]);
 }
