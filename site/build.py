@@ -133,7 +133,7 @@ def card(p, up):
             f'<img src="{up}pictures/{p["id"]}-small.webp" alt="" loading="lazy" width="560" height="360"><span class="name">{e(p["name"])}</span><span class="tag">{e(p["tagline"])}</span></a>')
 
 
-PACK = f"""<section class="pack"><h2>One pack, all 52</h2>
+PACK = f"""<section class="pack"><h2>One pack, all 56</h2>
 <p>There is one free download. It holds this plugin, the other 55 and the app, for Windows, macOS and Linux.</p>
 <p class="actions"><a class="button" href="{GET}">Download the pack</a></p>
 <p class="small">On a Mac, open Wright-Instruments-Mac.pkg, which installs everything. The pack holds version {VERSION} of the 55 Wright plugins and Ampwright 0.3.0. They are tested by measurement and by an independent plugin tester, but not yet in a real music program or with a real keyboard.</p></section>"""
@@ -196,7 +196,7 @@ def main():
     total = sum(len(b["names"]) for p in plugins for b in p["sounds"])
     shelves = f'<section class="group"><h3>Guitar amp</h3><p>The amps, pedals and cabinets of 487 songs</p><div class="cards">{card(amp, "./")}</div></section>'
     shelves += "".join(f'<section class="group"><h3>{e(n)}</h3><p>{e(t)}</p><div class="cards">{"".join(card(p, "./") for p in plugins if p["group"] == c)}</div></section>' for n, t, c in groups)
-    body = f"""<section class="hero home"><h1>52 plugins for making music. One free pack.</h1>
+    body = f"""<section class="hero home"><h1>56 plugins for making music. One free pack.</h1>
 <p class="lead">Pianos, organs, synths, strings, guitars, drums, and the effects to mix them. With an app for playing right away. Created by <a href="https://diellirexhaj.pages.dev/">Dielli Rexhaj</a>.</p>
 <p class="actions"><a class="button" href="{GET}">Download the pack</a><a class="plain" href="#plugins">See every plugin</a></p>
 <div class="trio" aria-hidden="true"><img src="pictures/wavewright.webp" alt=""><img src="pictures/tinewright.webp" alt=""><img src="pictures/hammerwright.webp" alt=""></div></section>
@@ -204,7 +204,7 @@ def main():
 <section id="plugins"><div class="find"><h2>Every plugin has its own page</h2><label>Search <input id="find" type="search" placeholder="piano, reverb, bass" autocomplete="off"></label></div><p id="none" hidden>No plugin fits. Try another word.</p>{shelves}</section>
 {PACK.replace("It holds this plugin, the other 55 and the app", "It holds all 56 plugins and the app")}
 <script src="find.js" defer></script>"""
-    (DIST / "index.html").write_text(page("Wright Instruments: 52 free music plugins in one pack", "Free, open-source instruments and effects as VST3, CLAP and app: pianos, organs, synths, strings, guitars, drums, mixing and vocals. Created by Dielli Rexhaj.", "", look(dark), body, "pictures/hammerwright.webp"), "utf8")
+    (DIST / "index.html").write_text(page("Wright Instruments: 56 free music plugins in one pack", "Free, open-source instruments and effects as VST3, CLAP and app: pianos, organs, synths, strings, guitars, drums, mixing and vocals. Created by Dielli Rexhaj.", "", look(dark), body, "pictures/hammerwright.webp"), "utf8")
     urls = [""] + [p["id"] + "/" for p in plugins] + ["ampwright/"]
     (DIST / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + "".join(f"<url><loc>{HOME}{u}</loc></url>" for u in urls) + "</urlset>\n", "utf8")
     print(len(urls), "pages")
