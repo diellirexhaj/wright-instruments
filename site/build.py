@@ -134,9 +134,9 @@ def card(p, up):
 
 
 PACK = f"""<section class="pack"><h2>One pack, all 52</h2>
-<p>There is one free download. It holds this plugin, the other 51 and the app, for Windows, macOS and Linux.</p>
+<p>There is one free download. It holds this plugin, the other 54 and the app, for Windows, macOS and Linux.</p>
 <p class="actions"><a class="button" href="{GET}">Download the pack</a></p>
-<p class="small">On a Mac, open Wright-Instruments-Mac.pkg, which installs everything. The pack holds version {VERSION} of the 51 Wright plugins and Ampwright 0.3.0. They are tested by measurement and by an independent plugin tester, but not yet in a real music program or with a real keyboard.</p></section>"""
+<p class="small">On a Mac, open Wright-Instruments-Mac.pkg, which installs everything. The pack holds version {VERSION} of the 54 Wright plugins and Ampwright 0.3.0. They are tested by measurement and by an independent plugin tester, but not yet in a real music program or with a real keyboard.</p></section>"""
 
 
 def plugin(p, near, about):
@@ -202,7 +202,7 @@ def main():
 <div class="trio" aria-hidden="true"><img src="pictures/wavewright.webp" alt=""><img src="pictures/tinewright.webp" alt=""><img src="pictures/hammerwright.webp" alt=""></div></section>
 <ul class="facts"><li><b>{total:,}</b> ready sounds</li><li><b>487</b> songs in the guitar amp</li><li><b>VST3, CLAP, app</b> Windows, macOS, Linux</li><li><b>Free</b> nothing locked</li></ul>
 <section id="plugins"><div class="find"><h2>Every plugin has its own page</h2><label>Search <input id="find" type="search" placeholder="piano, reverb, bass" autocomplete="off"></label></div><p id="none" hidden>No plugin fits. Try another word.</p>{shelves}</section>
-{PACK.replace("It holds this plugin, the other 51 and the app", "It holds all 52 plugins and the app")}
+{PACK.replace("It holds this plugin, the other 54 and the app", "It holds all 55 plugins and the app")}
 <script src="find.js" defer></script>"""
     (DIST / "index.html").write_text(page("Wright Instruments: 52 free music plugins in one pack", "Free, open-source instruments and effects as VST3, CLAP and app: pianos, organs, synths, strings, guitars, drums, mixing and vocals. Created by Dielli Rexhaj.", "", look(dark), body, "pictures/hammerwright.webp"), "utf8")
     urls = [""] + [p["id"] + "/" for p in plugins] + ["ampwright/"]
