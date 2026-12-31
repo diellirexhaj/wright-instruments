@@ -1,6 +1,6 @@
 # Wright Instruments
 
-Free instruments and effects for making music, all in one small file. For your music program as a VST3 or CLAP plugin, or as an app that you can play with a digital piano right away. Written in Rust, created by [Dielli Rexhaj](https://diellirexhaj.pages.dev/).
+Free instruments and effects for making music, all in one small file. For your music program as a VST3 or CLAP plugin, or as an app that you can play with a digital piano right away. Written in Rust, created by [Dielli Rexhaj](https://diellirexhaj.com/).
 
 **[See every plugin on the website](https://diellirexhaj.github.io/wright-instruments/)** or **[download](https://github.com/diellirexhaj/wright-instruments/releases/latest)** the pack for Windows, macOS and Linux.
 

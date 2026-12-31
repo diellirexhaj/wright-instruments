@@ -80,7 +80,7 @@ def markdown(text):
 OPEN = '<svg class="open" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 20.6a9.6 9.6 0 1 1 5.6 0L12.9 15a3.2 3.2 0 1 0-1.8 0z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>'
 
 
-PERSON = {"@type": "Person", "@id": "https://diellirexhaj.pages.dev/#person", "name": "Dielli Rexhaj", "url": "https://diellirexhaj.pages.dev/",
+PERSON = {"@type": "Person", "@id": "https://diellirexhaj.com/#person", "name": "Dielli Rexhaj", "url": "https://diellirexhaj.com/",
           "sameAs": ["https://github.com/diellirexhaj", "https://www.linkedin.com/in/dielli-rexhaj-3352b7411"]}
 
 
@@ -112,7 +112,7 @@ def page(title, about, path, style, body, picture, version=VERSION):
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="{HOME}{path}">
 <link rel="icon" href="{up}icon.svg" type="image/svg+xml">
-<link rel="author" href="https://diellirexhaj.pages.dev/">
+<link rel="author" href="https://diellirexhaj.com/">
 <link rel="stylesheet" href="{up}style.css">
 <script type="application/ld+json">{data(title.split(":")[0], about, path, picture, version)}</script>
 </head>
@@ -122,7 +122,7 @@ def page(title, about, path, style, body, picture, version=VERSION):
 <main id="main">
 {body}
 </main>
-<footer><p>{OPEN} Free and open source under the MIT licence. Created by <a href="https://diellirexhaj.pages.dev/">Dielli Rexhaj</a>.</p><p><a href="{REPO}">Source code</a> <a href="{REPO}/issues">Report a problem</a> <a href="{GET}">Download</a></p></footer>
+<footer><p>{OPEN} Free and open source under the MIT licence. Created by <a href="https://diellirexhaj.com/">Dielli Rexhaj</a>.</p><p><a href="{REPO}">Source code</a> <a href="{REPO}/issues">Report a problem</a> <a href="{GET}">Download</a></p></footer>
 </body>
 </html>
 """
@@ -197,7 +197,7 @@ def main():
     shelves = f'<section class="group"><h3>Guitar amp</h3><p>The amps, pedals and cabinets of 487 songs</p><div class="cards">{card(amp, "./")}</div></section>'
     shelves += "".join(f'<section class="group"><h3>{e(n)}</h3><p>{e(t)}</p><div class="cards">{"".join(card(p, "./") for p in plugins if p["group"] == c)}</div></section>' for n, t, c in groups)
     body = f"""<section class="hero home"><h1>56 plugins for making music. One free pack.</h1>
-<p class="lead">Pianos, organs, synths, strings, guitars, drums, and the effects to mix them. With an app for playing right away. Created by <a href="https://diellirexhaj.pages.dev/">Dielli Rexhaj</a>.</p>
+<p class="lead">Pianos, organs, synths, strings, guitars, drums, and the effects to mix them. With an app for playing right away. Created by <a href="https://diellirexhaj.com/">Dielli Rexhaj</a>.</p>
 <p class="actions"><a class="button" href="{GET}">Download the pack</a><a class="plain" href="#plugins">See every plugin</a></p>
 <div class="trio" aria-hidden="true"><img src="pictures/wavewright.webp" alt=""><img src="pictures/tinewright.webp" alt=""><img src="pictures/hammerwright.webp" alt=""></div></section>
 <ul class="facts"><li><b>{total:,}</b> ready sounds</li><li><b>487</b> songs in the guitar amp</li><li><b>VST3, CLAP, app</b> Windows, macOS, Linux</li><li><b>Free</b> nothing locked</li></ul>
